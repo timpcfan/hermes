@@ -142,8 +142,25 @@ final class UnreadStore {
     func unreadChats(in keys: some Sequence<String>) -> Int {
         let open = openKey
         let hidden = hiddenBots
+        let outOfScope = outOfScopeKeys
         return keys.reduce(0) { total, key in
-            counts(key, open: open, hidden: hidden) ? total + 1 : total
+            counts(key, open: open, hidden: hidden, outOfScope: outOfScope) ? total + 1 : total
+        }
+    }
+
+    /// Chats the list's scope leaves out (`ChatScope`, `docs/inbox.md` §5 Showing): like muted
+    /// ones, they're in no count outside the list, and aren't counted at all while hidden.
+    private var outOfScopeKeys: Set<String> {
+        Set(workspace?.outOfScopeChats.map(\.session.stableID) ?? [])
+    }
+
+    /// The chats the scope leaves out by where they came from, under each id a notice may name
+    /// them by: the service extension and the push plugin don't count them either. Empty and
+    /// muted chats stay countable, so a reply that lands in one while the app is away counts.
+    private var outOfScopeBySource: [(id: String, key: String)] {
+        (workspace?.outOfScopeChats ?? []).compactMap { chat in
+            guard case .source = chat.reason else { return nil }
+            return (chat.session.id, chat.session.stableID)
         }
     }
 
@@ -152,8 +169,9 @@ final class UnreadStore {
         Set(workspace?.roster?.hiddenBots.map(\.name) ?? [])
     }
 
-    private func counts(_ key: String, open: String?, hidden: Set<String>) -> Bool {
-        BadgeScope.counts(key, isUnread: badge(for: key).isUnread, open: open, isMuted: mutes.isMuted(key), hiddenBots: hidden)
+    private func counts(_ key: String, open: String?, hidden: Set<String>, outOfScope: Set<String>) -> Bool {
+        BadgeScope.counts(key, isUnread: badge(for: key).isUnread, open: open, isMuted: mutes.isMuted(key), hiddenBots: hidden,
+                          outOfScope: outOfScope)
     }
 
     /// Every unread, unmuted chat, Bot and group chat but the open one (the drawer button).
@@ -172,11 +190,13 @@ final class UnreadStore {
     func update() {
         guard let workspace else { return }
         let open = openKey
+        let outOfScope = outOfScopeKeys
         var next: [String: UnreadBadge] = [:]
         var marksSeeded = false
         for session in workspace.sessions {
             let key = session.stableID
-            guard key != open, let active = session.lastActive else { continue }
+            // Out of the list's scope: not counted (no transcript read for a scheduled run nobody sees).
+            guard key != open, !outOfScope.contains(key), let active = session.lastActive else { continue }
             guard let mark = readMark(for: key) ?? (hasGatewayMarks ? .untracked : nil) else {
                 // First sight on a gateway without marks: what's there is read.
                 cache.watermarks[key] = active.timeIntervalSince1970
@@ -362,7 +382,8 @@ final class UnreadStore {
                 needsBotLine(bot)
             }
         }
-        for session in workspace.sessions.prefix(Self.linesReadAhead) {
+        // The rows the list shows: a scheduled run it leaves out isn't read ahead.
+        for session in workspace.scopedSessions.prefix(Self.linesReadAhead) {
             let key = session.stableID
             guard !isRunning(key), book.isStale(key, activity: session.lastActive) else { continue }
             needsLastLine(session)
@@ -455,9 +476,10 @@ final class UnreadStore {
         guard let workspace else { return [] }
         let open = openKey
         let hidden = hiddenBots
+        let outOfScope = outOfScopeKeys
         let botChats = workspace.roster?.botChats ?? [:]
         return badges.keys.sorted().compactMap { key -> UnreadChat? in
-            guard counts(key, open: open, hidden: hidden) else { return nil }
+            guard counts(key, open: open, hidden: hidden, outOfScope: outOfScope) else { return nil }
             if key.hasPrefix("bot:") {
                 let name = String(key.dropFirst(4))
                 return UnreadChat(key: key, ids: botChats.filter { $0.value == name }.keys.sorted(),
@@ -487,6 +509,7 @@ final class UnreadStore {
         // A hidden Bot's own chat leaves the list's sessions too (the primary Bot's is one of them).
         ids.subtract(botChats.filter { hidden.contains($0.value) }.keys)
         ids.formUnion(BadgeScope.countedBotChats(botChats, hiddenBots: hidden).keys)
+        ids = BadgeScope.countable(ids, outOfScope: outOfScopeBySource)
         return CountableChats(ids: ids, bots: Set(workspace.roster?.profiles.map(\.name) ?? []).subtracting(hidden),
                               rooms: Set(workspace.roster?.groupRooms.rooms.map(\.id) ?? []),
                               unmarked: namesUnmarked ? Set(unmarkedSessions().flatMap { [$0.id, $0.stableID] }) : [])
@@ -525,9 +548,10 @@ final class UnreadStore {
         let hidden = hiddenBots
         let botChats = workspace.roster?.botChats ?? [:]
         let hiddenChats = Set(botChats.filter { hidden.contains($0.value) }.keys)
+        let listed = Set(workspace.sessions.map(\.id)).subtracting(hiddenChats)
+            .union(BadgeScope.countedBotChats(botChats, hiddenBots: hidden).keys)
         return AppPushClient.ChatLists(
-            chats: Array(Set(workspace.sessions.map(\.id)).subtracting(hiddenChats)
-                .union(BadgeScope.countedBotChats(botChats, hiddenBots: hidden).keys)).sorted(),
+            chats: Array(BadgeScope.countable(listed, outOfScope: outOfScopeBySource)).sorted(),
             rooms: (workspace.roster?.groupRooms.rooms.map(\.id) ?? []).sorted()
         )
     }

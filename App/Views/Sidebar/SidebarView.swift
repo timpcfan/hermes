@@ -59,7 +59,7 @@ struct SidebarView: View {
     /// live dot pulsed out of sight at the display's frame rate after a switch to Bots mode. A
     /// new mode, filter or search swaps nearly every row, so it gets a new list instead.
     private var listIdentity: String {
-        "\(workspace.sidebarMode)-\(workspace.inboxFilter)-\(isSearching)"
+        "\(workspace.sidebarMode)-\(workspace.inboxFilter)-\(isSearching)-\(workspace.showsHiddenChats)"
     }
 
     private var listMotion: Animation {
@@ -163,6 +163,7 @@ struct SidebarView: View {
             navigationRows
             if botRoster == nil {
                 InboxFilterChips(workspace: workspace)
+                HiddenChatsLine(workspace: workspace)
                 if workspace.inboxFilter == .all {
                     ProjectSidebarSection(workspace: workspace, onNavigate: onNavigate)
                 }
@@ -270,10 +271,12 @@ struct SidebarView: View {
             .modifier(SidebarRowInsets())
         }
         if isWhole, workspace.hasMoreSessions && workspace.inboxFilter == .all {
-            SkeletonRows(count: 2)
-                .padding(.vertical, 8)
-                .modifier(SidebarRowInsets())
-                .task { await workspace.loadMoreSessions() }
+            if workspace.scopedPaging.waitsForPerson {
+                // Page after page all hidden: the next ones wait to be asked for (`ScopedPaging`).
+                OlderChatsButton(workspace: workspace)
+            } else {
+                ListEndLoader(workspace: workspace)
+            }
         }
     }
 
@@ -432,7 +435,17 @@ struct SidebarView: View {
             if workspace.inboxSessions.isEmpty {
                 CaughtUpState(filter: workspace.inboxFilter)
             }
-        } else if workspace.sessions.isEmpty, !workspace.isLoadingSessions {
+        } else if !workspace.sessions.isEmpty {
+            // Every chat loaded is hidden and there are no more (`docs/inbox.md` §5 Showing): the
+            // hidden line above says what, with Show.
+            if workspace.inboxSessions.isEmpty, !workspace.hasMoreSessions {
+                SidebarState(
+                    symbol: "line.3.horizontal.decrease.circle",
+                    title: String(localized: "No chats to show"),
+                    message: String(localized: "The chats here are all hidden. Show them above, or change which chats the list shows.")
+                )
+            }
+        } else if !workspace.isLoadingSessions {
             switch workspace.connection {
             case .online:
                 SidebarState(

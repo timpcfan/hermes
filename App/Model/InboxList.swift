@@ -19,11 +19,13 @@ extension BotWorkspace {
     /// The chats in the list: pinned first, then by activity, newest first; no date sections
     /// (`docs/inbox.md` §2). Without a filter, chats in a project stay in the project (pinned
     /// ones show here too); a filter covers every chat.
+    /// The scope (`docs/inbox.md` §5 Showing) comes first: the filters work within it.
     var inboxSessions: [HermesSession] {
         let projects = projects!
+        let inScope = scopedSessions
         let shown = inboxFilter == .all
-            ? sessions.filter { $0.pinned || !projects.isScoped($0) }
-            : sessions.filter { matches(inboxFilter, key: $0.stableID) }
+            ? inScope.filter { $0.pinned || !projects.isScoped($0) }
+            : inScope.filter { matches(inboxFilter, key: $0.stableID) }
         let ordered = RowTime.ordered(shown, pinned: \.pinned) { self.rowTime($0) }
         // New chats whose first message waits for the gateway, under the pinned ones (`docs/chat.md` §4).
         guard inboxFilter == .all, !waitingChats.isEmpty else { return ordered }
@@ -56,14 +58,73 @@ extension BotWorkspace {
         }
     }
 
-    /// How many chats a filter would show.
+    /// How many chats a filter would show, within the scope.
     func count(for filter: InboxFilter) -> Int {
-        sessions.reduce(0) { matches(filter, key: $1.stableID) ? $0 + 1 : $0 }
+        scopedSessions.reduce(0) { matches(filter, key: $1.stableID) ? $0 + 1 : $0 }
     }
 
-    /// The chats' keys, for Mark All as Read.
+    /// The chats' keys, for Mark All as Read: the ones the list shows.
     var unreadChatKeys: [String] {
-        sessions.map(\.stableID).filter { unread.badge(for: $0).isUnread }
+        scopedSessions.map(\.stableID).filter { unread.badge(for: $0).isUnread }
+    }
+
+    // MARK: Scope (`docs/inbox.md` §5 Showing)
+
+    /// The scope the list uses now: everything while the hidden line's Show is on.
+    var activeScope: ChatScope {
+        showsHiddenChats ? .everything : chatScope
+    }
+
+    /// What the scope weighs for a chat: Hermes' row and what this device sees of it.
+    func scopeRow(_ session: HermesSession) -> ChatScope.Row {
+        let key = session.stableID
+        let line = activity.line(for: key)
+        return ChatScope.Row(
+            source: session.source,
+            messageCount: session.messageCount,
+            isPinned: session.pinned,
+            isOpen: selection == .session(key),
+            isWaiting: waitingChat(forKey: key) != nil,
+            isLive: line?.isLive == true || isWorking(sessionKey: key),
+            needsYou: line?.needsYou == true,
+            hasMessagesHere: unread.lastLines[key] != nil || hasMessagesHere(sessionKey: key),
+            isMuted: unread.isMuted(key)
+        )
+    }
+
+    /// The chats the scope lets into the list, in Hermes' order.
+    var scopedSessions: [HermesSession] {
+        let scope = activeScope
+        return sessions.filter { scope.shows(scopeRow($0)) }
+    }
+
+    /// Rows the list shows with no filter, for paging on (`ScopedPaging`).
+    var shownChatCount: Int {
+        let projects = projects!
+        return scopedSessions.reduce(0) { $1.pinned || !projects.isScoped($1) ? $0 + 1 : $0 }
+    }
+
+    /// The chats the scope leaves out and why: the counts outside the list skip them
+    /// (`BadgeScope`). Shown again (Show, or the menu), they count again.
+    var outOfScopeChats: [(session: HermesSession, reason: ChatScope.Reason)] {
+        let scope = activeScope
+        return sessions.compactMap { session in scope.hidingReason(scopeRow(session)).map { (session, $0) } }
+    }
+
+    /// The groups and what the person's scope hides (whether or not Show is on): every chat loaded
+    /// for the scope's menu, the chats the current filter covers for the hidden line.
+    func scopeTally(forFilter filter: InboxFilter? = nil) -> ChatScope.Tally {
+        let considered: [HermesSession]
+        switch filter {
+        case nil:
+            considered = sessions
+        case .all?:
+            let projects = projects!
+            considered = sessions.filter { $0.pinned || !projects.isScoped($0) }
+        case let filter?:
+            considered = sessions.filter { matches(filter, key: $0.stableID) }
+        }
+        return chatScope.tally(considered.map(scopeRow))
     }
 
     /// ⌥⌘↓ / ⌥⌘↑: the next or previous unread chat (or Bot) along the list.

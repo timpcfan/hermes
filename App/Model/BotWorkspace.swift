@@ -95,6 +95,35 @@ final class BotWorkspace: Identifiable {
     private(set) var deliveryProtection: DeliveryProtection?
     /// The chat list's filter (`docs/inbox.md` §5).
     var inboxFilter = InboxFilter.all
+    /// Which chats the list shows, by where they came from and what's in them (`docs/inbox.md`
+    /// §5 Showing). Kept per gateway on this device; nothing goes to Hermes.
+    var chatScope = ChatScope.standard {
+        didSet {
+            guard chatScope != oldValue else { return }
+            if let data = try? JSONEncoder().encode(chatScope) {
+                UserDefaults.standard.set(data, forKey: Self.chatScopeKey(id))
+            }
+            scopeChanged()
+        }
+    }
+    /// Show on the hidden line: everything the scope hides is in the list until Hide (or the
+    /// next launch); the scope itself stays as it was.
+    var showsHiddenChats = false {
+        didSet {
+            guard showsHiddenChats != oldValue else { return }
+            scopeChanged()
+        }
+    }
+    /// Paging on through a list the scope thins (`ScopedPaging`).
+    private(set) var scopedPaging = ScopedPaging()
+
+    private static func chatScopeKey(_ id: UUID) -> String { "chatScope.\(id.uuidString)" }
+
+    /// The list shows other rows: the counts outside it follow, and its end asks for pages again.
+    private func scopeChanged() {
+        scopedPaging.reset()
+        unread.update()
+    }
     /// A chat just archived from the list, for Undo.
     var recentlyArchived: HermesSession?
     /// Archive calls on their way, by chat: Undo goes after its archive, never alongside it.
@@ -381,6 +410,9 @@ final class BotWorkspace: Identifiable {
         }
         deliveryProtection = UserDefaults.standard.data(forKey: Self.deliveryProtectionKey(bot.id))
             .flatMap { try? JSONDecoder().decode(DeliveryProtection.self, from: $0) }
+        if let data = UserDefaults.standard.data(forKey: Self.chatScopeKey(bot.id)), let scope = try? JSONDecoder().decode(ChatScope.self, from: data) {
+            chatScope = scope
+        }
         let savedMode = UserDefaults.standard.string(forKey: "sidebarMode.\(bot.id.uuidString)").flatMap(SidebarMode.init(rawValue:))
         sidebarMode = bot.backend == nil ? .chats : (savedMode ?? .bots)
         if let link = bot.backend {
@@ -576,6 +608,13 @@ final class BotWorkspace: Identifiable {
 
     func isWorking(sessionKey key: String) -> Bool {
         conversations[key]?.isWorking ?? false
+    }
+
+    /// This device has messages in the chat, or is sending one, that Hermes' row may not count
+    /// yet (a chat started here): Hide Empty Chats leaves it be (`ChatScope`).
+    func hasMessagesHere(sessionKey key: String) -> Bool {
+        guard let conversation = conversations[key] else { return false }
+        return !conversation.isEmpty || conversation.isWorking
     }
 
     /// Chats the app follows live, by inbox key (`UnreadStore`): opened chats and Bot Chats.
@@ -1148,16 +1187,30 @@ final class BotWorkspace: Identifiable {
         }
     }
 
+    /// The list's end came on screen (or the person asked for older chats): the next page, and
+    /// more while the scope leaves less than a screenful showing, a few pages at most
+    /// (`ScopedPaging`, `docs/inbox.md` §5 Showing).
     func loadMoreSessions() async {
-        guard let client, hasMoreSessions, !isLoadingSessions else { return }
+        guard client != nil, hasMoreSessions, !isLoadingSessions else { return }
+        scopedPaging.begin()
+        repeat {
+            guard await loadSessionPage(), !Task.isCancelled else { break }
+            scopedPaging.pageLoaded()
+        } while scopedPaging.continues(shown: shownChatCount, hasMore: hasMoreSessions)
+        scopedPaging.finish(shown: shownChatCount, hasMore: hasMoreSessions)
+    }
+
+    /// One more page of the history; false when none came.
+    private func loadSessionPage() async -> Bool {
+        guard let client, hasMoreSessions, !isLoadingSessions else { return false }
         isLoadingSessions = true
         defer { isLoadingSessions = false }
-        if let page = try? await client.sessions(limit: 50, offset: nextSessionOffset) {
-            let known = Set(sessions.map(\.stableID))
-            sessions += page.sessions.filter { !known.contains($0.stableID) && !$0.isInternalChild }
-            hasMoreSessions = page.hasMore
-            nextSessionOffset += 50
-        }
+        guard let page = try? await client.sessions(limit: 50, offset: nextSessionOffset) else { return false }
+        let known = Set(sessions.map(\.stableID))
+        sessions += page.sessions.filter { !known.contains($0.stableID) && !$0.isInternalChild }
+        hasMoreSessions = page.hasMore
+        nextSessionOffset += 50
+        return true
     }
 
     func loadModelOptions(refresh: Bool = false) async {

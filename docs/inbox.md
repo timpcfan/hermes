@@ -8,7 +8,7 @@ Telegram and Grok's Bots. The design's components live in `blocks/inbox.elyx`; t
 
 | Code | What it is |
 |---|---|
-| `HermesKit/Inbox` | The rules, with tests: `ReadMark`, `UnreadCounter`, `NewMessagesMarker`, `MuteList`, `JumpPill`, `InboxTime`, `ActivityLine` / `ActivityTracker`, `LastLine`, `QuotedReply` |
+| `HermesKit/Inbox` | The rules, with tests: `ReadMark`, `UnreadCounter`, `NewMessagesMarker`, `MuteList`, `JumpPill`, `InboxTime`, `ActivityLine` / `ActivityTracker`, `LastLine`, `QuotedReply`, `ChatScope` / `ChatSourceGroup` / `ScopedPaging`, `BadgeScope` |
 | `UnreadStore` | One per gateway: each row's badge, Hermes' read marks, counts, mutes, how far each chat was read and where it was left |
 | `LiveActivity` | One per gateway: each chat's activity line |
 | `ReadRecheck` | When to ask Hermes again about read marks, shared by the chats and the Bots (`BotRoster`) |
@@ -309,7 +309,43 @@ The design also gives ⌥⌘↓ to "next mention"; in group chats the mention pi
 
 - **Filters** (Chats mode): All · Unread n · Needs You n · Running n. The Mac has no All; clicking
   the selected filter clears it. Filters cover project chats too. An empty filter shows "You're all
-  caught up" (`CaughtUpState`).
+  caught up" (`CaughtUpState`). They work within what the list shows (below): their counts, Mark All
+  as Read and ⌥⌘↓ / ⌥⌘↑ cover the chats it shows.
+- **Showing** (`ChatScope`, `ChatScopeMenu`): which chats the list shows, from the round filter
+  button that leads the chips. Hermes keeps a session for every scheduled task run (`source='cron'`),
+  most with nothing in them, and they buried the person's chats (#111).
+  - **Show Chats From**, one toggle per group of Hermes' open set of `source`s
+    (`ChatSourceGroup`), each with its count, named as the rows' source badges name them
+    (`SessionSource`): Hermes App (`api_server`, `desktop`, `hermes_app`), Terminal (`cli`, `tui`),
+    Telegram, Discord, Other Messaging Apps (Slack, WhatsApp, Signal, email, SMS, Matrix…), Editor
+    (`acp`), Dashboard, Scheduled Tasks (`cron`) and Other Sources (anything else: a test harness's
+    `oneshot`, `speed-test`, `model-eval-…`). It lists the groups the loaded chats have, and any
+    hidden one.
+  - **Hide Empty Chats**: Hermes' `message_count` of 0 (a row that doesn't say is never empty). Not
+    a chat this device has messages in or is sending one to, nor one with a turn running or a last
+    line read, nor a new chat waiting for the gateway ([chat.md](chat.md) §4).
+  - **Hide Muted Chats**.
+  - **Reset to Defaults** when it isn't the default: scheduled tasks and empty chats hidden,
+    muted chats shown. The button is filled while it isn't.
+  - Never hidden: pinned chats, the open chat (opened from Tasks, a notification, Quick Open or a
+    link, a hidden chat shows in the list while it's open, selected), a new chat waiting for the
+    gateway, and a chat that needs you.
+  - Kept per gateway on the device (`chatScope.<gateway>` in `UserDefaults`), never sent to Hermes
+    and not synced: hiding a chat changes nothing about it, mutes and read marks included.
+  - **The hidden line** under the chips, while the scope hides something the current filter would
+    show: "120 scheduled runs hidden", "3 empty chats hidden", "91 scheduled runs and 2 more hidden"
+    · **Show** (`HiddenChatsLine`). Show puts everything back in the list, the counts included,
+    until Hide or the next launch, without changing the scope. At the accessibility sizes Show
+    goes under the words. When every chat loaded is hidden and there are no more, the list says
+    "No chats to show".
+  - **Search** covers every chat, hidden or not: a scheduled run's result says "Task run" with the
+    task glyph, under All and Tasks ([search.md](search.md) §2). Quick Open lists them all too.
+  - **Paging**: Hermes sends 50 chats a page and the list asks for the next when its end comes on
+    screen. With most of a page hidden the end stays on screen, so it asks again whenever a load
+    ends while fewer than 40 rows show, up to 6 pages at a time (`ScopedPaging`); then its end
+    offers **Show Older Chats** instead of walking a history of scheduled runs.
+  - Not done: asking Hermes to leave sources out (`/api/sessions` has no such parameter), so hidden
+    chats are still fetched with the rest.
 - **Mark All as Read** at the end of the Unread list and on a long press (right-click) of the
   Unread chip: every badge clears at once, and the gateway hears of them 4 calls at a time. A mark
   this device set holds over the gateway's until its call is back and 10 s more (or the gateway
@@ -344,6 +380,12 @@ The design also gives ⌥⌘↓ to "next mention"; in group chats the mention pi
 - **Counts outside the list:**
   - The drawer and sidebar buttons: unread chats (not messages) elsewhere, muted and open ones
     left out (`unreadBadgeCutout`).
+  - None of these counts a chat the list doesn't show (Showing, above): like a muted one it's left
+    out, without being muted, and while hidden it isn't counted at all (no transcript read for a
+    scheduled run nobody sees). The app icon's list of countable chats (`CountableChats`) and the
+    push plugin's `listed` leave out the chats hidden by where they came from, so the Notification
+    Service and the plugin don't count their notices either; empty and muted ones stay countable,
+    so a reply that lands in one while the app is away still counts (`BadgeScope`).
   - Chats / Bots: each segment shows the other mode's unread count.
   - App icon and Dock: Settings → Notifications → App Icon Badge (Dock Badge on the Mac): Unread
     Chats (the default: open requests plus unread, unmuted chats, Bots and group chats) or Needs
@@ -398,6 +440,15 @@ Against the mock (`Tools/mock-hermes/backend.py --gateway-port 18642`, `inbox.py
   shows the last messages from the device before the gateway answers (`-HERMES_LAUNCH_LOG YES`:
   "kept last lines shown").
 - The drawer button's count is the unread, unmuted chats other than the open one.
+- Showing, with `server.py --scheduled-runs 120` (or the backend's): the list opens with the
+  scheduled runs and the two empty chats hidden and the hidden line saying so; the filter button's
+  menu lists each group with its count; Scheduled Tasks on brings the runs that said something, Hide
+  Empty Chats off the rest; Show on the hidden line brings everything until Hide. The test chats
+  (`oneshot`, `speed-test`, `model-eval-sonnet`) are under Other Sources. A run opened from
+  `-HERMES_OPEN_SESSION cron_…` (or Tasks) shows, selected, while it's open. The list pages on by
+  itself until it shows a screenful; with `--scheduled-runs 600` it stops at Show Older Chats. The
+  drawer button and the app icon never count a hidden run. The setting survives a relaunch and is
+  per gateway.
 - Reduce Motion: no shimmer or slide. Light, dark and Increase Contrast match the renders.
 - Fast flicks up and down that start on a reply's text, a message, a row or a row with its
   actions open all scroll the chat and the drawer; a swipe left on a reply still replies, and one
@@ -407,7 +458,9 @@ Against the mock (`Tools/mock-hermes/backend.py --gateway-port 18642`, `inbox.py
   scrolls the chat.
 - Unit tests: `InboxTests` (counting, read marks null / 0 / time, mute expiry, the line with partial
   reads, pill priority, activity, quotes, row times and their order, compaction summaries, Bot
-  faces, group mentions, last lines and the `LastLineBook`), `SidewaysSwipeTests`
+  faces, group mentions, last lines and the `LastLineBook`), `ChatScopeTests` (source groups, what
+  the scope hides and never hides, the tally, saving, counts outside the list, paging),
+  `SidewaysSwipeTests`
   (which drags a row's swipe takes), `SidewaysScrollTests` (which Mac scrolls reply).
 
 ## 8. Setup

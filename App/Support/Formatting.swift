@@ -110,30 +110,62 @@ enum SessionGroup: Hashable, Comparable {
     }
 }
 
-/// Where a session came from, for the little badge in the sidebar.
+/// Where a session came from, for the little badge in the sidebar. A platform with a group of its
+/// own in the list's filter (`ChatSourceGroup`) reads as that group does, so the two never name
+/// a source differently.
 struct SessionSource {
     let label: String
     let symbol: String
 
     init?(_ source: String?) {
         guard let source, source != "api_server" else { return nil }
-        switch source {
-        case "telegram": (label, symbol) = ("Telegram", "paperplane")
-        case "discord": (label, symbol) = ("Discord", "gamecontroller")
-        case "slack": (label, symbol) = ("Slack", "number")
-        case "whatsapp": (label, symbol) = ("WhatsApp", "phone.bubble")
-        case "signal": (label, symbol) = ("Signal", "bubble.left.and.text.bubble.right")
-        case "email": (label, symbol) = ("Email", "envelope")
-        case "sms": (label, symbol) = ("SMS", "message")
-        case "cli", "tui": (label, symbol) = ("Terminal", "terminal")
+        let group = ChatSourceGroup(source: source)
+        switch group {
+        case .messaging, .other:
+            switch source {
+            case "slack": (label, symbol) = ("Slack", "number")
+            case "whatsapp": (label, symbol) = ("WhatsApp", "phone.bubble")
+            case "signal": (label, symbol) = ("Signal", "bubble.left.and.text.bubble.right")
+            case "email": (label, symbol) = ("Email", "envelope")
+            case "sms": (label, symbol) = ("SMS", "message")
+            default: (label, symbol) = (source.replacingOccurrences(of: "_", with: " ").capitalized, "bubble.left.and.bubble.right")
+            }
+        case .scheduled:
+            // One run of a task, on a chat's own badge.
+            (label, symbol) = (String(localized: "Scheduled task"), Self.symbol(for: group))
+        default:
+            (label, symbol) = (Self.title(for: group), Self.symbol(for: group))
+        }
+    }
+
+    /// A group's name in the list's filter (`docs/inbox.md` §5 Showing), as menus name things.
+    static func title(for group: ChatSourceGroup) -> String {
+        switch group {
         // This app starts chats as the desktop platform (Hermes's Inspector tools), so Desktop's
         // chats and its own read alike.
-        case "desktop", "hermes_app": (label, symbol) = ("Hermes App", "bubble.left.and.bubble.right")
-        case "dashboard", "hermes_browser": (label, symbol) = ("Dashboard", "safari")
-        case "cron": (label, symbol) = ("Scheduled task", "calendar.badge.clock")
-        case "acp": (label, symbol) = ("Editor", "chevron.left.forwardslash.chevron.right")
-        case "matrix", "mattermost", "teams", "line": (label, symbol) = (source.capitalized, "bubble.left.and.bubble.right")
-        default: (label, symbol) = (source.replacingOccurrences(of: "_", with: " ").capitalized, "bubble.left.and.bubble.right")
+        case .hermesApp: String(localized: "Hermes App")
+        case .terminal: String(localized: "Terminal")
+        case .telegram: "Telegram"
+        case .discord: "Discord"
+        case .messaging: String(localized: "Other Messaging Apps")
+        case .editor: String(localized: "Editor")
+        case .dashboard: String(localized: "Dashboard")
+        case .scheduled: String(localized: "Scheduled Tasks")
+        case .other: String(localized: "Other Sources")
+        }
+    }
+
+    static func symbol(for group: ChatSourceGroup) -> String {
+        switch group {
+        case .hermesApp: "bubble.left.and.bubble.right"
+        case .terminal: "terminal"
+        case .telegram: "paperplane"
+        case .discord: "gamecontroller"
+        case .messaging: "ellipsis.message"
+        case .editor: "chevron.left.forwardslash.chevron.right"
+        case .dashboard: "safari"
+        case .scheduled: "calendar.badge.clock"
+        case .other: "questionmark.circle"
         }
     }
 }

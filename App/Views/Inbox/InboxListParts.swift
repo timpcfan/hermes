@@ -5,7 +5,7 @@ import SwiftUI
 
 /// All · Unread · Needs You · Running over the chat list (`filterChip`, `docs/inbox.md` §5). The
 /// Mac has no All: clicking the selected filter clears it. A long press (a right-click on the
-/// Mac) on Unread offers Mark All as Read.
+/// Mac) on Unread offers Mark All as Read. The scope's menu leads the row (`ChatScopeMenu`).
 struct InboxFilterChips: View {
     @Bindable var workspace: BotWorkspace
 
@@ -25,6 +25,8 @@ struct InboxFilterChips: View {
     var body: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 6) {
+                // First, so the drawer's narrow row never scrolls it out of reach.
+                ChatScopeMenu(workspace: workspace)
                 ForEach(filters, id: \.self) { filter in
                     chip(filter)
                 }
@@ -85,13 +87,235 @@ struct InboxFilterChips: View {
     }
 }
 
+/// Which chats the list shows (`docs/inbox.md` §5 Showing): where they came from, each group with
+/// its count, and Hide Empty Chats and Hide Muted Chats. Its own chip before the filters,
+/// filled while the scope isn't the standard one. Toggles keep the menu open on iPhone and iPad,
+/// so several go at once.
+struct ChatScopeMenu: View {
+    @Bindable var workspace: BotWorkspace
+
+    var body: some View {
+        let scope = workspace.chatScope
+        let tally = workspace.scopeTally()
+        // The groups present, and any hidden one, so what's hidden can always be shown again.
+        let groups = ChatSourceGroup.ordered(Array(tally.byGroup.keys) + Array(scope.hiddenGroups))
+        let isCustom = !scope.isStandard
+        Menu {
+            Section("Show Chats From") {
+                ForEach(groups, id: \.self) { group in
+                    Toggle(isOn: groupBinding(group)) {
+                        Image(systemName: SessionSource.symbol(for: group))
+                        Text(SessionSource.title(for: group))
+                        Text(ProjectCount.chats(tally.byGroup[group] ?? 0))
+                    }
+                    .modifier(KeepsMenuOpen())
+                }
+            }
+            Section {
+                Toggle(isOn: $workspace.chatScope.hidesEmpty) {
+                    Image(systemName: "bubble.left")
+                    Text("Hide Empty Chats")
+                    Text(ProjectCount.chats(tally.empty))
+                }
+                .modifier(KeepsMenuOpen())
+                Toggle(isOn: $workspace.chatScope.hidesMuted) {
+                    Image(systemName: "bell.slash")
+                    Text("Hide Muted Chats")
+                    Text(ProjectCount.chats(tally.muted))
+                }
+                .modifier(KeepsMenuOpen())
+            }
+            if isCustom {
+                Section {
+                    Button("Reset to Defaults", systemImage: "arrow.counterclockwise") {
+                        workspace.chatScope = .standard
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: isCustom ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                .font(InboxChipMetrics.font)
+                .imageScale(.large)
+                .foregroundStyle(isCustom ? Theme.primaryText : Theme.secondaryText)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .frame(minHeight: InboxChipMetrics.height)
+                .background {
+                    if isCustom {
+                        Capsule().fill(Theme.surfaceRaised)
+                    } else {
+                        Capsule().strokeBorder(Theme.hairline)
+                    }
+                }
+                .contentShape(Capsule())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel(isCustom ? Text("Chats shown, changed") : Text("Chats shown"))
+        .accessibilityHint("Choose which chats the list shows")
+        .help("Choose which chats the list shows")
+        .accessibilityIdentifier("chatScopeMenu")
+    }
+
+    private func groupBinding(_ group: ChatSourceGroup) -> Binding<Bool> {
+        Binding(
+            get: { workspace.chatScope.shows(group) },
+            set: { workspace.chatScope.set(group, shown: $0) }
+        )
+    }
+}
+
+/// A toggle that leaves its menu open on iPhone and iPad, so several go at once. A Mac menu
+/// closes on a click, as the system's do.
+private struct KeepsMenuOpen: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.menuActionDismissBehavior(.disabled)
+        #else
+        content
+        #endif
+    }
+}
+
+/// "12 scheduled runs hidden · Show" under the filters while the scope hides something here, so
+/// a chat never just goes missing (`docs/inbox.md` §5 Showing). Show puts everything back in the
+/// list until Hide (or the next launch), without changing the scope.
+struct HiddenChatsLine: View {
+    @Bindable var workspace: BotWorkspace
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    /// At the accessibility sizes the words take the width and Show goes under them.
+    private var layout: AnyLayout {
+        typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 6))
+    }
+
+    var body: some View {
+        let tally = workspace.scopeTally(forFilter: workspace.inboxFilter)
+        let count = tally.hiddenCount
+        if count > 0 {
+            let showing = workspace.showsHiddenChats
+            Button {
+                withAnimation(.smooth(duration: 0.25)) { workspace.showsHiddenChats.toggle() }
+            } label: {
+                layout {
+                    if !typeSize.isAccessibilitySize {
+                        Image(systemName: showing ? "eye" : "eye.slash")
+                            .foregroundStyle(Theme.tertiaryText)
+                            .accessibilityHidden(true)
+                    }
+                    Text(showing ? Self.showing(count) : Self.hidden(tally))
+                        .foregroundStyle(Theme.secondaryText)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(showing ? String(localized: "Hide") : String(localized: "Show"))
+                        .fontWeight(.semibold)
+                        .foregroundStyle(Theme.primaryText)
+                }
+                .font(InboxChipMetrics.lineFont)
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .modifier(SidebarRowInsets())
+            .accessibilityLabel(showing ? Self.showing(count) : Self.hidden(tally))
+            .accessibilityHint(showing ? Text("Hides them again") : Text("Shows them in the list until you hide them again"))
+            .accessibilityIdentifier("hiddenChatsLine")
+        }
+    }
+
+    /// Named by what's hidden when it's all one thing.
+    static func hidden(_ tally: ChatScope.Tally) -> String {
+        let count = tally.hiddenCount
+        switch tally.soleReason {
+        case .source(.scheduled)?:
+            return count == 1 ? String(localized: "1 scheduled run hidden") : String(localized: "\(count) scheduled runs hidden")
+        case .source(let group)?:
+            let name = SessionSource.title(for: group)
+            return count == 1 ? String(localized: "1 chat from \(name) hidden") : String(localized: "\(count) chats from \(name) hidden")
+        case .empty?:
+            return count == 1 ? String(localized: "1 empty chat hidden") : String(localized: "\(count) empty chats hidden")
+        case .muted?:
+            return count == 1 ? String(localized: "1 muted chat hidden") : String(localized: "\(count) muted chats hidden")
+        case nil:
+            // Scheduled runs are most of what a scope hides: named, the rest counted after them.
+            let runs = tally.hidden[.source(.scheduled)] ?? 0
+            if runs > 0 {
+                let others = count - runs
+                return runs == 1 ? String(localized: "1 scheduled run and \(others) more hidden")
+                    : String(localized: "\(runs) scheduled runs and \(others) more hidden")
+            }
+            return count == 1 ? String(localized: "1 chat hidden") : String(localized: "\(count) chats hidden")
+        }
+    }
+
+    static func showing(_ count: Int) -> String {
+        count == 1 ? String(localized: "Showing 1 hidden chat") : String(localized: "Showing \(count) hidden chats")
+    }
+}
+
+/// The list's end while Hermes has more: skeleton rows that ask for the next page when they come
+/// on screen, as before the scope. With less than a screenful showing they ask again each time a
+/// load ends: the end stays on screen then, and asking only as it appeared left it there for good
+/// when that moment fell in a load (the list read again) or the page that came was all hidden.
+/// Bounded by `ScopedPaging`: a screenful shown, the gateway's end, or its page limit (the end
+/// then offers `OlderChatsButton`).
+struct ListEndLoader: View {
+    let workspace: BotWorkspace
+
+    var body: some View {
+        SkeletonRows(count: 2)
+            .padding(.vertical, 8)
+            .modifier(SidebarRowInsets())
+            .task { await workspace.loadMoreSessions() }
+            .onChange(of: workspace.isLoadingSessions) { _, loading in
+                guard !loading, workspace.hasMoreSessions,
+                      workspace.shownChatCount < workspace.scopedPaging.screenful else { return }
+                Task { await workspace.loadMoreSessions() }
+            }
+    }
+}
+
+/// The list's end while older pages would all be hidden: they wait for the person instead of
+/// loading on and on (`ScopedPaging`).
+struct OlderChatsButton: View {
+    let workspace: BotWorkspace
+
+    var body: some View {
+        Button {
+            Task { await workspace.loadMoreSessions() }
+        } label: {
+            VStack(spacing: 2) {
+                Text("Show Older Chats")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.primaryText)
+                Text("Most chats loaded so far are hidden.")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.secondaryText)
+            }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 14)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(workspace.isLoadingSessions)
+        .modifier(SidebarRowInsets())
+    }
+}
+
 private enum InboxChipMetrics {
     #if os(macOS)
     static let height: CGFloat = 24
     static let font = Font.system(size: 11.5, weight: .semibold)
+    static let lineFont = Font.system(size: 11.5)
     #else
     static let height: CGFloat = 30
     static let font = Font.footnote.weight(.semibold)
+    static let lineFont = Font.footnote
     #endif
 }
 
