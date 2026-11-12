@@ -92,10 +92,6 @@ struct ChatScopeTests {
         var live = row(messages: 0)
         live.isLive = true
         #expect(ChatScope.standard.shows(live))
-        // Messages this device has that Hermes' row doesn't count yet.
-        var here = row(messages: 0)
-        here.hasMessagesHere = true
-        #expect(ChatScope.standard.shows(here))
         // Running doesn't bring back a source that's hidden: each scheduled run would flash in.
         var running = row("cron", messages: 0)
         running.isLive = true
@@ -178,6 +174,70 @@ struct ChatScopeTests {
     @Test func chatsOutOfScopeArentCountable() {
         let ids: Set<String> = ["s1", "root1", "s2", "cron_9"]
         #expect(BadgeScope.countable(ids, outOfScope: [(id: "cron_9", key: "cron_9"), (id: "s1", key: "root1")]) == ["s2"])
+    }
+
+    // MARK: Partition
+
+    private func fact(_ key: String, _ source: String? = "api_server", messages: Int? = 4, pinned: Bool = false) -> ScopePartition.Fact {
+        ScopePartition.Fact(key: key, source: source, messageCount: messages, isPinned: pinned)
+    }
+
+    private var facts: [ScopePartition.Fact] {
+        [fact("a"), fact("cron1", "cron"), fact("cron2", "cron", messages: 0), fact("empty", "cli", messages: 0),
+         fact("pinnedRun", "cron", pinned: true), fact("tg", "telegram"), fact("unknown", messages: nil)]
+    }
+
+    /// Hermes' fields alone settle most rows: only scheduled runs and empty chats are left to look at.
+    @Test func thePartitionHidesByHermesFields() {
+        let partition = ScopePartition(facts, scope: .standard) { _ in false }
+        #expect(partition.hidden == ["cron1": .source(.scheduled), "cron2": .source(.scheduled), "empty": .empty])
+        #expect(partition.byGroup == [.hermesApp: 2, .scheduled: 3, .terminal: 1, .telegram: 1])
+        #expect(partition.empty == 2)
+    }
+
+    /// Only the open chat, waiting chats, chats that need the person and (for empty ones) running
+    /// chats come back; a scheduled run that runs stays hidden.
+    @Test func exemptRowsComeBackFromTheirKeysAlone() {
+        let partition = ScopePartition(facts, scope: .standard) { _ in false }
+        #expect(partition.exempt(open: nil, waiting: [], needsYou: [], live: []).isEmpty)
+        #expect(partition.exempt(open: "cron1", waiting: [], needsYou: [], live: []) == ["cron1"])
+        // Open, but shown anyway: nothing to bring back.
+        #expect(partition.exempt(open: "a", waiting: [], needsYou: [], live: []).isEmpty)
+        #expect(partition.exempt(open: nil, waiting: ["empty"], needsYou: ["cron2"], live: ["cron1", "tg"]) == ["empty", "cron2"])
+        #expect(partition.exempt(open: nil, waiting: [], needsYou: [], live: ["empty"]) == ["empty"])
+        let left = partition.hidden(less: ["cron1"])
+        #expect(left == ["cron2": .source(.scheduled), "empty": .empty])
+    }
+
+    /// The partition and the single-row rule agree on every row.
+    @Test func thePartitionMatchesTheRowRule() {
+        var scope = ChatScope.standard
+        scope.hidesMuted = true
+        scope.set(.telegram, shown: false)
+        let muted: Set<String> = ["a", "cron1"]
+        let partition = ScopePartition(facts, scope: scope) { muted.contains($0) }
+        for fact in facts {
+            let row = ChatScope.Row(source: fact.source, messageCount: fact.messageCount, isPinned: fact.isPinned,
+                                    isMuted: muted.contains(fact.key))
+            #expect(partition.hidden[fact.key] == scope.hidingReason(row), "\(fact.key)")
+        }
+        // Mutes aren't looked up when they hide nothing.
+        var asked = 0
+        _ = ScopePartition(facts, scope: .standard) { _ in asked += 1; return false }
+        #expect(asked == 0)
+    }
+
+    @Test func aTallyFromWhatStaysHidden() {
+        let tally = ChatScope.Tally(hidden: [.source(.scheduled), .source(.scheduled), .empty])
+        #expect(tally.hiddenCount == 3)
+        #expect(tally.hidden == [.source(.scheduled): 2, .empty: 1])
+    }
+
+    /// A chat opened from elsewhere before the list has it has no count, and isn't empty.
+    @Test func aChatOpenedFromElsewhereIsntEmpty() {
+        let opened = HermesSession.opened(id: "s1")
+        #expect(opened.messageCount == nil)
+        #expect(ChatScope.standard.baseReason(group: .hermesApp, messageCount: opened.messageCount, isPinned: false, isMuted: false) == nil)
     }
 
     // MARK: Paging

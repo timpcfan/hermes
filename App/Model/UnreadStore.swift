@@ -151,16 +151,17 @@ final class UnreadStore {
     /// Chats the list's scope leaves out (`ChatScope`, `docs/inbox.md` §5 Showing): like muted
     /// ones, they're in no count outside the list, and aren't counted at all while hidden.
     private var outOfScopeKeys: Set<String> {
-        Set(workspace?.outOfScopeChats.map(\.session.stableID) ?? [])
+        workspace?.scopeResult.hiddenKeys ?? []
     }
 
     /// The chats the scope leaves out by where they came from, under each id a notice may name
     /// them by: the service extension and the push plugin don't count them either. Empty and
     /// muted chats stay countable, so a reply that lands in one while the app is away counts.
     private var outOfScopeBySource: [(id: String, key: String)] {
-        (workspace?.outOfScopeChats ?? []).compactMap { chat in
-            guard case .source = chat.reason else { return nil }
-            return (chat.session.id, chat.session.stableID)
+        guard let workspace else { return [] }
+        return workspace.outOfScope.compactMap { key, reason in
+            guard case .source = reason else { return nil }
+            return (workspace.session(forKey: key)?.id ?? key, key)
         }
     }
 
@@ -878,6 +879,7 @@ final class UnreadStore {
         scheduleSave()
         scheduleMuteEnd()
         sharePushMutes()
+        workspace?.noteOpenChatScope()
     }
 
     func unmute(_ key: String) {
@@ -885,6 +887,7 @@ final class UnreadStore {
         cache.mutes = mutes
         scheduleSave()
         sharePushMutes()
+        workspace?.noteOpenChatScope()
     }
 
     /// The Notification Service reads the mutes (it delivers muted chats quietly). A notice names

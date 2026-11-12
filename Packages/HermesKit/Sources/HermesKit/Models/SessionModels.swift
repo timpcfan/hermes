@@ -130,8 +130,9 @@ public struct HermesSession: Codable, Sendable, Hashable, Identifiable {
     /// A chat opened from somewhere else (the Board, a task's run, a link) before the list has it.
     /// It has no times of its own, so opening it never puts it at the top as "now": its row takes
     /// its last message's time once that's read, and Hermes' when the list has it (`RowTime`).
+    /// Nor a message count: unknown, never taken for an empty chat (`ChatScope`).
     public static func opened(id: String) -> HermesSession {
-        HermesSession(id: id, startedAt: nil, lastActive: nil)
+        HermesSession(id: id, startedAt: nil, lastActive: nil, messageCount: nil)
     }
 
     /// The name to show: title, else the first message, else a placeholder.

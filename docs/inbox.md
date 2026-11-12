@@ -321,9 +321,10 @@ The design also gives ⌥⌘↓ to "next mention"; in group chats the mention pi
     (`acp`), Dashboard, Scheduled Tasks (`cron`) and Other Sources (anything else: a test harness's
     `oneshot`, `speed-test`, `model-eval-…`). It lists the groups the loaded chats have, and any
     hidden one.
-  - **Hide Empty Chats**: Hermes' `message_count` of 0 (a row that doesn't say is never empty). Not
-    a chat this device has messages in or is sending one to, nor one with a turn running or a last
-    line read, nor a new chat waiting for the gateway ([chat.md](chat.md) §4).
+  - **Hide Empty Chats**: Hermes' `message_count` of 0 (a row that doesn't say is never empty, nor
+    is a chat opened from elsewhere before the list has it). A chat this device sent in counts its
+    message before Hermes' row does; one with a turn running and a new chat waiting for the gateway
+    ([chat.md](chat.md) §4) show too.
   - **Hide Muted Chats**.
   - **Reset to Defaults** when it isn't the default: scheduled tasks and empty chats hidden,
     muted chats shown. The button is filled while it isn't.
@@ -344,6 +345,12 @@ The design also gives ⌥⌘↓ to "next mention"; in group chats the mention pi
     screen. With most of a page hidden the end stays on screen, so it asks again whenever a load
     ends while fewer than 40 rows show, up to 6 pages at a time (`ScopedPaging`); then its end
     offers **Show Older Chats** instead of walking a history of scheduled runs.
+  - **Cost**: the sidebar's other work is unchanged. What the scope hides is worked out from
+    Hermes' fields once per change of the list, the scope or (while they hide anything) the mutes
+    (`ScopePartition`); the open, waiting, running and needing-you chats only bring rows back,
+    from small sets that change when a chat starts or stops, not with each word it streams
+    (`LiveActivity.liveKeys`, `needsYouKeys`). The list follows the open chat only while the scope
+    would hide it (`revealedChatKey`), so picking a chat redraws rows, not the list.
   - Not done: asking Hermes to leave sources out (`/api/sessions` has no such parameter), so hidden
     chats are still fetched with the rest.
 - **Mark All as Read** at the end of the Unread list and on a long press (right-click) of the

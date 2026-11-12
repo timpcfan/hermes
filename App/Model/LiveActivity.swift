@@ -19,6 +19,12 @@ final class LiveActivity {
     private(set) var lines: [String: ActivityLine] = [:] {
         didSet {
             for (key, slot) in slots where slot.line != lines[key] { slot.line = lines[key] }
+            // Written only when a chat starts or stops running or needing the person, never on
+            // each word: the chat list's scope reads them (`docs/inbox.md` §5 Showing).
+            let live = Set(lines.filter { $0.value.isLive }.keys)
+            if live != liveKeys { liveKeys = live }
+            let asking = Set(lines.filter { $0.value.needsYou }.keys)
+            if asking != needsYouKeys { needsYouKeys = asking }
             #if HERMES_PUSH
             // In front, the badge counts the chats whose row waits on the person (`docs/notifications.md` §2 Badge).
             if Set(lines.filter { $0.value.needsYou }.keys) != Set(oldValue.filter { $0.value.needsYou }.keys) {
@@ -27,6 +33,9 @@ final class LiveActivity {
             #endif
         }
     }
+    /// Chats with a line that's live (working, starting, waiting), and those that need the person.
+    private(set) var liveKeys: Set<String> = []
+    private(set) var needsYouKeys: Set<String> = []
     /// One chat's line, observed alone (`line(for:)`): a row follows its own chat, not every
     /// chat's line, which changes up to four times a second while one of them writes.
     @Observable final class Slot {

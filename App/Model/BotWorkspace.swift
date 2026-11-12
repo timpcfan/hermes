@@ -59,6 +59,8 @@ final class BotWorkspace: Identifiable {
     private(set) var sessions: [HermesSession] = [] {
         didSet {
             sessionsByKey = Dictionary(sessions.map { ($0.stableID, $0) }, uniquingKeysWith: { first, _ in first })
+            sessionsRevision &+= 1
+            noteOpenChatScope()
             unread.update()
             keepSessions()
         }
@@ -122,8 +124,39 @@ final class BotWorkspace: Identifiable {
     /// The list shows other rows: the counts outside it follow, and its end asks for pages again.
     private func scopeChanged() {
         scopedPaging.reset()
+        noteOpenChatScope()
         unread.update()
     }
+
+    /// The open chat, when the scope would hide it: it shows while it's open (`docs/inbox.md` §5
+    /// Showing). The list reads this, never `selection`, so picking a chat the scope shows anyway
+    /// redraws its row and not the list.
+    private(set) var revealedChatKey: String?
+
+    /// Changes in `revealedChatKey`'s inputs: the selection, the list, the scope, mutes.
+    func noteOpenChatScope() {
+        var key: String?
+        if case .session(let open) = selection {
+            // A chat the list doesn't have yet may be hidden once it does.
+            if let session = sessionsByKey[open] {
+                let muted = chatScope.hidesMuted && unread.isMuted(open)
+                if chatScope.baseReason(group: ChatSourceGroup(source: session.source), messageCount: session.messageCount,
+                                        isPinned: session.pinned, isMuted: muted) != nil {
+                    key = open
+                }
+            } else {
+                key = open
+            }
+        }
+        if key != revealedChatKey { revealedChatKey = key }
+    }
+
+    /// Bumped with each change of `sessions`: the scope's partition is built once per list.
+    @ObservationIgnored private(set) var sessionsRevision = 0
+    /// What the scope hides, for the list as it stands (`ScopePartition`), and the rows it shows
+    /// with the exemptions applied: worked out once per change, read many times per redraw.
+    @ObservationIgnored var scopePartitionCache: (key: ScopePartitionKey, partition: ScopePartition)?
+    @ObservationIgnored var scopeCache: (key: ScopeKey, result: ScopeResult)?
     /// A chat just archived from the list, for Undo.
     var recentlyArchived: HermesSession?
     /// Archive calls on their way, by chat: Undo goes after its archive, never alongside it.
@@ -184,6 +217,7 @@ final class BotWorkspace: Identifiable {
             }
             if case .session(let key) = selection { lastChatKey = key }
             if selection == nil { lastChatKey = nil }
+            noteOpenChatScope()
             if let key = unread.openKey {
                 activity.opened(key)
                 // Marked unread by hand: opening it clears the dot (`docs/inbox.md` §4).
@@ -610,13 +644,6 @@ final class BotWorkspace: Identifiable {
         conversations[key]?.isWorking ?? false
     }
 
-    /// This device has messages in the chat, or is sending one, that Hermes' row may not count
-    /// yet (a chat started here): Hide Empty Chats leaves it be (`ChatScope`).
-    func hasMessagesHere(sessionKey key: String) -> Bool {
-        guard let conversation = conversations[key] else { return false }
-        return !conversation.isEmpty || conversation.isWorking
-    }
-
     /// Chats the app follows live, by inbox key (`UnreadStore`): opened chats and Bot Chats.
     var attachedConversations: [(String, ConversationModel)] {
         var all = conversations.map { ($0.key, $0.value) }
@@ -741,6 +768,8 @@ final class BotWorkspace: Identifiable {
             session.source = result.source
             session.startedAt = result.sessionStarted
             session.lastActive = result.lastActive ?? result.sessionStarted
+            // Found by what was said in it: not empty, whatever its count turns out to be.
+            session.messageCount = nil
         }
         list(session)
         pick(.session(session.stableID))
@@ -779,6 +808,8 @@ final class BotWorkspace: Identifiable {
         if !sessions.contains(where: { $0.stableID == session.stableID }) {
             var row = session
             row.lastActive = .now
+            // Its first message is on its way: not an empty chat, before Hermes' row says so.
+            row.messageCount = max(row.messageCount ?? 0, 1)
             sessions.insert(row, at: 0)
         }
         if conversation === draft {
@@ -901,6 +932,8 @@ final class BotWorkspace: Identifiable {
         guard let key = conversation.stableKey else { return }
         if let index = sessions.firstIndex(where: { $0.stableID == key }) {
             sessions[index].lastActive = .now
+            // A turn ran in it here: it has messages, whatever the last list said.
+            sessions[index].messageCount = max(sessions[index].messageCount ?? 0, 1)
             if let id = conversation.sessionID, id != sessions[index].id {
                 // Compression moved the conversation to a new session id; keep the row's identity.
                 if sessions[index].lineageRootID == nil { sessions[index].lineageRootID = key }
@@ -1353,6 +1386,8 @@ final class BotWorkspace: Identifiable {
         row.title = title
         row.source = parent?.source ?? PreviewBridge.sessionSource
         row.preview = parent?.preview
+        // The parent's messages: never an empty chat (nil when there's no parent row to say).
+        row.messageCount = parent?.messageCount
         if !sessions.contains(where: { $0.stableID == row.stableID }) {
             sessions.insert(row, at: 0)
         }

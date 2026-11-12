@@ -96,7 +96,7 @@ struct ChatScopeMenu: View {
 
     var body: some View {
         let scope = workspace.chatScope
-        let tally = workspace.scopeTally()
+        let tally = workspace.menuTally
         // The groups present, and any hidden one, so what's hidden can always be shown again.
         let groups = ChatSourceGroup.ordered(Array(tally.byGroup.keys) + Array(scope.hiddenGroups))
         let isCustom = !scope.isStandard
@@ -194,7 +194,7 @@ struct HiddenChatsLine: View {
     }
 
     var body: some View {
-        let tally = workspace.scopeTally(forFilter: workspace.inboxFilter)
+        let tally = workspace.hiddenTally(forFilter: workspace.inboxFilter)
         let count = tally.hiddenCount
         if count > 0 {
             let showing = workspace.showsHiddenChats

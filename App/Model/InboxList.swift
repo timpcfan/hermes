@@ -1,6 +1,35 @@
 import Foundation
 import HermesKit
 
+/// What `BotWorkspace.scopePartition` was built from.
+struct ScopePartitionKey: Equatable {
+    var revision: Int
+    var scope: ChatScope
+    /// Only while the scope hides muted chats.
+    var mutes: MuteList?
+}
+
+/// What `BotWorkspace.scopeResult` was worked out from: the partition, Show, and the few keys
+/// that bring a hidden row back.
+struct ScopeKey: Equatable {
+    var partition: ScopePartitionKey?
+    var showsAll: Bool
+    var open: String?
+    var waiting: Set<String>
+    var needsYou: Set<String>
+    var live: Set<String>
+}
+
+struct ScopeResult {
+    /// The rows the list shows, in Hermes' order.
+    var shown: [HermesSession]
+    /// The rows it leaves out now, by key: none while Show is on.
+    var hidden: [String: ChatScope.Reason]
+    var hiddenKeys: Set<String>
+    /// What the person's scope hides, Show on or off, for the hidden line.
+    var tallyHidden: [String: ChatScope.Reason]
+}
+
 /// The filters over the chat list (`filterChip`, `docs/inbox.md` §5).
 enum InboxFilter: String, CaseIterable {
     case all, unread, needsYou, running
@@ -70,33 +99,53 @@ extension BotWorkspace {
 
     // MARK: Scope (`docs/inbox.md` §5 Showing)
 
-    /// The scope the list uses now: everything while the hidden line's Show is on.
-    var activeScope: ChatScope {
-        showsHiddenChats ? .everything : chatScope
+    /// What the scope hides from Hermes' fields alone, built once per change of the list, the
+    /// scope or (while they hide anything) the mutes. Reading it registers those, and only those.
+    var scopePartition: ScopePartition {
+        let list = sessions
+        let scope = chatScope
+        let mutes = scope.hidesMuted ? unread.mutes : nil
+        let key = ScopePartitionKey(revision: sessionsRevision, scope: scope, mutes: mutes)
+        if let cached = scopePartitionCache, cached.key == key { return cached.partition }
+        let partition = ScopePartition(
+            list.lazy.map { ScopePartition.Fact(key: $0.stableID, source: $0.source, messageCount: $0.messageCount, isPinned: $0.pinned) },
+            scope: scope
+        ) { mutes?.isMuted($0) ?? false }
+        scopePartitionCache = (key, partition)
+        return partition
     }
 
-    /// What the scope weighs for a chat: Hermes' row and what this device sees of it.
-    func scopeRow(_ session: HermesSession) -> ChatScope.Row {
-        let key = session.stableID
-        let line = activity.line(for: key)
-        return ChatScope.Row(
-            source: session.source,
-            messageCount: session.messageCount,
-            isPinned: session.pinned,
-            isOpen: selection == .session(key),
-            isWaiting: waitingChat(forKey: key) != nil,
-            isLive: line?.isLive == true || isWorking(sessionKey: key),
-            needsYou: line?.needsYou == true,
-            hasMessagesHere: unread.lastLines[key] != nil || hasMessagesHere(sessionKey: key),
-            isMuted: unread.isMuted(key)
+    /// The rows the scope shows and what it hides, with the open, waiting, running and
+    /// needing-you chats brought back. Those come from small sets that change when a chat starts
+    /// or stops, never from a look at every row, so a word streaming in a chat or a pick in the
+    /// list doesn't make the list work this out again (`docs/inbox.md` §5 Showing).
+    var scopeResult: ScopeResult {
+        let partition = scopePartition
+        let showsAll = showsHiddenChats
+        let key = ScopeKey(
+            partition: scopePartitionCache?.key, showsAll: showsAll,
+            open: revealedChatKey, waiting: Set(waitingChats.map(\.rowKey)),
+            needsYou: activity.needsYouKeys, live: activity.liveKeys
         )
+        if let cached = scopeCache, cached.key == key { return cached.result }
+        let exempt = partition.exempt(open: key.open, waiting: key.waiting, needsYou: key.needsYou, live: key.live)
+        let hidden = partition.hidden(less: exempt)
+        let result = if showsAll || hidden.isEmpty {
+            ScopeResult(shown: sessions, hidden: [:], hiddenKeys: [], tallyHidden: hidden)
+        } else {
+            ScopeResult(shown: sessions.filter { hidden[$0.stableID] == nil }, hidden: hidden,
+                        hiddenKeys: Set(hidden.keys), tallyHidden: hidden)
+        }
+        scopeCache = (key, result)
+        return result
     }
 
     /// The chats the scope lets into the list, in Hermes' order.
-    var scopedSessions: [HermesSession] {
-        let scope = activeScope
-        return sessions.filter { scope.shows(scopeRow($0)) }
-    }
+    var scopedSessions: [HermesSession] { scopeResult.shown }
+
+    /// Chats the list leaves out now, and why: the counts outside the list skip them (`BadgeScope`).
+    /// Empty while Show is on.
+    var outOfScope: [String: ChatScope.Reason] { scopeResult.hidden }
 
     /// Rows the list shows with no filter, for paging on (`ScopedPaging`).
     var shownChatCount: Int {
@@ -104,27 +153,30 @@ extension BotWorkspace {
         return scopedSessions.reduce(0) { $1.pinned || !projects.isScoped($1) ? $0 + 1 : $0 }
     }
 
-    /// The chats the scope leaves out and why: the counts outside the list skip them
-    /// (`BadgeScope`). Shown again (Show, or the menu), they count again.
-    var outOfScopeChats: [(session: HermesSession, reason: ChatScope.Reason)] {
-        let scope = activeScope
-        return sessions.compactMap { session in scope.hidingReason(scopeRow(session)).map { (session, $0) } }
+    /// What the person's scope hides (Show on or off) among the chats a filter covers, for the
+    /// hidden line: a look at the hidden rows only.
+    func hiddenTally(forFilter filter: InboxFilter) -> ChatScope.Tally {
+        let hidden = scopeResult.tallyHidden
+        guard !hidden.isEmpty else { return ChatScope.Tally() }
+        let projects = projects!
+        let reasons = hidden.compactMap { key, reason -> ChatScope.Reason? in
+            switch filter {
+            case .all:
+                guard let session = session(forKey: key), session.pinned || !projects.isScoped(session) else { return nil }
+            default:
+                guard matches(filter, key: key) else { return nil }
+            }
+            return reason
+        }
+        return ChatScope.Tally(hidden: reasons)
     }
 
-    /// The groups and what the person's scope hides (whether or not Show is on): every chat loaded
-    /// for the scope's menu, the chats the current filter covers for the hidden line.
-    func scopeTally(forFilter filter: InboxFilter? = nil) -> ChatScope.Tally {
-        let considered: [HermesSession]
-        switch filter {
-        case nil:
-            considered = sessions
-        case .all?:
-            let projects = projects!
-            considered = sessions.filter { $0.pinned || !projects.isScoped($0) }
-        case let filter?:
-            considered = sessions.filter { matches(filter, key: $0.stableID) }
-        }
-        return chatScope.tally(considered.map(scopeRow))
+    /// The groups present with their counts, and the empty and muted chats, for the scope's menu.
+    var menuTally: ChatScope.Tally {
+        let partition = scopePartition
+        let mutes = unread.mutes
+        let muted = mutes.ends.keys.reduce(0) { mutes.isMuted($1) && session(forKey: $1) != nil ? $0 + 1 : $0 }
+        return ChatScope.Tally(hidden: [], byGroup: partition.byGroup, empty: partition.empty, muted: muted)
     }
 
     /// ⌥⌘↓ / ⌥⌘↑: the next or previous unread chat (or Bot) along the list.
