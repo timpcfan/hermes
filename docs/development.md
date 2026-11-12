@@ -446,7 +446,10 @@ its time since the process started (`LaunchTrace`: the model, the first view, th
 window turning visible on a Mac (its first frame), the first chat row on screen, Bots and last
 lines, the gateway's answer, the socket, the fresh lists, each row's last line), and the chat load
 steps above with it. `--many-chats N` on either mock adds N ordinary chats (every fifth with two
-unread replies), for a list as long as a well-used gateway's.
+unread replies), for a list as long as a well-used gateway's. `--scheduled-runs N` on either mock
+adds N scheduled task runs every 10 minutes (`source='cron'`, most with no title and no messages,
+every tenth with a reply), two empty chats and three chats from test harnesses, for what the chat
+list shows and hides ([inbox.md](inbox.md) §5 Showing).
 With `-HERMES_SEARCH` and `-HERMES_SEARCH_OPEN YES`, `-HERMES_SEARCH_AFTER <s>` waits that long
 after launch before typing, and the load log marks `search result opened` for the chat it opens. `-HERMES_RESTORE bot:ops` (or `session:<key>`) opens as if the
 window had been showing that chat; with `-HERMES_OPEN bot:ops` (or `-HERMES_OPEN_SESSION <key>`)

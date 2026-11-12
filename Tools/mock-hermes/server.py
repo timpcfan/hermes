@@ -176,6 +176,37 @@ def seed_many_chats(count):
         SESSIONS[sid]["_last_read_at"] = started + 30 if i % 5 == 0 else started + 600
 
 
+SCHEDULED_JOBS = [("job_inbox_sweep", "Inbox sweep", "Sort new mail and flag anything urgent."),
+                  ("job_price_watch", "Price watch", "Check the watched prices and report changes.")]
+
+
+def seed_scheduled_runs(count):
+    """`--scheduled-runs N`: a gateway whose scheduled tasks run every 10 minutes, as in #111. Hermes
+    keeps a session for every run (`source='cron'`, id `cron_<job>_<timestamp>`), most with no title
+    and no messages; every tenth said something. Also two chats started and left empty, and chats
+    from test harnesses (`oneshot`, `speed-test`, `model-eval-…`), so the list's scope
+    (docs/inbox.md §5 Showing) has each kind to hide or show."""
+    for i in range(count):
+        job_id, name, prompt = SCHEDULED_JOBS[i % len(SCHEDULED_JOBS)]
+        start = NOW - 4 * 60 - (i // len(SCHEDULED_JOBS)) * 10 * 60 - (i % len(SCHEDULED_JOBS)) * 7
+        sid = f"cron_{job_id}_{int(start)}"
+        said = i % 10 == 3
+        session_row(sid, name if said else None, "cron", start, start + 20, "")
+        SESSIONS[sid]["ended_at"] = start + 20
+        if said:
+            add_message(sid, "user", prompt, timestamp=start)
+            add_message(sid, "assistant", f"{name}: 2 things changed since the last run.", timestamp=start + 20)
+    # Started and left: nothing in them.
+    session_row("api_empty_1", None, "api_server", NOW - 50 * 60, NOW - 50 * 60, "")
+    session_row("cli_empty_1", None, "cli", NOW - 3 * HOUR - 600, NOW - 3 * HOUR - 600, "")
+    for sid, source, title, ago in [("oneshot_1", "oneshot", "One-shot check", 70 * 60),
+                                    ("speed_1", "speed-test", "Speed test", 2 * HOUR),
+                                    ("eval_1", "model-eval-sonnet", "Model eval: summaries", 5 * HOUR)]:
+        session_row(sid, title, source, NOW - ago, NOW - ago, "")
+        add_message(sid, "user", "Reply with OK.", timestamp=NOW - ago - 5)
+        add_message(sid, "assistant", "OK.", timestamp=NOW - ago)
+
+
 def add_message(sid, role, content, **extra):
     with LOCK:
         rows = MESSAGES.setdefault(sid, [])
@@ -1352,6 +1383,8 @@ def main():
                         help="hold every run's events this long after its stream opens, as a stream that attached late")
     parser.add_argument("--many-chats", type=int, default=0, metavar="N",
                         help="seed N more ordinary chats (seed_many_chats), to measure a long chat list")
+    parser.add_argument("--scheduled-runs", type=int, default=0, metavar="N",
+                        help="seed N scheduled task runs, most of them empty, plus empty and test chats (seed_scheduled_runs)")
     args = parser.parse_args()
     if args.starve:
         STARVE.start(float("inf"), gap=STARVE.parse_gap(args.starve))
@@ -1361,6 +1394,8 @@ def main():
     seed()
     if args.many_chats:
         seed_many_chats(args.many_chats)
+    if args.scheduled_runs:
+        seed_scheduled_runs(args.scheduled_runs)
     install_widgets(sys.modules[__name__], enabled=not args.no_widgets)
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     server.daemon_threads = True

@@ -2974,6 +2974,8 @@ def main():
     parser.add_argument("--long-chat", action="store_true", help="seed 'Homelab rebuild', a chat as big as a long real one")
     parser.add_argument("--many-chats", type=int, default=0, metavar="N",
                         help="seed N more ordinary chats on the gateway, to measure a long chat list")
+    parser.add_argument("--scheduled-runs", type=int, default=0, metavar="N",
+                        help="seed N scheduled task runs on the gateway, most of them empty, plus empty and test chats")
     parser.add_argument("--starve", metavar="MIN-MAX",
                         help="a Mac too loaded to run Hermes, from launch: both mocks answer in bursts every MIN-MAX seconds, "
                              "health checks too (starve.py; POST /api/mock/starve to start, change or stop it)")
@@ -3056,6 +3058,8 @@ def main():
             gateway.seed_long_chat()
         if args.many_chats:
             gateway.seed_many_chats(args.many_chats)
+        if args.scheduled_runs:
+            gateway.seed_scheduled_runs(args.scheduled_runs)
         GATEWAY_PAGING.extend([gateway.page_rows, gateway.throttle])
         GATEWAY.append(gateway)
         api = ThreadingHTTPServer((args.host, args.gateway_port), gateway.Handler)
