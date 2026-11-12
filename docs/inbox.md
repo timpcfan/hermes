@@ -344,7 +344,9 @@ The design also gives ⌥⌘↓ to "next mention"; in group chats the mention pi
   - **Paging**: Hermes sends 50 chats a page and the list asks for the next when its end comes on
     screen. With most of a page hidden the end stays on screen, so it asks again whenever a load
     ends while fewer than 40 rows show, up to 6 pages at a time (`ScopedPaging`); then its end
-    offers **Show Older Chats** instead of walking a history of scheduled runs.
+    offers **Show Older Chats** instead of walking a history of scheduled runs. A refresh that
+    lands while a page is on its way starts the list over, and that page is dropped: added after
+    the refreshed first page, it would leave a gap of chats that never load.
   - **Cost**: the sidebar's other work is unchanged. What the scope hides is worked out from
     Hermes' fields once per change of the list, the scope or (while they hide anything) the mutes
     (`ScopePartition`); the open, waiting, running and needing-you chats only bring rows back,

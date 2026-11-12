@@ -166,6 +166,9 @@ final class BotWorkspace: Identifiable {
     /// Server-side paging position. Pinned rows are back-filled outside the page, so
     /// `sessions.count` can't be used as the next offset.
     @ObservationIgnored private var nextSessionOffset = 0
+    /// Bumped whenever the list starts over (a refresh, the cache, a reset): a page asked for
+    /// before belongs to the old list (`loadSessionPage`).
+    @ObservationIgnored private var sessionPagesGeneration = 0
     /// The gateway's chat list arrived this launch: the device's copy never goes over it.
     @ObservationIgnored private var hasFetchedSessions = false
     private(set) var modelOptions: ModelOptions?
@@ -487,6 +490,7 @@ final class BotWorkspace: Identifiable {
         guard let cached = SessionsCache.load(id) else { return }
         sessions = cached
         nextSessionOffset = cached.count
+        sessionPagesGeneration &+= 1
         LaunchTrace.mark("cached chats shown (\(cached.count))", id: "cached chats")
     }
 
@@ -508,6 +512,7 @@ final class BotWorkspace: Identifiable {
         ModelOptionsCache.remove(id)
         LastLinesCache.remove(id)
         nextSessionOffset = 0
+        sessionPagesGeneration &+= 1
         modelOptions = nil
         connection = .idle
         Task { await connect() }
@@ -1115,6 +1120,7 @@ final class BotWorkspace: Identifiable {
             #endif
             hasMoreSessions = page.hasMore
             nextSessionOffset = limit
+            sessionPagesGeneration &+= 1
             for session in sessions {
                 conversations[session.stableID]?.adoptSessionID(session.id)
                 // A model picked on another device follows into the open chat (`docs/sessions-and-models.md` §4).
@@ -1238,11 +1244,17 @@ final class BotWorkspace: Identifiable {
         guard let client, hasMoreSessions, !isLoadingSessions else { return false }
         isLoadingSessions = true
         defer { isLoadingSessions = false }
-        guard let page = try? await client.sessions(limit: 50, offset: nextSessionOffset) else { return false }
+        let offset = nextSessionOffset
+        let generation = sessionPagesGeneration
+        guard let page = try? await client.sessions(limit: 50, offset: offset) else { return false }
+        // A refresh replaced the list while this page was on its way (it doesn't wait for one):
+        // added now, the page would sit after a first page that no longer leads up to it, and the
+        // rows between would never load.
+        guard generation == sessionPagesGeneration else { return false }
         let known = Set(sessions.map(\.stableID))
         sessions += page.sessions.filter { !known.contains($0.stableID) && !$0.isInternalChild }
         hasMoreSessions = page.hasMore
-        nextSessionOffset += 50
+        nextSessionOffset = offset + 50
         return true
     }
 
