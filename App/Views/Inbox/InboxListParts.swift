@@ -33,7 +33,9 @@ struct InboxFilterChips: View {
             }
             .padding(.horizontal, SidebarMetrics.listInset + SidebarMetrics.rowPadding)
         }
-        .scrollIndicators(.hidden)
+        // Never, not hidden: a Mac with a mouse draws a hidden indicator anyway once the row
+        // (the scope's button and three chips) is wider than the sidebar.
+        .scrollIndicators(.never)
         .scrollClipDisabled()
         .padding(.vertical, 8)
         .modifier(EdgeToEdgeRow(inStack: inStack))
