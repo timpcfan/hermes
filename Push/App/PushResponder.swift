@@ -253,15 +253,20 @@ enum PushResponder {
         let useBackend = routedProfile != nil || notice.profile != nil || workspace.bot.backend != nil || workspace.roster?.state.isOnline == true
         if useBackend {
             let profile = routedProfile ?? notice.profile ?? workspace.bot.profile
-            _ = try await withSocket(workspace) { request in
-                var resume: [String: JSONValue] = ["session_id": .string(chat), "omit_messages": .bool(true)]
-                if let profile = profile?.trimmingCharacters(in: .whitespacesAndNewlines), !profile.isEmpty {
-                    resume["profile"] = .string(profile)
+            _ = try await withSocket(workspace, submitting: { request, submit in
+                func resume() async throws -> String {
+                    var resume: [String: JSONValue] = ["session_id": .string(chat), "omit_messages": .bool(true)]
+                    if let profile = profile?.trimmingCharacters(in: .whitespacesAndNewlines), !profile.isEmpty {
+                        resume["profile"] = .string(profile)
+                    }
+                    let resumed = try await request("session.resume", resume)
+                    guard let runtime = resumed["session_id"]?.stringValue else { throw Failure.expired }
+                    return runtime
                 }
-                let resumed = try await request("session.resume", resume)
-                guard let runtime = resumed["session_id"]?.stringValue else { throw Failure.expired }
-                return try await request("prompt.submit", ["session_id": .string(runtime), "text": .string(text)])
-            }
+                // One id for the reply, so a resend after a stale session is the same message.
+                let reply = PromptSubmitContract(sessionID: try await resume(), text: text, queued: false)
+                return try await PromptSubmitContract.submittingOnce(reply, send: submit, resume: resume)
+            })
             return
         }
         guard let apiKey, let baseURL = workspace.bot.baseURL else { throw Failure.unknownGateway }
@@ -283,16 +288,35 @@ enum PushResponder {
     }
 
     typealias Request = (_ method: String, _ params: [String: JSONValue]) async throws -> JSONValue
+    /// `prompt.submit` with the params the socket carrying it takes (`PromptSubmitContract`).
+    typealias Submit = (_ submit: PromptSubmitContract) async throws -> JSONValue
 
     /// The gateway's backend socket: the live one if it's up, else a fresh one just for this.
     @MainActor
     static func withSocket(_ workspace: BotWorkspace, _ body: (Request) async throws -> JSONValue) async throws -> JSONValue {
+        try await withSocket(workspace, submitting: { request, _ in try await body(request) })
+    }
+
+    /// `withSocket`, for a body that also sends a message.
+    @MainActor
+    static func withSocket(
+        _ workspace: BotWorkspace,
+        submitting body: (@escaping Request, @escaping Submit) async throws -> JSONValue
+    ) async throws -> JSONValue {
         if let roster = workspace.roster, roster.state.isOnline {
-            return try await body { method, params in try await roster.request(method, params, timeout: .seconds(20)) }
+            return try await body(
+                { method, params in try await roster.request(method, params, timeout: .seconds(20)) },
+                { submit in try await roster.submitPrompt(submit, timeout: .seconds(20)) }
+            )
         }
         let socket = try await makeSocket(workspace)
         defer { Task { await socket.close() } }
-        return try await body { method, params in try await socket.request(method, params, timeout: .seconds(20)) }
+        return try await body(
+            { method, params in try await socket.request(method, params, timeout: .seconds(20)) },
+            { submit in
+                try await socket.request("prompt.submit", submit.params(sessionAuthority: await socket.sessionAuthority), timeout: .seconds(20))
+            }
+        )
     }
 
     /// A one-off connection to the gateway's backend with the saved sign-in (a local backend's

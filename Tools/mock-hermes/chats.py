@@ -107,13 +107,15 @@ def install(backend_globals, gateway_module):
             print(f"[mock-hermes] prompt.submit with {', '.join(refs)}", flush=True)
         if runtime is None or runtime.get("kind") != "chat":
             return original["prompt.submit"](params)
-        # A runtime another client closed answers 4001, as Hermes's `session.close` leaves it.
-        B["runtime_for"](params)
-        pending_model_takes_over(sid)
-        info = session_model(runtime["stored"])
-        CALLS.append({"method": "prompt.submit", "session_id": sid, "stored": runtime["stored"],
-                      "text": params.get("text") or "", "model": info["model"], "provider": info["provider"]})
-        return submit_chat(sid, runtime, params.get("text") or "", bool(params.get("queued")), B["submitted_kind"](params))
+        def run_submit(sid, runtime, params):
+            pending_model_takes_over(sid)
+            info = session_model(runtime["stored"])
+            CALLS.append({"method": "prompt.submit", "session_id": sid, "stored": runtime["stored"],
+                          "text": params.get("text") or "", "model": info["model"], "provider": info["provider"]})
+            return submit_chat(sid, runtime, params.get("text") or "", bool(params.get("queued")), B["submitted_kind"](params))
+
+        # The same contract as every other chat: refusals, `not_found` and admissions (backend.py `admit_prompt`).
+        return B["admit_prompt"](params, run_submit)
 
     B["CHATS_HOOKS"].update({"add_message": chat_add_message, "finish": finish})
     methods["session.create"] = create
