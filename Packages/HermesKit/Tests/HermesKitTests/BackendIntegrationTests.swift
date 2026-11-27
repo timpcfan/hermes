@@ -408,10 +408,10 @@ struct BackendIntegrationTests {
         }
 
         let messages = await socket.messages()
-        _ = try await socket.request("prompt.submit", [
-            "session_id": .string(runtime),
-            "text": .string("Quick reply from push notification"),
-        ])
+        _ = try await submit(
+            PromptSubmitContract(sessionID: runtime, text: "Quick reply from push notification", queued: false),
+            on: socket
+        )
         var live = LiveTurn(id: "push-reply", sessionID: runtime)
         var settled = false
         for await message in messages {
@@ -424,6 +424,32 @@ struct BackendIntegrationTests {
         }
         #expect(live.turn.state == .complete)
         #expect(!live.turn.answer.isEmpty)
+    }
+
+    /// A plugin command without a chat of its own (`docs/notifications.md` §1.2): the session
+    /// authority refuses it without a session of the profile it names, so the socket runs it in that
+    /// profile's Bot Chat; the legacy dispatcher gets it as it always did. Both answer it.
+    @Test func aCommandWithoutAChatRunsOnBoth() async throws {
+        let (_, socket) = try await connect()
+        defer { Task { await socket.close() } }
+        let pending: [String: JSONValue] = ["name": .string("memory"), "arg": .string("pending")]
+        #expect(try await socket.request("command.dispatch", pending)["type"]?.stringValue == "exec")
+        var scout = pending
+        scout["profile"] = .string("scout")
+        // Several at once share one lookup per profile.
+        async let first = socket.request("command.dispatch", scout)
+        async let second = socket.request("command.dispatch", scout)
+        #expect(try await [first, second].map { $0["type"]?.stringValue } == ["exec", "exec"])
+        guard await socket.sessionAuthority else { return }
+        // A chat's own command keeps its chat, and a session that isn't there is refused.
+        var stray = pending
+        stray["session_id"] = .string("rt-gone")
+        let refused = await #expect(throws: GatewayRPCError.self) { try await socket.request("command.dispatch", stray) }
+        #expect(refused?.isSessionNotFound == true)
+        let missing = await #expect(throws: GatewayRPCError.self) {
+            try await socket.request("command.dispatch", ["name": .string("no-such-command")])
+        }
+        #expect(missing?.code == 4001 && missing?.refusalReason == "unsupported_command")
     }
 }
 
