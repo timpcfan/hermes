@@ -124,4 +124,24 @@ struct NoticeRoutingTests {
         #expect(scoped.destination(for: reply("sess_new", profile: "researcher")) == .chat("p:researcher:sess_new"))
         #expect(scoped.destination(for: reply("sess_new", profile: "default")) == .chat("p:default:sess_new"))
     }
+
+    @Test("A link opens a Bot's own chat as the Bot")
+    func knownBotChat() {
+        #expect(routing.knownChat("sess_researcher") == .bot("researcher"))
+        #expect(routing.knownChat("sess_primary") == .bot("default"))
+    }
+
+    @Test("A link opens a listed chat by its list key, from its id or its stable id")
+    func knownListedChat() {
+        #expect(routing.knownChat("sess_listed") == .chat("key_listed"))
+        #expect(routing.knownChat("key_listed") == .chat("key_listed"))
+        #expect(routing.knownChat("api_1760_welcome") == .chat("api_1760_welcome"))
+    }
+
+    @Test("A link to a chat the app doesn't know opens nothing, where a notice still opens it")
+    func unknownChatByLink() {
+        #expect(routing.knownChat("sess_elsewhere") == nil)
+        #expect(routing.knownChat("") == nil)
+        #expect(routing.destination(for: reply("sess_elsewhere")) == .chat("sess_elsewhere"))
+    }
 }
