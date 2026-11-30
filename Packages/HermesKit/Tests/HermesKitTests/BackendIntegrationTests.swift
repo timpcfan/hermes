@@ -3,7 +3,8 @@ import Testing
 @testable import HermesKit
 
 /// Runs against `Tools/mock-hermes/backend.py` when `HERMES_MOCK_BACKEND` is set
-/// (e.g. `HERMES_MOCK_BACKEND=http://127.0.0.1:19119 swift test`).
+/// (e.g. `HERMES_MOCK_BACKEND=http://127.0.0.1:19119 swift test`), started as Hermes Agent 0.23.4
+/// (`--hermes-version 0.23.4 --session-authority`) so both approval shapes are tested.
 @Suite("Mock backend round trip", .enabled(if: ProcessInfo.processInfo.environment["HERMES_MOCK_BACKEND"] != nil))
 struct BackendIntegrationTests {
     private var baseURL: URL { URL(string: ProcessInfo.processInfo.environment["HERMES_MOCK_BACKEND"]!)! }
@@ -87,7 +88,9 @@ struct BackendIntegrationTests {
         #expect(asset["data"]?.stringValue?.hasPrefix("data:image/png;base64,") == true)
     }
 
-    @Test func botChatTurnStreamsAndSettles() async throws {
+    /// A turn the mock loses never settles, so the wait is bounded: the test fails in a minute
+    /// instead of holding the run until something outside it gives up.
+    @Test(.timeLimit(.minutes(1))) func botChatTurnStreamsAndSettles() async throws {
         let (_, socket) = try await connect()
         defer { Task { await socket.close() } }
         let list = try await socket.request("session.list", ["profile": .string("writer"), "title": .string(botChatTitle), "include_hidden": .bool(true)])
@@ -116,13 +119,24 @@ struct BackendIntegrationTests {
         #expect(live.turn.steps.contains { if case .tool(let tool) = $0 { tool.status == .succeeded && tool.callID != nil } else { false } })
     }
 
+    /// Sends a session prompt's answer and says how it went, as the chat reads it.
+    private func send(_ call: SessionPromptCall, on socket: GatewaySocket) async -> SessionPromptOutcome {
+        do {
+            return SessionPrompts.outcome(result: try await socket.request(call.method, call.params))
+        } catch {
+            return SessionPrompts.outcome(error: error)
+        }
+    }
+
+    /// Asks for an approval as the server request gateways before Hermes Agent 0.23 send ("older"
+    /// in the message asks the mock for that shape when it runs as 0.23).
     @Test func approvalsAreServerRequests() async throws {
         let (_, socket) = try await connect()
         defer { Task { await socket.close() } }
         let created = try await socket.request("session.create", ["profile": .string("default"), "title": .string("scratch")])
         let runtime = try #require(created["session_id"]?.stringValue)
         let messages = await socket.messages()
-        _ = try await submit(PromptSubmitContract(sessionID: runtime, text: "please approve the cleanup", queued: false), on: socket)
+        _ = try await submit(PromptSubmitContract(sessionID: runtime, text: "please approve the older cleanup", queued: false), on: socket)
         var answer = ""
         for await message in messages {
             switch message {
@@ -142,6 +156,50 @@ struct BackendIntegrationTests {
         // The gateway path's approved answer (the mock's `chats.py`), which runs the tool and
         // reports the build; the approval request and the response are the contract.
         #expect(answer.contains("succeeded in 41.2 s"))
+    }
+
+    /// Hermes Agent 0.23's session authority asks with an `approval.request` event instead and takes
+    /// the answer as `approval.respond` with exactly four keys (`docs/chat.md` §2). A second answer,
+    /// and one after the turn ended, settle quietly. It needs the mock started as 0.23.4.
+    @Test func approvalsAreSessionEvents() async throws {
+        let (_, socket) = try await connect()
+        defer { Task { await socket.close() } }
+        // A mock without the session authority never asks this way, so passing would prove nothing.
+        guard await socket.sessionAuthority else {
+            Issue.record("The mock backend runs without the session authority: start it with --hermes-version 0.23.4 --session-authority")
+            return
+        }
+        let created = try await socket.request("session.create", ["profile": .string("writer"), "title": .string("scratch")])
+        let runtime = try #require(created["session_id"]?.stringValue)
+        let messages = await socket.messages()
+        _ = try await submit(PromptSubmitContract(sessionID: runtime, text: "please approve the cleanup", queued: false), on: socket)
+        var book = SessionPrompts()
+        var sent: SessionPromptCall?
+        var answer = ""
+        for await message in messages {
+            switch message {
+            case .frame(.request(let request)):
+                Issue.record("a 0.23 gateway asked with a server request: \(request.method)")
+            case .frame(.event(let event)) where event.sessionID == runtime:
+                if case .asked(let prompt)? = SessionPromptEvent(event), case .approval(let approval)? = book.ask(prompt) {
+                    #expect(approval.command?.contains("rm -rf") == true)
+                    let answered = book.answer(prompt.promptID, result: .object(["choice": .string("once"), "all": .bool(false)]), sessionID: runtime)
+                    let call = try #require(answered)
+                    #expect(Set(call.params.keys) == ["session_id", "execution_generation", "prompt_id", "choice"])
+                    #expect(await send(call, on: socket) == .resolved)
+                    #expect(await send(call, on: socket) == .answeredElsewhere)
+                    sent = call
+                }
+                if event.type == "message.complete" { answer = event.payload["text"]?.stringValue ?? "" }
+            default:
+                continue
+            }
+            if !answer.isEmpty { break }
+        }
+        #expect(answer.contains("approved: `once`"))
+        // The turn is over, so its generation is stale: Hermes stopped waiting.
+        let call = try #require(sent)
+        #expect(await send(call, on: socket) == .stoppedWaiting)
     }
 
     /// A model picked after another client closed the chat's session runs the very next message:
