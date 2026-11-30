@@ -488,28 +488,34 @@ The design also gives ⌥⌘↓ to "next mention"; in group chats the mention pi
     unless it's pinned or a turn runs in it (a new chat has none stored until its first lands).
   - Mark All as Read, and Show Everything when anything differs from the standard filter.
 
-  On iPhone the button leads the root's bottom toolbar, on iPad it sits in the sidebar's toolbar,
-  on the Mac in the source list's titlebar and as View ▸ Filter. A filter that differs from the
-  standard one fills the button and puts "Filtered: No Telegram · Unread ✕" at the top of the
-  list; ✕ shows everything again. Older pages load while the end of the list is on screen, unless
+  On iPhone the Profile and Sources pills sit under the Chat tab's title (§10); on iPad and the
+  Mac (`SidebarView.header`) the same shared `ProfileScopeFilter` and `SourceScopeFilter` pills
+  sit under the search field in Chats mode (hidden in Bots mode). A filter that narrows the list
+  tints its pill blue (`Theme.link`), with no "Filtered: …" line above the rows (`FilteredLine`
+  removed); "Show Everything" lives in the Sources menu while anything differs from the standard.
+  On iPad and the Mac the toolbar filter button and View ▸ Filter remain until the top-right
+  switcher menu replaces the toolbar button. Older pages load while the end of the list is on screen, unless
   Unread or Needs You narrows it. Settled isn't narrowed by them: its count is Hermes' (the
   Profile filter does hold it, §9). Search finds every
   chat whatever the filter, scheduled runs only under its Tasks filter ([search.md](search.md) §1).
   Upstream's Show and Only (`InboxShow`) stay in HermesKit for its other readers.
-- **Profile** (this fork, while the list holds every profile's chats, §9): All Profiles, or one
-  profile from the rows, the gateway's own first. It holds every region, Settled included; Main
-  filters on the device (`InboxScope.holds`), Settled asks the backend for that profile's page
-  (`SettledChats`). The choice is kept with the filter and waits while Bot Mode is away
-  (`InboxScope.withoutProfile`).
+- **Profile** (this fork, while the list holds every profile's chats, §9): All Profiles, or any
+  profile Hermes lists (`ProfileScopeFilter`, the gateway's own first). It holds every region,
+  Settled included; Main filters on the device (`InboxScope.holds`), Settled asks the backend for
+  that profile's page (`SettledChats`). The choice is kept with the filter and waits while Bot Mode
+  is away (`InboxScope.withoutProfile`). A picked profile with no chats shows "No chats in <name>"
+  (`CaughtUpState(profile:)`).
 - **Empty lists** (`CaughtUpState`): Unread or Needs You with nothing left shows "You're all caught
   up" or "Nothing needs you"; sources that hold no chat, once every page is in, "No chats from
   these sources". A gateway with no chats at all shows "No chats yet" instead.
 - **A list per mode on the Mac** (`KeptList`): Chats and Bots each keep a list of their own in
-  the sidebar, and the Chats / Bots switch shows one and hides the other. A switch moves no rows:
+  the sidebar, and switching modes shows one and hides the other. A switch moves no rows:
   each list keeps its rows, their measured heights and its scroll position, so going back finds
   the list where it was left. With one list for both modes every switch replaced each row, and
   AppKit compared and measured the whole list again, which held up the window for a quarter of a
-  second or more. While Bots shows, the chats list keeps what it showed before the switch, with
+  second or more. Each list finds its `NSScrollView` through a `KeptListAnchor` inside the list:
+  on `All Bots` in Bots mode, and in Chats mode on the first visible chat row (falling back to the
+  Working or Settled header, or an empty-list anchor row when the list has no rows yet). While Bots shows, the chats list keeps what it showed before the switch, with
   no search results in it (entering Bots clears the search). Bots mode hides the toolbar's filter
   button instead of taking it out, so a switch doesn't build the toolbar again. iPhone and iPad
   keep one list for every mode. The lists use overlay scrollers: they float over the rows and
@@ -605,10 +611,10 @@ loading rows while it's open and loading.
 - Never colour alone: needs you has the hand, failed the triangle, muted the slashed bell, unread
   the weight and the count.
 - At the accessibility text sizes on iPhone and iPad the list keeps everything and cuts nothing
-  off: the Chats / Bots switcher stacks its two halves, a row's title wraps with its marks and time on the line below it, the New Chat, Tasks,
-  Skills and settings glyphs grow with the text up to a cap, and the connection line wraps with
-  the settings button below it. On iPhone the connection line leaves the subtitle under the large
-  title, which the system cuts off, and is the list's first row instead
+  off: a row's title wraps with its marks and time on the line below it, the iPad sidebar's Profile
+  and Sources pills stack vertically so both keep their labels in a 240 pt column, the footer's
+  four icon buttons grow up to a cap so all four stay in one row, and compact iOS keeps its
+  stacked Chats / Bots switcher and connection row
   ([design-to-swiftui.md](design-to-swiftui.md) §6).
 
 ## 7. Checks
@@ -685,8 +691,9 @@ inbox's regions, `--cross-profile` for every profile's chats, §9) and a real He
   Settle the open chat (⇧⌘S, or a full trailing swipe on iPhone): it tops Settled and the next
   chat in Main opens; Undo or Un-settle puts it back at the top of Main. Search "Router", open a
   settled result: it shows under Settled, not in Main; send in it and it leaves Settled for
-  Working. The filter's Telegram off and Unread on: "Filtered: No Telegram · Unread ✕", Main only
-  unread chats, Pinned and Working unchanged; ✕ shows everything. Quit and relaunch: Main keeps
+  Working. With Telegram off and Unread on in the Sources pill: the pill turns blue reading
+  "Unread · No Telegram" (no "Filtered:" line above the rows), Main shows only unread chats,
+  Pinned and Working stay unchanged, and Show Everything in the Sources menu resets it. Quit and relaunch: Main keeps
   its order.
 - Paging on iPhone, iPad and Mac (`backend.py --inbox-gtd --many-chats 150 --busy 4`, more chats
   than a refresh reads): scrolled to the end, nothing stands below "Settled 37" while the older
@@ -738,7 +745,8 @@ While Bot Mode is connected, the list holds every profile's chats, not only the 
   "paimon · hermesapp" when it ran in a repository (`git_repo_root`'s folder name,
   `HermesSession.projectName`; none when it ran in no repository). VoiceOver reads the mark with
   the row.
-- **The filter** has Profile (§5): All Profiles by default, one profile at a time, held in
+- **The filter** uses the shared Profile pill (`ProfileScopeFilter`, §5, §10) in both iPhone's Chat
+  tab and the Mac/iPad sidebar header: All Profiles by default, one profile at a time, held in
   `InboxScope.profile` and applied to every region, Settled included (its pages ask the backend
   for that profile).
 - **Row actions** go to the backend under the row's profile while Bot Mode is connected:

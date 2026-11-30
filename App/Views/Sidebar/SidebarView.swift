@@ -2,12 +2,10 @@ import HermesKit
 import os
 import SwiftUI
 
-/// The split view's sidebar: the gateway, Chats | Bots, search, the navigation rows, then the
-/// history or the roster (Elyx `blocks/sidebar.elyx`). On iPad and Mac it carries its own header
-/// and the connection footer. On iPhone it is the first screen: the gateway is the large title
-/// (its menu switches gateways), the connection its subtitle (from AX1 up the list's first row),
-/// Settings top right, and the filter,
-/// search and compose sit in the bottom bar (`docs/design-to-swiftui.md` §6).
+/// The split view's sidebar: gateway status, search, the Chats scope filters, then the history or
+/// the roster (Elyx `blocks/sidebar.elyx`). On iPad and Mac it carries its own header and the
+/// four-icon footer. Compact iOS retains its large title, connection subtitle, mode switcher and
+/// navigation rows (`docs/design-to-swiftui.md` §6).
 struct SidebarView: View {
     @Bindable var workspace: BotWorkspace
 
@@ -266,12 +264,12 @@ struct SidebarView: View {
     // MARK: Header
 
     private var header: some View {
-        VStack(spacing: 10) {
-            BotSwitcher(workspace: workspace)
-            if workspace.roster != nil {
-                SidebarModeSwitcher(mode: $workspace.sidebarMode, unread: workspace.unread)
-            }
+        VStack(alignment: .leading, spacing: 10) {
+            gatewayStatus
             SearchField(text: $workspace.searchText, prompt: searchPrompt, focusRequest: router?.sidebarSearchFocus ?? 0)
+            if botRoster == nil {
+                scopeFilters
+            }
         }
         #if os(macOS)
         .padding(.horizontal, 12)
@@ -283,12 +281,66 @@ struct SidebarView: View {
         .padding(.bottom, 8)
     }
 
+    /// Pure status display at the top of the Mac and iPad sidebar: connection dot and gateway name,
+    /// mirroring iPhone's `IOSChatList.header` at sidebar scale, with no menu or tap action.
+    private var gatewayStatus: some View {
+        let status = ConnectionStatus(workspace)
+        return HStack(spacing: 7) {
+            StatusDot(color: status.color, size: dynamicTypeSize.isAccessibilitySize ? 11 : 8)
+            Text(workspace.bot.name)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        #if os(macOS)
+        .font(.system(size: 13, weight: .medium))
+        #else
+        .font(.footnote.weight(.medium))
+        #endif
+        .foregroundStyle(Theme.secondaryText)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 2)
+        .help(Text(verbatim: status.line))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("\(workspace.bot.name), \(status.line)"))
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    /// The shared Profile and Sources scope pills in Chats mode (`docs/inbox.md` §5, §10). At
+    /// accessibility text sizes on iPad they stack so both keep their labels in a 240 pt sidebar.
+    @ViewBuilder
+    private var scopeFilters: some View {
+        #if os(iOS)
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 6) {
+                ProfileScopeFilter(workspace: workspace)
+                SourceScopeFilter(workspace: workspace)
+            }
+        } else {
+            HStack(spacing: 8) {
+                ProfileScopeFilter(workspace: workspace)
+                SourceScopeFilter(workspace: workspace)
+                Spacer(minLength: 0)
+            }
+        }
+        #else
+        HStack(spacing: 8) {
+            ProfileScopeFilter(workspace: workspace)
+            SourceScopeFilter(workspace: workspace)
+            Spacer(minLength: 0)
+        }
+        #endif
+    }
+
     // MARK: Navigation rows
 
     @ViewBuilder
     private func navigationRows(roster botRoster: BotRoster?) -> some View {
         if let roster = botRoster {
             DestinationRow(workspace: workspace, title: "All Bots", symbol: "square.grid.2x2", item: nil)
+                #if os(macOS)
+                // All Bots is the top row of the Bots list, so it finds its scroll view here.
+                .background(KeptListAnchor())
+                #endif
             // On iPhone these are the compose menu's.
             if !isCompact {
                 SidebarNavRow(title: "New Bot", symbol: "plus", shortcut: "⇧⌘N") {
@@ -303,27 +355,32 @@ struct SidebarView: View {
                 }
             }
         }
-        DestinationRow(workspace: workspace, title: "Tasks", symbol: "calendar.badge.clock", item: .tasks, shortcut: "⇧⌘1")
-            #if os(macOS)
-            // Tasks is in both lists, near the top, so each list finds its scroll view here. A
-            // search hides it, but each list is first drawn without one: the search starts empty
-            // and a switch clears it.
-            .background(KeptListAnchor())
-            #endif
-        DestinationRow(workspace: workspace, title: "Skills", symbol: "book.closed", item: .skills, shortcut: "⇧⌘2")
-        // Stats is the app-wide monitor link, not a gateway page: it opens over the window and
-        // leaves the sidebar's selection where it was.
-        SidebarNavRow(localizedTitle: statsString("Stats"), symbol: "chart.bar.xaxis") {
-            router?.sheet = .monitoring
+        #if os(iOS)
+        if isCompact {
+            DestinationRow(workspace: workspace, title: "Tasks", symbol: "calendar.badge.clock", item: .tasks, shortcut: "⇧⌘1")
+            DestinationRow(workspace: workspace, title: "Skills", symbol: "book.closed", item: .skills, shortcut: "⇧⌘2")
+            // Stats is the app-wide monitor link, not a gateway page: it opens over the window and
+            // leaves the sidebar's selection where it was.
+            SidebarNavRow(localizedTitle: statsString("Stats"), symbol: "chart.bar.xaxis") {
+                router?.sheet = .monitoring
+            }
         }
+        #endif
     }
 
     /// The rows above the list's own (the mode switcher and navigation rows), so states centre in
     /// the space below them.
     private var navigationHeight: CGFloat {
-        let switcher: CGFloat = isCompact && workspace.roster != nil ? 46 : 0
-        guard botRoster == nil else { return switcher + CGFloat(isCompact ? 4 : 5) * SidebarMetrics.rowHeight }
-        return switcher + 3 * SidebarMetrics.rowHeight
+        #if os(iOS)
+        if isCompact {
+            let switcher: CGFloat = workspace.roster != nil ? 46 : 0
+            guard botRoster == nil else { return switcher + 4 * SidebarMetrics.rowHeight }
+            return switcher + 3 * SidebarMetrics.rowHeight
+        }
+        #endif
+        guard let roster = botRoster else { return 0 }
+        let rows = roster.groupRooms.isAvailable ? 3 : 2
+        return CGFloat(rows) * SidebarMetrics.rowHeight
     }
 
     // MARK: Sessions
@@ -338,10 +395,8 @@ struct SidebarView: View {
     private var sessionSections: some View {
         let sections = workspace.inboxSections
         let top = sections.pinned + sections.main
-        if !workspace.inboxScope.isStandard {
-            FilteredLine(workspace: workspace)
-        }
         let listed = ChatListSnapshot.listed(top, firstFrame: isFirstFrame)
+        let firstAnchorID = listed.first?.stableID
         // Nothing goes below a list cut for the first frame: it is whole a moment later.
         let isWhole = listed.count == top.count
         let hasMarkAll = isWhole && workspace.inboxScope.unreadOnly && !top.isEmpty
@@ -355,6 +410,13 @@ struct SidebarView: View {
         ForEach(listed, id: \.stableID) { session in
             sessionRow(session)
                 .sidebarRowDivider(dividers[session.stableID] ?? SidebarRowDivider.none)
+                #if os(macOS)
+                .background {
+                    if session.stableID == firstAnchorID {
+                        KeptListAnchor()
+                    }
+                }
+                #endif
         }
         if hasMarkAll {
             // Mark All as Read, at the end of the Unread list as in the filter menu
@@ -372,6 +434,13 @@ struct SidebarView: View {
         }
         if hasWorking {
             InboxRegionHeader(title: String(localized: "Working"), count: sections.working.count, isExpanded: $workspace.workingExpanded)
+                #if os(macOS)
+                .background {
+                    if firstAnchorID == nil {
+                        KeptListAnchor()
+                    }
+                }
+                #endif
             if workingShown {
                 ForEach(sections.working, id: \.stableID) { session in
                     sessionRow(session)
@@ -380,8 +449,20 @@ struct SidebarView: View {
             }
         }
         if isWhole {
-            settledRegion(rows: settledRows, dividers: dividers)
+            settledRegion(rows: settledRows, dividers: dividers, needsAnchor: firstAnchorID == nil && !hasWorking)
         }
+        #if os(macOS)
+        if firstAnchorID == nil, !hasWorking, !hasSettled {
+            // An empty Chats list still needs an anchor inside its List so KeptListScroll finds
+            // and hides its NSScrollView while Bots is shown (`docs/inbox.md` §5).
+            KeptListAnchor()
+                .frame(height: 1)
+                .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .accessibilityHidden(true)
+        }
+        #endif
         // The next page loads at the very end, so Working and Settled follow the chats listed so
         // far rather than waiting for every page (`docs/inbox.md` §5 Paging).
         if isWhole, workspace.hasMoreSessions, !workspace.inboxScope.narrowsMain {
@@ -428,12 +509,19 @@ struct SidebarView: View {
     /// Open, ten rows and then 25 more at a time; folded, none, except a settled chat opened from
     /// search while it's open. Not there without the Dashboard backend that lists them.
     @ViewBuilder
-    private func settledRegion(rows: [HermesSession], dividers: [String: SidebarRowDivider]) -> some View {
+    private func settledRegion(rows: [HermesSession], dividers: [String: SidebarRowDivider], needsAnchor: Bool = false) -> some View {
         @Bindable var settled = workspace.settled
         // Nothing settled yet: no region, as Working with nothing running.
         if (settled.isAvailable && settled.list.total != 0) || settled.revealed != nil {
             InboxRegionHeader(title: String(localized: "Settled"), count: settled.list.total, isExpanded: $settled.isExpanded,
                               showsActivity: settled.hasActivity)
+                #if os(macOS)
+                .background {
+                    if needsAnchor {
+                        KeptListAnchor()
+                    }
+                }
+                #endif
             ForEach(rows, id: \.stableID) { session in
                 settledRow(session)
                     .sidebarRowDivider(dividers[session.stableID] ?? SidebarRowDivider.none)
@@ -623,9 +711,13 @@ struct SidebarView: View {
                 SearchEmptyState(search: workspace.search)
             }
         } else if workspace.scopeHoldsNothing {
-            // The gateway has chats, none of them from the sources picked (`docs/inbox.md` §5), so
-            // that is what Unread or Needs You on top of it shows too.
-            CaughtUpState(sources: ())
+            if let profile = workspace.inboxScope.profile, workspace.listsEveryProfile, !hasChats(in: profile) {
+                CaughtUpState(profile: profile)
+            } else {
+                // The gateway has chats, none of them from the sources picked (`docs/inbox.md` §5), so
+                // that is what Unread or Needs You on top of it shows too.
+                CaughtUpState(sources: ())
+            }
         } else if workspace.inboxScope.narrowsMain {
             if workspace.inboxSessions.isEmpty {
                 CaughtUpState(scope: workspace.inboxScope)
@@ -745,6 +837,13 @@ struct SidebarView: View {
     private var errorBinding: Binding<Bool> {
         Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })
     }
+
+    /// Whether any chat in the list ran in the profile. Read only while the list holds nothing, so
+    /// the walk never runs as rows draw.
+    private func hasChats(in profile: String) -> Bool {
+        let home = workspace.bot.profileName
+        return workspace.allSessions.contains { ProfileRows.profileName(of: $0, home: home) == profile }
+    }
 }
 
 /// A chat in the list. It reads the selection and its state itself, so picking a chat redraws
@@ -780,47 +879,6 @@ private struct DestinationRow: View {
         SidebarNavRow(title: title, symbol: symbol, isSelected: workspace.selection == item, shortcut: shortcut) {
             workspace.pick(item)
         }
-    }
-}
-
-/// The gateway in front, and a menu to switch or add one (iPad and Mac; on iPhone the toolbar's
-/// `GatewayToolbarMenu`).
-struct BotSwitcher: View {
-    let workspace: BotWorkspace
-
-    private var statusLine: String {
-        switch workspace.connection {
-        case .online where workspace.isBusy: String(localized: "Connected · \(workspace.bot.name) is busy, replies are slow")
-        case .online(let version): version.map { String(localized: "Connected to Hermes \($0)") } ?? String(localized: "Connected")
-        case .connecting where workspace.isBusy: String(localized: "Waiting for \(workspace.bot.name), it's busy…")
-        case .connecting, .idle: String(localized: "Connecting…")
-        case .failed: String(localized: "Offline")
-        }
-    }
-
-    var body: some View {
-        Menu {
-            GatewayMenuContent(workspace: workspace)
-        } label: {
-            HStack(spacing: 10) {
-                BotAvatar(bot: workspace.bot, size: SidebarMetrics.avatarSize)
-                Text(workspace.bot.name)
-                    .font(SidebarMetrics.gatewayFont)
-                    .foregroundStyle(Theme.primaryText)
-                    .lineLimit(1)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Theme.tertiaryText)
-                Spacer(minLength: 0)
-            }
-            .frame(minHeight: SidebarMetrics.avatarSize + 12)
-            .contentShape(Rectangle())
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .accessibilityLabel("Gateway: \(workspace.bot.name), \(statusLine)")
-        .accessibilityHint("Switch Hermes gateways")
     }
 }
 
