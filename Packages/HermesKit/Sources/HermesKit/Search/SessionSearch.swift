@@ -87,15 +87,20 @@ public struct SessionSearchResult: Identifiable, Hashable, Sendable {
     /// The snippet as plain and matched runs, markers removed.
     public var snippetRuns: [SnippetRun] { SnippetRun.parse(snippet) }
 
-    /// The words the search matched, for finding the message in the chat.
-    public var matchedWords: [String] {
-        var seen: [String] = []
-        for run in snippetRuns where run.isMatch {
-            let word = run.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !word.isEmpty, !seen.contains(where: { $0.caseInsensitiveCompare(word) == .orderedSame }) { seen.append(word) }
-        }
-        return seen
+    /// Whether the gateway marked the matched words itself (`>>>`/`<<<`).
+    public var snippetIsMarked: Bool { snippet.contains(">>>") || snippet.contains("<<<") }
+
+    /// The snippet as runs, with the words the search matched marked. The gateway marks them on
+    /// its FTS and trigram routes; its CJK substring route (a one- or two-character word goes
+    /// through a LIKE scan) sends a plain excerpt instead, so the words typed in are marked here and
+    /// the result still reads as a match and lands on its message (`docs/search.md` §1).
+    public func runs(for query: String) -> [SnippetRun] {
+        if snippetIsMarked { return snippetRuns }
+        return SnippetRun.marking(SnippetRun.plain(snippet), words: SessionSearch.words(of: query))
     }
+
+    /// The words the search matched, for finding the message in the chat.
+    public var matchedWords: [String] { SearchFocus.matchedWords(in: snippetRuns) }
 }
 
 /// Part of a snippet: matched words (between `>>>` and `<<<`) or the text around them.
@@ -137,6 +142,35 @@ public struct SnippetRun: Hashable, Sendable {
     public static func plain(_ snippet: String) -> String {
         parse(snippet).map(\.text).joined()
     }
+
+    /// `text` with each of `words` marked: how a snippet the gateway sent without markers (its CJK
+    /// substring route) is drawn. Matches ignore case and accents, the longest word first so
+    /// "reconnect" marks before "reconn" can; a word nowhere in the text marks nothing.
+    public static func marking(_ text: String, words: [String]) -> [SnippetRun] {
+        guard !text.isEmpty else { return [] }
+        var ranges: [Range<String.Index>] = []
+        for word in words.sorted(by: { $0.count > $1.count }) where !word.isEmpty {
+            var search = text.startIndex..<text.endIndex
+            while let found = text.range(of: word, options: [.caseInsensitive, .diacriticInsensitive], range: search) {
+                if !ranges.contains(where: { $0.overlaps(found) }) { ranges.append(found) }
+                guard found.upperBound < text.endIndex else { break }
+                search = found.upperBound..<text.endIndex
+            }
+        }
+        guard !ranges.isEmpty else { return [SnippetRun(text: text, isMatch: false)] }
+        ranges.sort { $0.lowerBound < $1.lowerBound }
+        var runs: [SnippetRun] = []
+        var cursor = text.startIndex
+        for range in ranges {
+            if range.lowerBound > cursor {
+                runs.append(SnippetRun(text: String(text[cursor..<range.lowerBound]), isMatch: false))
+            }
+            runs.append(SnippetRun(text: String(text[range]), isMatch: true))
+            cursor = range.upperBound
+        }
+        if cursor < text.endIndex { runs.append(SnippetRun(text: String(text[cursor...]), isMatch: false)) }
+        return runs
+    }
 }
 
 public enum SessionSearch {
@@ -144,6 +178,14 @@ public enum SessionSearch {
     public static let taskSource = "cron"
     /// The API server's own default: at most this many results.
     public static let defaultLimit = 20
+
+    /// The words a query searches: split on whitespace, quotes dropped, a quoted phrase kept whole
+    /// (as the gateway matches it).
+    public static func words(of query: String) -> [String] {
+        query.split(whereSeparator: \.isWhitespace)
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "\"")) }
+            .filter { !$0.isEmpty }
+    }
 
     /// Chats whose title matches every word of `query` (prefix match, case and diacritics
     /// ignored). For offline and gateways without Bot Mode.
@@ -174,10 +216,13 @@ public struct SearchFocus: Equatable, Sendable {
         self.phrase = phrase
     }
 
-    public init(result: SessionSearchResult) {
-        let runs = result.snippetRuns
+    public init(result: SessionSearchResult, query: String? = nil) {
+        let runs = query.map { result.runs(for: $0) } ?? result.snippetRuns
         var phrase = ""
-        if let index = runs.firstIndex(where: \.isMatch) {
+        // Only a snippet the gateway marked has its message's own words around the match. A plain
+        // excerpt is a window into any row, tool output included, so its words (the query's) are the
+        // anchor: a phrase from it would send the app through older pages for nothing.
+        if result.snippetIsMarked, let index = runs.firstIndex(where: \.isMatch) {
             // Two words either side of the first match, in the snippet's plain text: across the
             // runs, so a snippet that marks every word ("Step", "38", …) still gives "Step 38: check",
             // not "Step" alone, which every message of the chat had.
@@ -189,7 +234,17 @@ public struct SearchFocus: Equatable, Sendable {
             let match = before.last?.isWhitespace ?? true ? wordsBefore : max(0, wordsBefore - 1)
             phrase = words[max(0, match - 2)..<min(words.count, match + 3)].joined(separator: " ")
         }
-        self.init(words: result.matchedWords, phrase: phrase.trimmingCharacters(in: .whitespaces))
+        self.init(words: Self.matchedWords(in: runs), phrase: phrase.trimmingCharacters(in: .whitespaces))
+    }
+
+    /// The words highlighted in `runs`, in order, each once.
+    public static func matchedWords(in runs: [SnippetRun]) -> [String] {
+        var seen: [String] = []
+        for run in runs where run.isMatch {
+            let word = run.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !word.isEmpty, !seen.contains(where: { $0.caseInsensitiveCompare(word) == .orderedSame }) { seen.append(word) }
+        }
+        return seen
     }
 
     /// What a row says: the person's message, or the reply and what Hermes said between steps.
