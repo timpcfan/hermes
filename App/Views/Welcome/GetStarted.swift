@@ -136,7 +136,11 @@ struct GetStartedCard: View {
         case .connect:
             var version: String?
             if case .online(let number?) = workspace.connection { version = "Hermes \(number)" }
-            return [workspace.bot.name, version].compactMap { $0 }.joined(separator: " · ")
+            var parts = [workspace.bot.name, version].compactMap { $0 }
+            if workspace.bot.connectionKind == .legacyOnly {
+                parts.append(String(localized: "Compatibility mode"))
+            }
+            return parts.joined(separator: " · ")
         case .aboutYou:
             return progress.isDone(.aboutYou) ? String(localized: "Saved to Memory") : String(localized: "So it can get to the point")
         case .runCommand:

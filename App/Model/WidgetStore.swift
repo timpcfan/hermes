@@ -149,19 +149,46 @@ final class WidgetStore {
 
     // MARK: - Support
 
-    /// Looks for the `widget` tool in the gateway's tool list.
+    /// Looks for the `widget` tool in the gateway's tool list, preferring Bot Mode's roster
+    /// socket over the legacy API server's `/v1/toolsets` (`BackendDomain.toolsets`).
     func checkSupport(client: HermesClient?, roster: BotRoster?) async {
         var found = false
-        if let toolsets = try? await client?.toolsets() {
-            found = toolsets.contains { $0.enabled != false && ($0.tools ?? []).contains(WidgetToolResult.widgetTool) }
-        }
-        if !found, let roster, roster.isConnected {
-            let connections = ConnectionsClient(profile: workspace?.bot.profileName) { method, params in
-                try await roster.request(method, params)
+        let decision = workspace?.route(.toolsets) ?? BackendCapabilities.decide(
+            domain: .toolsets,
+            hasBackendSession: roster?.isConnected == true,
+            hasLegacyAPIKey: client != nil
+        )
+        switch decision {
+        case .backend:
+            if let roster, roster.isConnected {
+                let connections = ConnectionsClient(profile: workspace?.backendProfile) { method, params in
+                    try await roster.request(method, params)
+                }
+                do {
+                    let tools = try await connections.toolsetTools()
+                    workspace?.recordBackendSuccess(for: .toolsets)
+                    found = tools.values.contains { $0.contains(WidgetToolResult.widgetTool) }
+                } catch is CancellationError {
+                    return
+                } catch {
+                    let next = workspace?.recordBackendFailure(error, for: .toolsets)
+                        ?? BackendCapabilities.decide(
+                            domain: .toolsets,
+                            probe: BackendCapabilities.classifyProbe(from: error),
+                            hasBackendSession: true,
+                            hasLegacyAPIKey: client != nil
+                        )
+                    if next == .legacy, let toolsets = try? await client?.toolsets() {
+                        found = toolsets.contains { $0.enabled != false && ($0.tools ?? []).contains(WidgetToolResult.widgetTool) }
+                    }
+                }
             }
-            if let tools = try? await connections.toolsetTools() {
-                found = tools.values.contains { $0.contains(WidgetToolResult.widgetTool) }
+        case .legacy:
+            if let toolsets = try? await client?.toolsets() {
+                found = toolsets.contains { $0.enabled != false && ($0.tools ?? []).contains(WidgetToolResult.widgetTool) }
             }
+        case .missing, .needsSignIn:
+            break
         }
         // A Bot's own profile can have the plugin when Hermes itself doesn't.
         if !found, workspace?.plugins.survey?.profilesRunning(.widgets).isEmpty == false { found = true }

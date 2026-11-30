@@ -1,7 +1,7 @@
 import HermesKit
 import SwiftUI
 
-/// Connects to a gateway from a pairing code or `hermesapp://connect` link: confirms first for
+/// Connects to a Hermes backend or legacy gateway from a pairing code or link: confirms first for
 /// links from elsewhere, goes straight ahead for codes scanned in Hermes.
 struct PairingConnectView: View {
     let link: PairingLink
@@ -11,6 +11,7 @@ struct PairingConnectView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var password = ""
+    @State private var token = ""
     @State private var phase = Phase.idle
     @State private var isUpdate = false
     @State private var connectTask: Task<Void, Never>?
@@ -20,47 +21,67 @@ struct PairingConnectView: View {
     @State private var access: GatewayAccessDraft?
     @State private var accessCheck: AccessCheck?
     @State private var showsAccess = false
-    @FocusState private var focusesPassword: Bool
+    @FocusState private var focusesCredential: Bool
+
+    private enum Fallback: Equatable {
+        case withoutBotMode
+        case backendOnly
+    }
 
     private enum Phase: Equatable {
         case idle
         case connecting(AppModel.PairingStep)
         case connected
-        case failed(String, suggestion: String?, botModeFailed: Bool)
+        case failed(String, suggestion: String?, fallback: Fallback?)
         /// An access gateway answered, not Hermes: pairing waits for its Access settings.
         case accessRefused(AccessRefusal)
     }
 
     private var needsPassword: Bool { link.backend?.signIn == .password }
+    private var needsToken: Bool { link.backend?.signIn == .token && (link.backendToken?.isEmpty ?? true) }
+    private var needsCredentialInput: Bool { Self.needsCredentialInput(link) }
     private var isBusy: Bool { if case .connecting = phase { true } else { false } }
 
-    /// `mac.tail0.ts.net:8642`
-    /// The whole address, scheme included: whoever made the link chose the name, not this.
-    private var address: String {
-        var text = link.gateway.host() ?? link.gateway.absoluteString
-        if let port = link.gateway.port { text += ":\(port)" }
-        return (link.gateway.scheme.map { "\($0)://" } ?? "") + text
+    private static func needsCredentialInput(_ link: PairingLink) -> Bool {
+        link.backend?.signIn == .password || (link.backend?.signIn == .token && (link.backendToken?.isEmpty ?? true))
     }
 
-    /// Plain http to an address on the internet: the key and every chat travel readable.
+    /// Primary address shown on the sheet: `backend.url` for backend-first links, falling back to
+    /// the legacy gateway URL, with scheme and subpath included.
+    private var address: String {
+        guard let url = link.primaryURL else { return "" }
+        var text = url.host() ?? url.absoluteString
+        if let port = url.port { text += ":\(port)" }
+        let path = url.path(percentEncoded: false)
+        if !path.isEmpty, path != "/" { text += path }
+        return (url.scheme.map { "\($0)://" } ?? "") + text
+    }
+
+    /// Plain http to an address on the internet: credentials and every chat travel readable.
     private var isInsecureOverInternet: Bool { Self.isInsecureOverInternet(link) }
 
     static func isInsecureOverInternet(_ link: PairingLink) -> Bool {
-        link.gateway.scheme?.lowercased() == "http" && !BotConfiguration.looksLocal(link.gateway.host() ?? "")
+        if link.backend?.isInsecureOverInternet == true { return true }
+        guard let gateway = link.gateway else { return false }
+        return gateway.scheme?.lowercased() == "http" && !BotConfiguration.looksLocal(gateway.host() ?? "")
     }
 
     /// A saved gateway goes by this name at another address: the link may be passing for it.
     private var namesAnotherGateway: BotConfiguration? {
         guard !isUpdate else { return nil }
-        return app.bots.first { $0.name.localizedCaseInsensitiveCompare(link.name) == .orderedSame && $0.baseURL != link.gateway }
+        return app.bots.first {
+            $0.name.localizedCaseInsensitiveCompare(link.name) == .orderedSame
+                && !$0.matches(backendURL: link.backend?.url, gatewayURL: link.gateway, profile: link.profile)
+        }
     }
 
     init(link: PairingLink, connectsRightAway: Bool = false) {
         self.link = link
         self.connectsRightAway = connectsRightAway
         // A code scanned in Hermes opens already connecting, so the title doesn't flash a question.
-        let startsConnecting = connectsRightAway && link.backend?.signIn != .password && !Self.isInsecureOverInternet(link)
-        _phase = State(initialValue: startsConnecting ? .connecting(.gateway) : .idle)
+        let startsConnecting = connectsRightAway && !Self.needsCredentialInput(link) && !Self.isInsecureOverInternet(link)
+        let initialStep: AppModel.PairingStep = link.isBackendOnly ? .backend : .gateway
+        _phase = State(initialValue: startsConnecting ? .connecting(initialStep) : .idle)
     }
 
     var body: some View {
@@ -79,14 +100,14 @@ struct PairingConnectView: View {
         .sensoryFeedback(.success, trigger: celebrations)
         .onAppear {
             isUpdate = app.existingBot(for: link) != nil
-            if needsPassword {
-                focusesPassword = true
+            if needsCredentialInput {
+                focusesCredential = true
             } else if connectsRightAway {
                 // A scanned code connects at once, unless there's a warning to read first.
                 if isInsecureOverInternet || namesAnotherGateway != nil {
                     phase = .idle
                 } else {
-                    start(includingBotMode: true)
+                    start(includingBotMode: true, includingGateway: !link.isBackendOnly)
                 }
             }
         }
@@ -127,7 +148,9 @@ struct PairingConnectView: View {
 
                 VStack(spacing: 10) {
                     if isInsecureOverInternet {
-                        warning("This address isn't encrypted and isn't on your network: the API key and your chats would travel readable. Connect only if you trust every network in between.")
+                        warning(link.isBackendOnly
+                            ? "This address isn't encrypted and isn't on your network: your sign-in and your chats would travel readable. Connect only if you trust every network in between."
+                            : "This address isn't encrypted and isn't on your network: your credentials and your chats would travel readable. Connect only if you trust every network in between.")
                     }
                     if let saved = namesAnotherGateway {
                         warning("You already have a gateway called \(saved.name) at another address. Connect only if you made this code yourself.")
@@ -136,14 +159,25 @@ struct PairingConnectView: View {
                     if link.backend != nil {
                         fact("Bot Mode: your Bots, their chats and routines", symbol: "face.smiling")
                     }
-                    fact("The API key is saved in this device's Keychain", symbol: "key")
+                    if let profile = link.profile {
+                        fact("Profile: \(profile)", symbol: "person.crop.circle")
+                    }
+                    fact("Your sign-in stays in this device's Keychain", symbol: "key")
                 }
                 .padding(.top, 22)
 
                 if needsPassword {
-                    SecureField("Bot Mode password", text: $password, prompt: Text("Password for \(link.backend?.username ?? "admin")"))
+                    SecureField("Backend password", text: $password, prompt: Text("Password for \(link.backend?.username ?? "admin")"))
                         .textContentType(.password)
-                        .focused($focusesPassword)
+                        .focused($focusesCredential)
+                        .padding(12)
+                        .background(Theme.surface, in: .rect(cornerRadius: 12, style: .continuous))
+                        .padding(.top, 18)
+                        .onSubmit(connect)
+                        .disabled(isBusy)
+                } else if needsToken {
+                    SecureField("Session token", text: $token, prompt: Text("Paste backend session token"))
+                        .focused($focusesCredential)
                         .padding(12)
                         .background(Theme.surface, in: .rect(cornerRadius: 12, style: .continuous))
                         .padding(.top, 18)
@@ -217,10 +251,17 @@ struct PairingConnectView: View {
 
     private var actions: some View {
         VStack(spacing: 12) {
-            if case .failed(_, _, true) = phase {
-                Button("Connect Without Bot Mode") { connect(includingBotMode: false) }
-                    .glassButton()
-                    .controlSize(.large)
+            if case .failed(_, _, let fallback?) = phase {
+                switch fallback {
+                case .withoutBotMode:
+                    Button("Connect Without Bot Mode") { connect(includingBotMode: false, includingGateway: true) }
+                        .glassButton()
+                        .controlSize(.large)
+                case .backendOnly:
+                    Button("Connect Using Backend Only") { connect(includingBotMode: true, includingGateway: false) }
+                        .glassButton()
+                        .controlSize(.large)
+                }
             }
             if case .accessRefused = phase {
                 Button {
@@ -262,7 +303,7 @@ struct PairingConnectView: View {
                     case .connecting(let step):
                         HStack(spacing: 10) {
                             Spinner()
-                            Text(step == .gateway ? LocalizedStringKey("Checking the gateway…") : "Signing in to Bot Mode…")
+                            Text(stepLabel(step))
                         }
                         .transition(.blurReplace)
                     case .connected:
@@ -281,7 +322,7 @@ struct PairingConnectView: View {
             }
             .keyboardShortcut(.defaultAction)
             .prominentGlassButton()
-            .disabled(isBusy || phase == .connected || (needsPassword && password.isEmpty))
+            .disabled(isBusy || phase == .connected || missingRequiredInput(includingBotMode: true))
     }
 
     /// What turned pairing away, and that it isn't Hermes's key (`pairingAccess`).
@@ -314,7 +355,7 @@ struct PairingConnectView: View {
         NavigationStack {
             GatewayAccessPage(
                 draft: Binding { access ?? GatewayAccessDraft() } set: { access = $0 },
-                check: accessCheck, host: link.gateway.host() ?? address, gateway: link.gateway, name: link.name,
+                check: accessCheck, host: link.primaryURL?.host() ?? address, gateway: link.primaryURL, name: link.name,
                 checkAgain: checkAccess
             )
             .toolbar {
@@ -343,17 +384,36 @@ struct PairingConnectView: View {
     /// Check Again on the Access page: reaches Hermes with the settings on screen, saving nothing.
     private func checkAccess() async {
         do {
-            _ = try await app.verifyPairing(link, includingBotMode: false, access: access ?? GatewayAccessDraft())
+            _ = try await app.verifyPairing(
+                link, password: password, token: token.trimmingCharacters(in: .whitespacesAndNewlines),
+                includingBotMode: link.isBackendOnly, includingGateway: !link.isBackendOnly,
+                access: access ?? GatewayAccessDraft()
+            )
             accessCheck = .passed
         } catch let failure as AppModel.PairingFailure {
             if let refusal = (failure.underlying as? HermesError)?.accessRefusal {
-                accessCheck = .refused(refusal, host: link.gateway.host() ?? address)
+                accessCheck = .refused(refusal, host: link.primaryURL?.host() ?? address)
             } else {
                 accessCheck = nil
             }
         } catch {
             accessCheck = nil
         }
+    }
+
+    private func stepLabel(_ step: AppModel.PairingStep) -> LocalizedStringKey {
+        switch step {
+        case .backend: "Connecting to backend…"
+        case .gateway: "Checking the gateway…"
+        case .botMode: "Signing in to Bot Mode…"
+        }
+    }
+
+    private func missingRequiredInput(includingBotMode: Bool) -> Bool {
+        guard includingBotMode else { return false }
+        if needsPassword, password.isEmpty { return true }
+        if needsToken, token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
+        return false
     }
 
     private func warning(_ text: LocalizedStringKey) -> some View {
@@ -385,21 +445,24 @@ struct PairingConnectView: View {
     }
 
     private func connect() {
-        connect(includingBotMode: true)
+        connect(includingBotMode: true, includingGateway: !link.isBackendOnly)
     }
 
-    private func connect(includingBotMode: Bool) {
-        guard !isBusy, phase != .connected, !(needsPassword && includingBotMode && password.isEmpty) else { return }
-        start(includingBotMode: includingBotMode)
+    private func connect(includingBotMode: Bool, includingGateway: Bool) {
+        guard !isBusy, phase != .connected, !missingRequiredInput(includingBotMode: includingBotMode) else { return }
+        start(includingBotMode: includingBotMode, includingGateway: includingGateway)
     }
 
-    private func start(includingBotMode: Bool) {
+    private func start(includingBotMode: Bool, includingGateway: Bool) {
         connectTask?.cancel()
-        phase = .connecting(.gateway)
+        phase = .connecting(includingGateway ? .gateway : .backend)
+        let enteredToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
         connectTask = Task {
             do {
                 let pairing = try await app.verifyPairing(
-                    link, password: password, includingBotMode: includingBotMode, access: access
+                    link, password: password, token: enteredToken,
+                    includingBotMode: includingBotMode, includingGateway: includingGateway,
+                    access: access
                 ) { step in
                     phase = .connecting(step)
                 }
@@ -420,16 +483,40 @@ struct PairingConnectView: View {
                 phase = describe(failure)
             } catch {
                 guard !Task.isCancelled else { return }
-                phase = .failed(BotRoster.describe(error), suggestion: nil, botModeFailed: false)
+                phase = .failed(BotRoster.describe(error), suggestion: nil, fallback: nil)
             }
         }
     }
 
     /// Says which part failed and what usually fixes it.
     private func describe(_ failure: AppModel.PairingFailure) -> Phase {
-        let host = link.gateway.host() ?? "the gateway"
         switch failure.step {
+        case .backend:
+            let host = link.backend?.url.host() ?? "the backend"
+            if let refusal = (failure.underlying as? HermesError)?.accessRefusal {
+                accessCheck = .refused(refusal, host: host)
+                if access == nil {
+                    let existing = app.existingBot(for: link)
+                    access = GatewayAccessDraft(
+                        existing?.access, hasSavedSecret: savedAccessSecret != nil,
+                        identity: existing.flatMap { app.clientIdentity(for: $0) }
+                    )
+                }
+                return .accessRefused(refusal)
+            }
+            if let probe = failure.underlying as? BackendProbeError {
+                return .failed(
+                    probe.errorDescription ?? BotRoster.describe(failure.underlying),
+                    suggestion: probe.recoverySuggestion,
+                    fallback: nil
+                )
+            }
+            let suggestion = needsPassword
+                ? String(localized: "Check the password and make sure this device can reach \(host).")
+                : String(localized: "Make sure hermes serve is running and this device can reach \(host).")
+            return .failed(BotRoster.describe(failure.underlying), suggestion: suggestion, fallback: nil)
         case .gateway:
+            let host = link.gateway?.host() ?? "the gateway"
             let error = (failure.underlying as? URLError).map { HermesError.from(urlError: $0, host: host) }
                 ?? failure.underlying as? HermesError
             if let refusal = error?.accessRefusal {
@@ -446,14 +533,14 @@ struct PairingConnectView: View {
             let message = error?.errorDescription ?? BotRoster.describe(failure.underlying)
             let suggestion = error?.recoverySuggestion
                 ?? String(localized: "Make sure this device can reach \(host): the same network, or Tailscale on.")
-            return .failed(message, suggestion: suggestion, botModeFailed: false)
+            return .failed(message, suggestion: suggestion, fallback: link.backend != nil ? .backendOnly : nil)
         case .botMode:
             return .failed(
                 String(localized: "Bot Mode: \(BotRoster.describe(failure.underlying))"),
                 suggestion: needsPassword
                     ? String(localized: "Check the password, or connect without Bot Mode and sign in later.")
                     : String(localized: "Check that hermes serve is running, or connect without Bot Mode for now."),
-                botModeFailed: true
+                fallback: .withoutBotMode
             )
         }
     }

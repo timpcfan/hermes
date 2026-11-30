@@ -18,12 +18,15 @@ struct PairingScannerSheet: View {
     @State private var problems = 0
 
     private enum ScanProblem: Equatable {
-        case notHermes, newerVersion
+        case notHermes
+        case newerVersion
+        case invalid(String)
 
-        var message: LocalizedStringKey {
+        var message: String {
             switch self {
-            case .notHermes: "That isn't a Hermes pairing code."
-            case .newerVersion: "This code needs a newer Hermes. Update the app, then scan again."
+            case .notHermes: String(localized: "That isn't a Hermes pairing code.")
+            case .newerVersion: String(localized: "This code needs a newer Hermes. Update the app, then scan again.")
+            case .invalid(let detail): detail
             }
         }
     }
@@ -163,7 +166,8 @@ struct PairingScannerSheet: View {
     private func handle(_ payload: String) {
         guard found == nil else { return }
         guard let url = URL(string: payload) else { return flag(.notHermes) }
-        if let link = PairingLink(url: url) {
+        do {
+            let link = try PairingLink.parse(url)
             withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.45, dampingFraction: 0.72)) {
                 found = link
                 problem = nil
@@ -174,9 +178,21 @@ struct PairingScannerSheet: View {
                 try? await Task.sleep(for: .milliseconds(reduceMotion ? 250 : 650))
                 withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .smooth(duration: 0.45)) { connecting = link }
             }
-        } else if let scheme = url.scheme?.lowercased(), PairingLink.acceptedSchemes.contains(scheme) {
-            flag(.newerVersion)
-        } else {
+        } catch let error as PairingLink.ParseError {
+            switch error {
+            case .unsupportedVersion:
+                flag(.newerVersion)
+            case .missingBackend, .invalidSignIn, .missingGateway, .missingAPIKey:
+                flag(.invalid(error.localizedDescription))
+            case .notPairingLink:
+                let isAcceptedScheme = url.scheme.map { PairingLink.acceptedSchemes.contains($0.lowercased()) } == true
+                if PairingLink.isConnectURL(url) || isAcceptedScheme {
+                    flag(.newerVersion)
+                } else {
+                    flag(.notHermes)
+                }
+            }
+        } catch {
             flag(.notHermes)
         }
     }
@@ -184,9 +200,7 @@ struct PairingScannerSheet: View {
     private func flag(_ new: ScanProblem) {
         withAnimation(.snappy) { problem = new }
         problems += 1
-        AccessibilityNotification.Announcement(new == .notHermes
-            ? String(localized: "That isn't a Hermes pairing code.")
-            : String(localized: "This code needs a newer Hermes.")).post()
+        AccessibilityNotification.Announcement(new.message).post()
     }
 
     private func unavailable(_ title: LocalizedStringKey, detail: LocalizedStringKey) -> some View {

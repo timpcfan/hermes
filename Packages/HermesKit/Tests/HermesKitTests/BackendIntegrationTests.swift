@@ -277,6 +277,103 @@ struct BackendIntegrationTests {
         try await client.restartGateway()
         _ = try await client.rest("api/mock/app-plugins", method: "POST", body: .object(["state": .string("current")]))
     }
+
+    @Test func v2PairingConnectsWithoutAPIKeyAndV1StillParses() async throws {
+        // 1. Generate a v2 backend-only QR link and verify it carries no legacy gateway or secrets.
+        let generated = PairingLink(
+            name: "Smoke Mac",
+            backend: BackendLink(url: baseURL, signIn: .automatic),
+            profile: "research"
+        )
+        let url = generated.url
+        let fragment = try #require(url.fragment(percentEncoded: true))
+        #expect(url.scheme == "https" && url.host() == "hermesapp.dev" && url.path() == "/connect")
+        #expect(fragment.contains("v=2"))
+        #expect(!fragment.contains("gateway="))
+        #expect(!fragment.contains("key="))
+        #expect(!fragment.contains("password="))
+        #expect(!fragment.contains("cookie"))
+
+        // 2. Parse the v2 link back and connect to the mock backend without any API key.
+        let parsed = try PairingLink.parse(url)
+        #expect(parsed == generated)
+        #expect(parsed.isBackendOnly)
+        #expect(parsed.gateway == nil)
+        #expect(parsed.apiKey == nil)
+        let backend = try #require(parsed.backend)
+
+        let client = BackendClient(baseURL: backend.url, credential: nil, signInMode: backend.signIn)
+        let status = try await client.status()
+        #expect(!status.authRequired)
+        _ = try await client.discoverSessionToken()
+        let socket = GatewaySocket(url: try await client.gatewaySocketURL())
+        try await socket.connect()
+        defer { Task { await socket.close() } }
+
+        let roster = try await socket.request("profiles.list", ["include_sessions": .bool(false)])
+        if case .array(let rows)? = roster["profiles"] {
+            #expect(!rows.isEmpty)
+        } else {
+            Issue.record("expected profiles from backend-only v2 pairing connect")
+        }
+        let page = try await client.sessionPage(limit: 5, offset: 0, profile: nil)
+        #expect(!page.sessions.isEmpty)
+
+        // 3. Verify legacy v1 links (universal and custom scheme) still parse, while v3 fails explicitly.
+        let v1Universal = try #require(URL(string: "https://hermesapp.dev/connect#v=1&name=Legacy&gateway=https%3A%2F%2Fmac.tail0.ts.net%3A8642&key=k1"))
+        let parsedV1 = try PairingLink.parse(v1Universal)
+        #expect(parsedV1.version == 1)
+        #expect(parsedV1.apiKey == "k1")
+
+        let v1Custom = try #require(URL(string: "hermesapp://connect?v=1&name=Old&gateway=http%3A%2F%2Fmac.local%3A8642&key=k2"))
+        #expect(try PairingLink.parse(v1Custom).apiKey == "k2")
+
+        let v3Future = try #require(URL(string: "https://hermesapp.dev/connect#v=3&backend=https%3A%2F%2Fmac.tail0.ts.net&signin=automatic"))
+        #expect(throws: PairingLink.ParseError.unsupportedVersion("3")) {
+            try PairingLink.parse(v3Future)
+        }
+    }
+
+    @Test func normalChatQuickReplyAndGatewayPIDUseBackendOnly() async throws {
+        let (client, socket) = try await connect()
+        defer { Task { await socket.close() } }
+
+        // 1. /api/status exposes gateway_pid on ungated backend (no 8642 /health/detailed needed).
+        let status = try await client.status()
+        #expect(status.authRequired == false)
+        let gatewayPID = try #require(status.gatewayPID)
+        #expect(gatewayPID > 0)
+
+        // 2. Normal chat quick reply (no notice.profile): session.resume(omit_messages: true) -> prompt.submit.
+        let page = try await client.sessionPage(limit: 20, offset: 0, profile: nil)
+        let normalChat = try #require(page.sessions.first { $0.title != botChatTitle })
+        let resumed = try await socket.request("session.resume", [
+            "session_id": .string(normalChat.id),
+            "omit_messages": .bool(true),
+        ])
+        let runtime = try #require(resumed["session_id"]?.stringValue)
+        if case .array(let rows)? = resumed["messages"] {
+            #expect(rows.isEmpty)
+        }
+
+        let messages = await socket.messages()
+        _ = try await socket.request("prompt.submit", [
+            "session_id": .string(runtime),
+            "text": .string("Quick reply from push notification"),
+        ])
+        var live = LiveTurn(id: "push-reply", sessionID: runtime)
+        var settled = false
+        for await message in messages {
+            guard case .frame(.event(let event)) = message, event.sessionID == runtime else { continue }
+            for decoded in GatewayTurnDecoder.decode(event) {
+                if decoded.event == .settled { settled = true }
+                live.apply(decoded)
+            }
+            if settled { break }
+        }
+        #expect(live.turn.state == .complete)
+        #expect(!live.turn.answer.isEmpty)
+    }
 }
 
 /// Read-only checks against a real local `hermes serve` (`HERMES_REAL_BACKEND=http://127.0.0.1:9119`).

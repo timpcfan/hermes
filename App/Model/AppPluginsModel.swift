@@ -170,7 +170,13 @@ final class AppPluginsModel {
     }
 
     private func gatewayPID() async -> Int? {
-        try? await workspace?.client?.healthDetail().pid
+        guard let workspace else { return nil }
+        if workspace.route(.sessions) == .backend || roster?.isConnected == true {
+            guard let backend = roster?.backendClient else { return nil }
+            return try? await backend.status().gatewayPID
+        }
+        guard workspace.route(.sessions) == .legacy else { return nil }
+        return try? await workspace.client?.healthDetail().pid
     }
 
     private func markRestartNeeded(pid: Int?) {

@@ -1188,7 +1188,7 @@ struct ConnectionStatus {
 
     init(_ workspace: BotWorkspace) {
         if workspace.sidebarMode == .bots, let roster = workspace.roster {
-            self.init(roster: roster, botName: workspace.bot.name)
+            self.init(roster: roster, botName: workspace.bot.name, hasLegacyChats: workspace.hasLegacyAPIKey)
         } else {
             self.init(gateway: workspace)
         }
@@ -1214,12 +1214,14 @@ struct ConnectionStatus {
                       title: String(localized: "Waiting…"), detail: String(localized: "its Mac is busy"))
         case .connecting, .idle:
             self.init(color: Theme.warning, line: String(localized: "Connecting…"), title: String(localized: "Connecting…"))
+        case .failed(.server(401, "needs_sign_in", _)):
+            self.init(color: Theme.warning, line: String(localized: "Sign-in needed"), title: String(localized: "Sign-in needed"))
         case .failed:
             self.init(color: Theme.danger, line: String(localized: "Offline"), title: String(localized: "Offline"))
         }
     }
 
-    private init(roster: BotRoster, botName: String) {
+    private init(roster: BotRoster, botName: String, hasLegacyChats: Bool) {
         switch roster.state {
         case .online where roster.isBusy:
             self.init(color: Theme.warning, line: String(localized: "\(botName) is busy · Bots are slow"),
@@ -1237,8 +1239,12 @@ struct ConnectionStatus {
         case .signInRequired:
             self.init(color: Theme.warning, line: String(localized: "Sign-in needed"), title: String(localized: "Sign-in needed"))
         case .failed:
-            self.init(color: Theme.danger, line: String(localized: "Bots offline · chats still work"),
-                      title: String(localized: "Bots offline"), detail: String(localized: "chats still work"))
+            if hasLegacyChats {
+                self.init(color: Theme.danger, line: String(localized: "Bots offline · chats still work"),
+                          title: String(localized: "Bots offline"), detail: String(localized: "chats still work"))
+            } else {
+                self.init(color: Theme.danger, line: String(localized: "Offline"), title: String(localized: "Offline"))
+            }
         }
     }
 

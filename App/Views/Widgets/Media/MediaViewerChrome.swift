@@ -422,7 +422,7 @@ struct MediaStateView: View {
             return String(localized: "The gateway keeps files like this one private, so the app can't open it.")
         case .couldntLoad:
             if let host { return String(localized: "Can't reach \(host). Try again later.") }
-            return references.workspace?.bot.baseURL.host().map { String(localized: "Can't reach Hermes at \($0).") }
+            return references.workspace?.bot.primaryURL?.host().map { String(localized: "Can't reach Hermes at \($0).") }
                 ?? String(localized: "Check that Hermes is reachable, then try again.")
         case .couldntPlay:
             // A web video comes from its own server, which the gateway has no part in.
