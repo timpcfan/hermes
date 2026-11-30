@@ -49,6 +49,18 @@ extension InboxScope.Change {
     }
 }
 
+extension InboxScope.SourceLabelPart {
+    var title: String {
+        switch self {
+        case .unread: String(localized: "Unread")
+        case .needsYou: String(localized: "Needs You")
+        case .all: String(localized: "All sources")
+        case .except(let group): String(localized: "No \(group.title)")
+        case .count(let shown): String(localized: "\(shown) sources")
+        }
+    }
+}
+
 extension InboxScope {
     /// "No Telegram · Unread": what the filter changes, for its line and its button.
     var summary: String { changes.map(\.title).joined(separator: " · ") }

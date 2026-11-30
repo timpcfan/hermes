@@ -104,9 +104,9 @@ public struct InboxScope: Codable, Equatable, Sendable {
         return changes
     }
 
-    /// What the iPhone's Sources filter changes (`docs/inbox.md` §10): source groups off the
-    /// standard, and Unread or Needs You narrowing Main. Any of them turns its pill blue; the
-    /// profile and empty chats are not its business.
+    /// What the Sources filter changes (`docs/inbox.md` §10): source groups off the standard, and
+    /// Unread or Needs You narrowing Main. Any of them turns its pill blue; the profile and empty
+    /// chats are not its business.
     public var sourceChanges: [Change] {
         changes.filter { change in
             switch change {
@@ -114,6 +114,35 @@ public struct InboxScope: Codable, Equatable, Sendable {
             case .showsEmpty, .profile: false
             }
         }
+    }
+
+    /// One part of the Sources filter's label (`docs/inbox.md` §10): Unread and Needs You while
+    /// either narrows Main, then which sources it holds (`.except(.telegram)` -> "No Telegram",
+    /// `.count(5)` -> "5 sources"), or `.all` ("All sources") when nothing else needs saying.
+    public enum SourceLabelPart: Equatable, Sendable {
+        case unread
+        case needsYou
+        case all
+        case except(InboxSourceGroup)
+        case count(Int)
+    }
+
+    /// What the Sources filter says, so the narrowed state shows in its words as well as its blue
+    /// (`docs/inbox.md` §10). Named against the standard, which already leaves Scheduled out:
+    /// hiding Telegram yields `.except(.telegram)`, not `.count(5)`.
+    public var sourceLabelParts: [SourceLabelPart] {
+        var parts: [SourceLabelPart] = []
+        if unreadOnly { parts.append(.unread) }
+        if needsYouOnly { parts.append(.needsYou) }
+        let dropped = hiddenSources.subtracting(InboxScope.standard.hiddenSources)
+        if dropped.isEmpty {
+            if parts.isEmpty { parts.append(.all) }
+        } else if dropped.count == 1, let only = dropped.first {
+            parts.append(.except(only))
+        } else {
+            parts.append(.count(InboxSourceGroup.allCases.count - hiddenSources.count))
+        }
+        return parts
     }
 
     public enum Change: Equatable, Sendable {
