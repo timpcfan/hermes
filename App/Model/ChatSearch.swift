@@ -204,14 +204,14 @@ final class ChatSearch {
         var found: [Hit] = []
         switch filter {
         case .chats:
-            found = try await roster.searchSessions(text, limit: limit, profile: profile, sources: [], excludeSources: [SessionSearch.taskSource])
+            found = SessionSearch.said(try await roster.searchSessions(text, limit: limit, profile: profile, sources: [], excludeSources: [SessionSearch.taskSource]))
                 .map { Hit(result: $0) }
         case .tasks:
-            found = ScheduledRuns.shown(try await roster.searchSessions(text, limit: limit, profile: profile, sources: [SessionSearch.taskSource], excludeSources: []))
+            found = ScheduledRuns.shown(SessionSearch.said(try await roster.searchSessions(text, limit: limit, profile: profile, sources: [SessionSearch.taskSource], excludeSources: [])))
                 .map { Hit(result: $0) }
         case .bots, .all:
             if filter == .all {
-                found = try await roster.searchSessions(text, limit: limit, profile: profile, sources: [], excludeSources: [SessionSearch.taskSource])
+                found = SessionSearch.said(try await roster.searchSessions(text, limit: limit, profile: profile, sources: [], excludeSources: [SessionSearch.taskSource]))
                     .map { Hit(result: $0) }
             }
             // One search per Bot (its profile), in parallel.
@@ -221,7 +221,7 @@ final class ChatSearch {
                     group.addTask {
                         let results = (try? await roster.searchSessions(text, limit: 10, profile: name, sources: [],
                                                                          excludeSources: [SessionSearch.taskSource])) ?? []
-                        return results.map { Hit(result: $0, botName: name) }
+                        return SessionSearch.said(results).map { Hit(result: $0, botName: name) }
                     }
                 }
                 var all: [Hit] = []
