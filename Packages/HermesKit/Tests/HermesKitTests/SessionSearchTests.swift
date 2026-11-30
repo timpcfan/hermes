@@ -63,6 +63,15 @@ struct SessionSearchTests {
         #expect(SessionSearch.titleMatches("  ", in: [a, b]).isEmpty)
     }
 
+    @Test func toolOutputHitsAreDropped() {
+        let said = SessionSearchResult(sessionID: "a", snippet: "刘博", role: "user")
+        let reply = SessionSearchResult(sessionID: "b", snippet: "刘博", role: "assistant")
+        let tool = SessionSearchResult(sessionID: "c", snippet: "wrote /u/people/刘博.md", role: "tool")
+        let title = SessionSearchResult(sessionID: "d", snippet: "刘博") // ID and title hits carry no role
+        #expect(SessionSearch.said([said, tool, reply, title]).map(\.sessionID) == ["a", "b", "d"])
+        #expect(tool.isToolOutput && !said.isToolOutput && !title.isToolOutput)
+    }
+
     @Test func aPlainCJKSnippetMarksTheWordsTypedIn() {
         // Hermes' substring route (a one- or two-character word) sends the excerpt without markers.
         let plain = SessionSearchResult(sessionID: "s", snippet: "背景：2026-10-26 晚与刘博（技术负责人，17 级）评审 v0.3，刘博原话是「如果……")
