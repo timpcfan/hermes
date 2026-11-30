@@ -4,6 +4,8 @@ backend REST API, shaped like hermes_cli/web_routers/sessions.py.
   - q is required (empty -> no results); each word is prefix-matched, quoted phrases match exactly.
   - ID matches first, then message content, then titles; one result per chat; limit (20, at most 100).
   - The snippet is about 40 words around the match with matched words between >>> and <<<.
+  - Tool rows are searched too (Hermes indexes them). A one- or two-character CJK word takes the
+    gateway's LIKE route instead: a plain substring, and a 120-character excerpt with no markers.
   - Every result carries its chat's last_active from the session row (the newer of the heartbeat and
     the newest stored row, compaction summaries included), else its start; none says when the matched
     message was written. session_started is the matched row's.
@@ -49,6 +51,17 @@ def seed():
         G.add_message("cron_nas_1012", "assistant",
                       "All good. The NAS was unreachable for 2 min; the job waited for the reconnect and finished. "
                       "212 GB, 0 errors.", timestamp=now - 3 * 86400 + 60)
+        # A CJK chat: a one- or two-character word takes Hermes' substring route, whose excerpt has
+        # no markers (`docs/search.md` §1) — search 刘博 to see the app mark it itself, and the
+        # newest hit is a tool row, which the chat doesn't draw ("Tool output:").
+        G.session_row("prj_memory_review", "记忆框架评审", "cli", now - 2 * 86400, now - 2 * 86400 + 310,
+                      "背景：2026-10-26 晚与刘博评审 v0.3")
+        G.add_message("prj_memory_review", "user", "今晚跟刘博过一遍记忆框架 v0.3。", timestamp=now - 2 * 86400)
+        G.add_message("prj_memory_review", "assistant",
+                      "背景：2026-10-26 晚与刘博（技术负责人，17 级）评审 v0.3，刘博原话是「如果方向对了就先抽驱动」。",
+                      timestamp=now - 2 * 86400 + 300)
+        G.add_message("prj_memory_review", "tool", "wrote /u/people/刘博.md · 3 decisions kept",
+                      tool_name="write_file", timestamp=now - 2 * 86400 + 310)
     draft = B["add_session"]("writer", "Release notes draft", started=now - 86400 - 3600)
     B["add_message"](draft, "user", "Draft the release notes for 1.3", now - 86400 - 3600)
     B["add_message"](draft, "assistant", "Here's a draft: typed throws, Bot Chat routine cards and faster reconnects. "
@@ -169,6 +182,27 @@ def matches(text, terms):
     return True
 
 
+_CJK = re.compile(r"[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]")
+
+
+def is_cjk_substring_query(terms):
+    """A one- or two-character CJK word takes the gateway's LIKE route, not the FTS one."""
+    return bool(terms) and all(_CJK.search(t) and len(_CJK.findall(t)) < 3 for t in terms)
+
+
+def substring_matches(text, terms):
+    """The gateway's LIKE route: a plain substring, no word boundary."""
+    low = (text or "").lower()
+    return all(t.lower() in low for t in terms)
+
+
+def substring_snippet(text, terms):
+    """120 characters from 40 before the first occurrence, no markers: what the LIKE route sends."""
+    text = text or ""
+    at = text.lower().find(terms[0].lower())
+    return text[max(0, at - 40):max(0, at - 40) + 120]
+
+
 def snippet(text, terms):
     """About 40 words around the first match, each match wrapped in >>> <<<."""
     words = (text or "").split()
@@ -202,6 +236,11 @@ def search(query, body):
         include = {query["source"][0]}
     exclude = set(filter(None, ((query.get("exclude_sources") or [""])[0] or "").split(",")))
     terms = words_of(q)
+    # A one- or two-character CJK word takes Hermes' substring route: a plain substring, and an
+    # excerpt with no markers (`docs/search.md` §1).
+    substring = is_cjk_substring_query(terms)
+    found_in = substring_matches if substring else matches
+    excerpt = substring_snippet if substring else snippet
 
     rows = []  # (session row, messages)
     if profile and profile != "default":
@@ -240,11 +279,13 @@ def search(query, body):
     hits = []
     for s, messages in rows:
         for m in messages:
-            if m["role"] in ("user", "assistant") and isinstance(m.get("content"), str) and matches(m["content"], terms):
+            # Tool output is searched too, as Hermes indexes it: a result can be about a file a
+            # tool wrote rather than anything said.
+            if m["role"] in ("user", "assistant", "tool") and isinstance(m.get("content"), str) and found_in(m["content"], terms):
                 hits.append((m.get("timestamp") or 0, s, messages, m))
     for _, s, messages, m in sorted(hits, key=lambda h: h[0], reverse=True):
-        add(s, messages, snippet(m["content"], terms), m["role"])
+        add(s, messages, excerpt(m["content"], terms), m["role"])
     for s, messages in rows:  # titles fill the rest
-        if matches(s["title"] or "", terms):
-            add(s, messages, snippet(s["title"], terms), None)
+        if found_in(s["title"] or "", terms):
+            add(s, messages, excerpt(s["title"], terms), None)
     return 200, {"results": results}

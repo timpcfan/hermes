@@ -85,6 +85,17 @@ final class ChatSearch {
         !shownQuery.isEmpty && shownQuery != query.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// The most the gateway returns in one search (`min(limit, 100)`). It over-fetches five messages
+    /// per result before folding them, so this makes it look as deep as it can: at 40 a common word
+    /// only reached back two weeks (`docs/search.md` §1).
+    static let resultLimit = 100
+
+    /// The snippet as the row draws it: marked by the gateway, or, when it sent a plain excerpt (its
+    /// CJK substring route), the words typed in (`docs/search.md` §1).
+    func runs(of hit: Hit) -> [SnippetRun] {
+        hit.result.runs(for: shownQuery)
+    }
+
     /// Nothing found for a finished search.
     var isEmpty: Bool { !isLoading && !shownQuery.isEmpty && hits.isEmpty && failure == nil }
 
@@ -182,19 +193,25 @@ final class ChatSearch {
 
     /// The gateway's search: the default profile, and each Bot's for All and Bots. Only Tasks
     /// finds scheduled runs; every other filter leaves them out.
+    ///
+    /// The gateway over-fetches five messages per result and stops at the newest ones, so its window
+    /// (500 messages at 100, 200 at 40) decides how far back a common word can be found: a chat that
+    /// says it many times eats the window and older chats never appear (`docs/search.md` §2). Ask
+    /// for the gateway's maximum, then show what it returns.
     private func fullText(_ text: String, filter: Filter, roster: BotRoster, workspace: BotWorkspace) async throws -> [Hit] {
         let profile = workspace.bot.profileName
+        let limit = Self.resultLimit
         var found: [Hit] = []
         switch filter {
         case .chats:
-            found = try await roster.searchSessions(text, limit: 40, profile: profile, sources: [], excludeSources: [SessionSearch.taskSource])
+            found = try await roster.searchSessions(text, limit: limit, profile: profile, sources: [], excludeSources: [SessionSearch.taskSource])
                 .map { Hit(result: $0) }
         case .tasks:
-            found = ScheduledRuns.shown(try await roster.searchSessions(text, limit: 40, profile: profile, sources: [SessionSearch.taskSource], excludeSources: []))
+            found = ScheduledRuns.shown(try await roster.searchSessions(text, limit: limit, profile: profile, sources: [SessionSearch.taskSource], excludeSources: []))
                 .map { Hit(result: $0) }
         case .bots, .all:
             if filter == .all {
-                found = try await roster.searchSessions(text, limit: 40, profile: profile, sources: [], excludeSources: [SessionSearch.taskSource])
+                found = try await roster.searchSessions(text, limit: limit, profile: profile, sources: [], excludeSources: [SessionSearch.taskSource])
                     .map { Hit(result: $0) }
             }
             // One search per Bot (its profile), in parallel.
