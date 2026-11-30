@@ -248,10 +248,18 @@ Rescan (`skills.reload`).
 
 ### Skills on iPad and Mac
 
+- On iPad (regular width) and the Mac, every entry to Skills (the sidebar footer button, View →
+  Skills / ⇧⌘2, Quick Open, Show Skill on a skill chip, What Hermes Learned / tidying
+  notifications, and `-HERMES_OPEN skills|learned`) opens `SkillsView` in a `NavigationStack` sheet
+  (`WindowSheet.skills`, page-sized on iPad and 840–900 × 580–720 pt on Mac) with a Close button,
+  leaving the selected chat untouched underneath. A window restored from an older build's
+  `SceneStorage("window.selection")` of `skills` opens the sheet and clears the stored selection.
+  Using a skill ("Use" or "Use in a Chat" from Learned) puts it in the chat's tray and dismisses
+  the sheet. Compact iPhone keeps Skills in its navigation stack unchanged.
 - iPhone shows rows (`skillRow`: glyph, name, description, Use). iPad (regular width) and the Mac
   show a grid of `Skills.skillCard` (glyph tile, name, two-line description, Use), with search in
-  the toolbar: three cards a row, in iPad portrait too, where the What Hermes Learned row is its
-  own card.
+  the sheet's toolbar: three cards a row, in iPad portrait too, where the What Hermes Learned row
+  is its own card.
 - Skills starts with a "Tools and Apps" row that opens Settings → Apps and Tools
   ([connections.md](connections.md)). Toolsets are not switched from Skills. While the gateway's
   tools load, the row's second line is a placeholder line (`SkeletonRows`), never the word
@@ -275,10 +283,9 @@ Rescan (`skills.reload`).
 - At the accessibility text sizes iPhone rows stack the glyph, then the words, then Use
   (`skillsAx5`); iPad and the Mac show two wider cards a row, each as tall as its words, with Use
   at the top right (`ipadSkillsAx5`). Glyph tiles keep their size.
-- The top of Skills links to What Hermes Learned. On the Mac, Skills has a Library | Learned
-  picker in the toolbar (`macLearned`).
-- The sidebar button sits at the top left on iPhone and iPad, as in Tasks; in iPad portrait the
-  navigation placement would put it beside search, on the right.
+- The top of Skills links to What Hermes Learned (pushed inside the sheet's `NavigationStack` on
+  iPad). On the Mac, Skills has a Library | Learned picker in the sheet bar (`macLearned`), and
+  `-HERMES_OPEN learned` opens the Skills sheet directly on Learned.
 
 ## 4. Acceptance checks
 

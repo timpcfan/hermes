@@ -212,7 +212,7 @@ struct HermesCommands: Commands {
         return workspace.unread.readMark(for: key) == .markedUnread
     }
 
-    /// The View menu's own items (macMenuView): Chats, Bots; Tasks, Skills and Filter.
+    /// The View menu's own items (macMenuView): Chats, Bots; Tasks and Skills.
     @ViewBuilder private var viewItems: some View {
         Button("Chats") { workspace?.sidebarMode = .chats }
             .keyboardShortcut("1", modifiers: .command)
@@ -222,21 +222,33 @@ struct HermesCommands: Commands {
             .disabled(workspace?.roster == nil)
         Divider()
         Button("Tasks") {
-            workspace?.selection = .tasks
+            if let router {
+                #if os(macOS)
+                router.showsSearchPalette = false
+                #endif
+                if router.usesPanelSheets {
+                    router.sheet = .tasks
+                    return
+                }
+            }
+            workspace?.openPanel(.tasks)
         }
         .keyboardShortcut("1", modifiers: [.command, .shift])
         .disabled(workspace == nil)
         Button("Skills") {
-            workspace?.selection = .skills
+            if let router {
+                #if os(macOS)
+                router.showsSearchPalette = false
+                #endif
+                if router.usesPanelSheets {
+                    router.sheet = .skills
+                    return
+                }
+            }
+            workspace?.openPanel(.skills)
         }
         .keyboardShortcut("2", modifiers: [.command, .shift])
         .disabled(workspace == nil)
-        // The chat list's filter, as the sidebar's filter button has it (`docs/inbox.md` §5).
-        if let workspace {
-            Menu("Filter") { InboxFilterMenuContent(workspace: workspace) }
-        } else {
-            Menu("Filter") {}.disabled(true)
-        }
         Divider()
     }
 
@@ -251,7 +263,7 @@ struct HermesCommands: Commands {
         }
         #endif
         CommandGroup(replacing: .newItem) {
-            if let workspace, workspace.detailRoute(compact: false) == .tasks {
+            if let workspace, router?.isShowingTasks == true || workspace.detailRoute(compact: false) == .tasks {
                 // In Tasks, ⌘N opens New Task, as + does (`docs/tasks.md` §4).
                 Button("New Task") {
                     workspace.pendingNewTask = .empty
@@ -293,7 +305,7 @@ struct HermesCommands: Commands {
             }
             .disabled(workspace == nil || router == nil)
         }
-        // View (macMenuView): Chats, Bots; Tasks, Skills, Filter; then the sidebar items.
+        // View (macMenuView): Chats, Bots; Tasks, Skills; then the sidebar items.
         #if os(macOS)
         // The system's Show Sidebar would dock the sidebar in a narrow window and squeeze the chat;
         // this one brings it over the chat there (`docs/chat.md` §4). Replacing the sidebar group

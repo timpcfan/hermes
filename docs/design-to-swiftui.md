@@ -196,10 +196,23 @@ code field. The Mac reads the pasteboard when asked.
   layout has no entry for switching the active gateway or for Pair a Device yet (DELIVERY);
   VoiceOver reads the dot and the name as one element, the whole status line
   (`ConnectionStatus.line`). Under it sit the two filter pills, Profile and Sources.
-- The iPad sidebar footer (`ConnectionStatusLabel`, at the accessibility sizes the whole line
-  wraps: `screens/ipad/navigation-ax5.elyx`) and the Mac source list footer keep their connection
-  line unchanged. `ConnectionStatusPlacement` and the `navStatusRow` frames belonged to the old
-  iPhone sidebar and no longer render at a compact width.
+- On iPad and Mac, the sidebar header (`SidebarView.header`) leads with the connection dot and
+  gateway name (`SidebarView.gatewayStatus`, non-interactive; tooltip and VoiceOver read
+  `ConnectionStatus.line`), followed by `SearchField` and (in Chats mode) the shared Profile and
+  Sources scope pills (`ProfileScopeFilter`, `SourceScopeFilter`). The always-visible
+  `SidebarModeMenu` (`arrow.left.arrow.right`, `sidebar.modeMenu`) switches between Chats and Bots
+  (with unread counts for the other mode) and holds Hide Empty Chats and Mark All as Read: on iPad
+  it sits at the trailing end of the header's top row; on the Mac it sits at the top-right of the
+  sidebar's titlebar band (`SidebarView.macTopBar`, and `SidebarOverChat.topRow` while narrow)
+  beside the sidebar collapse button, outside the unified window toolbar. The sidebar footer
+  (`SidebarFooter`) is one evenly distributed row of four icon-only buttons — Tasks, Skills, Stats
+  and Settings — shown in both Chats and Bots modes (on iPad the icons scale with Dynamic Type up
+  to a cap so all four fit a 240 pt column). Tasks, Skills and Stats each open in a window sheet
+  (`WindowSheet.tasks`, `.skills`, `.monitoring`) without changing the selected chat; every other
+  Tasks/Skills entry (View menu ⇧⌘1/⇧⌘2, Quick Open, skill chips, Setup's Morning Briefing, push
+  notifications, `-HERMES_OPEN`) routes to the same sheet on iPad and Mac, while compact iPhone
+  keeps its navigation stack unchanged. `ConnectionStatusLabel`, `ConnectionStatusPlacement`
+  and the `navStatusRow` frames remain only for the compact iOS path.
 - Not built yet: the toolbar shrinking while scrolling (frame `chatReplyMinimized`).
 - iPad and Mac show one `NavigationSplitView` (`MainView` in `RootView`; balanced, sidebar
   240–380 pt, ideally 290). The sidebar floats as inset glass by default on the current SDK. iPad in
@@ -259,24 +272,24 @@ Mac is the window's unified toolbar.
 
 | Item | iPhone | iPad | Mac | Design | Code |
 |---|---|---|---|---|---|
-| Open the chat list | The system back button of a pushed chat, and swipe back | The system sidebar toggle | The system toggle in the source list's titlebar, ⌃⌘S | `backButton`; `ipadNavSplit` bar; `macNavWindow` tools | `MainView` (`RootView`); `SidebarCommands` (`HermesApp`) |
+| Open the chat list | The system back button of a pushed chat, and swipe back | The system sidebar toggle | Collapse button at the sidebar's top-right (`SidebarView.macTopBar`, `SidebarOverChat.topRow`), Show Sidebar in the toolbar when hidden, ⌃⌘S | `backButton`; `ipadNavSplit` bar; `macNavWindow` tools | `MainView` (`RootView`), `SidebarView.macTopBar`, `SidebarOverChat`; `SidebarCommands` (`HermesApp`) |
 | Unread count outside the list | On the back button | No badge on the system toggle (as in Mail): the Chats / Bots switch and rows in the sidebar, and the app icon badge | Dock badge (unchanged) | `backButton`, `ipadNavPortrait` | `BackButtonCount` (`SidebarView`), from `UnreadStore.unreadElsewhere` |
 | New Chat | The round compose button beside the tab bar (on iOS 26 over the Chat tab's list, above the bar), and trailing in the pushed chat's toolbar | Trailing in the detail toolbar | Trailing in the toolbar, ⌘N, File menu | `rootBottomBar`, `chatToolbarPushed`, `ipadNavSplit` actions, `macNavWindow` actions | `IOSMainView.tabs`, `IOSComposeButton`; `ChatScreen.sessionToolbar`; `HermesCommands` |
 | New Bot, New Group Chat | The compose button turns into a plus on the Bot tab and opens a popover right above it (on iOS 26 its menu over the list) | Rows in Bots mode | Rows in Bots mode, ⇧⌘N, File menu | `rootBottomBarBots`, `macSidebarBots` | `IOSMainView.tabs`, `IOSMainView.newBotMenu`, `IOSComposeButton.newBotActions`; `SidebarView.navigationRows`; `HermesCommands` |
 | Model picker (a Bot Chat shows its title) | Centered in the pushed chat's toolbar | Centered in the detail toolbar | Centered in the toolbar | `chatToolbarPushed`, `botToolbarPushed` | `ChatScreen.sessionToolbar`, `BotChatViews` |
 | Routines, … menu (Bot Chat) | Trailing in the pushed Bot Chat's toolbar | Trailing in the detail toolbar | Trailing in the toolbar; Routines ⌥⌘R | `botToolbarPushed` | `BotChatViews` |
 | Inspector | Not on iPhone | Detail toolbar, before New Chat | Toolbar, before New Chat; Chat menu | `ipadNavSplit` actions, `macNavWindow` actions | `ChatScreen.inspectorToolbarItem` |
-| Chats / Bots switch and counts | The Chat and Bot tabs | Top of the sidebar | Top of the source list; ⌘1, ⌘2, View menu | `navChats`, `navBots`, `Toggles.modeSwitch` | `IOSMainView` (`TabView`); `SidebarModeSwitcher` (`SidebarView.rowContent`, `SidebarView.header`) |
-| Gateway name, switcher, Add Gateway, Pair a Device, Edit Gateways | The Chat tab's header names the gateway; Add Gateway and Edit Gateways live in Settings → Hermes Gateways. Switching and Pair a Device have no entry in this layout (DELIVERY) | The sidebar header | The source list header; ⌃⌘1-9 | `navChats` header | `IOSChatList.header`; `GatewayMenuContent` (`SidebarView`), `SettingsList`; `BotSwitcher` |
-| Connection status | The dot and the gateway's name beside the Chat tab's title | The sidebar footer | The source list footer | `navChats` | `IOSChatList.header` (`ConnectionStatus`); `SidebarFooter` |
-| Settings | The Settings tab | Gear in the sidebar footer | The app menu, ⌘,; the gear in the source list footer | `rootHeader` | `IOSMainView` (`TabView`); `SettingsView`; `SidebarFooter` |
+| Chats / Bots switch and counts | The Chat and Bot tabs | Compact path retains `SidebarModeSwitcher`; split sidebar uses top-right `SidebarModeMenu` (`arrow.left.arrow.right`, always shown in both modes) | Top-right `SidebarModeMenu` beside sidebar collapse (`SidebarView.macTopBar`, `SidebarOverChat.topRow`, always shown in both modes); ⌘1, ⌘2, View menu | `navChats`, `navBots`, `Toggles.modeSwitch` | `IOSMainView` (`TabView`); `SidebarModeMenu`, `SidebarModeMenuContent`; `SidebarModeSwitcher` (`SidebarView.rowContent` compact only) |
+| Gateway name, switcher, Add Gateway, Pair a Device, Edit Gateways | The Chat tab's header names the gateway; Add Gateway and Edit Gateways live in Settings → Hermes Gateways. Switching and Pair a Device have no entry in this layout (DELIVERY) | The sidebar header shows the connection dot and gateway name (non-interactive); gateway management lives in Settings → Hermes Gateways | The source list header shows the connection dot and gateway name (non-interactive); gateway management lives in Settings → Hermes Gateways; ⌃⌘1-9 | `navChats` header | `IOSChatList.header`, `SidebarView.gatewayStatus`; `GatewayMenuContent` (compact iOS only), `SettingsList` |
+| Connection status | The dot and the gateway's name beside the Chat tab's title | The dot and gateway name at the top of the sidebar header (`ConnectionStatus.line` in VoiceOver) | The dot and gateway name at the top of the source list header (`ConnectionStatus.line` in tooltip and VoiceOver) | `navChats` | `IOSChatList.header`, `SidebarView.gatewayStatus` (`ConnectionStatus`) |
+| Settings | The Settings tab | Trailing icon in the four-icon sidebar footer | The app menu, ⌘,; trailing icon in the four-icon source list footer | `rootHeader` | `IOSMainView` (`TabView`); `SettingsView`; `SidebarFooter` |
 | Default list (this fork: the inbox) | Pinned, then Main (idle, finished, failed, waiting on you, returned to the top), then Working while something runs, then Settled folded with its count (`docs/inbox.md` §2a) | The same | The same | `navChats`, `macNavWindow` (adapted to t3code's sidebar, no design frame) | `InboxSections`, `BotWorkspace.inboxSections`; `SidebarView.sessionSections`, `InboxRegionHeader` |
-| Sources (This App, Telegram, Discord, Terminal, Editor, Scheduled, Other Platforms), Hide Empty Chats | The Sources filter under the Chat tab's title, beside Profile (every profile Hermes lists); Scheduled off and empty chats hidden by default; a filter that narrows the list is tinted blue, with no line above the rows (`docs/inbox.md` §10) | The sidebar's filter button | The titlebar filter, View ▸ Filter | `inboxFilterMenu`, `macNavMenuView` submenu (adapted) | `InboxScope`, `InboxFilterMenuContent`, `InboxFilterButton`, `FilteredLine`; `IOSChatList.sourceFilter`, `ProfileRows.filterChoices`; `CaughtUpState(sources:)` |
-| Unread, Needs You (narrow Main only) | Under Only in the Sources filter, which turns blue while either is on | The filter menu | The filter menu and View ▸ Filter | `inboxFilterMenu`, `rootBottomBarFiltered` | `InboxScope.narrowsIn`, `InboxFilterMenuContent`; `CaughtUpState(scope:)` |
-| Mark All as Read | At the end of the Unread list | Last item of the filter menu, and at the end of the Unread list | The same, and View ▸ Filter | `inboxFilterMenu` | `InboxFilterMenuContent`; `SidebarView.sessionSections` |
+| Sources (This App, Telegram, Discord, Terminal, Editor, Scheduled, Other Platforms), Hide Empty Chats | The Sources filter under the Chat tab's title, beside Profile (every profile Hermes lists); Scheduled off and empty chats hidden by default; a filter that narrows the list is tinted blue, with no line above the rows (`docs/inbox.md` §10) | The shared Profile and Sources pills under Search in the sidebar header (Chats mode); `SidebarModeMenu` holds Hide Empty Chats | The shared Profile and Sources pills under Search in the source list header (Chats mode); `SidebarModeMenu` holds Hide Empty Chats (`View ▸ Filter` removed) | `inboxFilterMenu` (adapted) | `InboxScope`, `ProfileScopeFilter`, `SourceScopeFilter` (`InboxScopeFilters`), `SidebarModeMenu`; `InboxFilterMenuContent`, `InboxFilterButton` (compact iOS only); `ProfileRows.filterChoices`; `CaughtUpState(sources:)`, `CaughtUpState(profile:)` |
+| Unread, Needs You (narrow Main only) | Under Only in the Sources filter, which turns blue while either is on | Under Only in the Sources pill | Under Only in the Sources pill | `inboxFilterMenu`, `rootBottomBarFiltered` | `InboxScope.narrowsIn`, `SourceScopeFilter`; `InboxFilterMenuContent` (compact iOS); `CaughtUpState(scope:)` |
+| Mark All as Read | At the end of the Unread list | In `SidebarModeMenu`, and at the end of the Unread list | In `SidebarModeMenu`, and at the end of the Unread list | `inboxFilterMenu` | `SidebarModeMenuContent`; `InboxFilterMenuContent` (compact iOS); `SidebarView.sessionSections` |
 | Search chats | The round button on the Chat tab opens a search page with the sidebar's chips (All, Chats, Bots, Tasks); picking a result opens it and closes the page | The sidebar's search field, the same chips | The source list's field, ⌥⌘F, the same chips | `navSearch`, `macSearch` | `IOSChatList.header`, `IOSSearchPage`; `SearchField`; `SearchResultsSection`, `SearchChips`, `SearchPlaceLine` |
 | Quick Open | ⌘K with a hardware keyboard only | ⌘K | ⌘K palette, File menu | `macSearch` | `HermesCommands` (unchanged) |
-| Tasks, Skills | Settings → Hermes on <bot>, after Apps and Tools, with their counts; push | Sidebar rows, and the same Settings rows with their counts | Source list rows; ⇧⌘1, ⇧⌘2, View menu | `navChats` | `SkillsSettingsRow`, `TasksSettingsRow` (`SettingsView`), `HermesPageSummary`; `SidebarView.navigationRows` |
+| Tasks, Skills | Settings → Hermes on <bot>, after Apps and Tools, with their counts; push | Icon buttons in the four-icon sidebar footer (both modes), opening `WindowSheet.tasks` / `.skills` page sheets without leaving the open chat (same for Quick Open, chips, setup, push); Settings rows also keep their counts | Icon buttons in the four-icon source list footer (both modes), ⇧⌘1, ⇧⌘2, View menu, opening `WindowSheet.tasks` / `.skills` sheets without leaving the open chat (same for Quick Open, chips, setup, push) | `navChats` | `WindowSheet.tasks`, `WindowSheet.skills`, `RootView.sheetContent`, `BotWorkspace.pendingPanel`, `SkillsSettingsRow`, `TasksSettingsRow` (`SettingsView`), `HermesPageSummary`; `SidebarFooter` |
 | Projects, Board | Removed in this fork (`docs/projects.md`) | Removed | Removed | – | – |
 | Bots roster, groups, All Bots | The Bots root: All Bots pushes the grid, then the roster | Sidebar rows | Source list rows | `navBots`, `macSidebarBots` | `BotRosterSections` |
 | Pinned chats | Pinned at the top of the inbox; a pinned chat that runs moves to Working with its pin | The same | The same | `navChats` | `InboxSections.partition` |
@@ -288,7 +301,7 @@ Mac is the window's unified toolbar.
 | Empty, loading, sign-in, offline states | Centered in the root list | The sidebar | The source list | `drawerEmpty`, `drawerNoResults`, `drawerBots*` states | `SidebarState`, `CaughtUpState`, `SearchEmptyState` |
 | Setup states | Settings from the root | Unchanged | Unchanged | `docs/setup.md` | `SetupStatus` (unchanged) |
 | Plugin suggestions | Get Started and Settings → Plugins | Unchanged | Unchanged | `pluginsAsk` | Unchanged |
-| Mac background priority notice | Not on iPhone | Not on iPad | Source list footer | `macPriorityNotice` | `SidebarFooter` |
+| Mac background priority notice | Not on iPhone | Not on iPad | Removed from the sidebar footer; remains in Settings → Setup → Priority and update/restart job results (`docs/setup.md` §4.17) | `macPriorityNotice` (removed from sidebar) | `PriorityResetView`, `PriorityRestoreView` (`PriorityNoticeViews`) |
 | Move between chats | Back, then another row | Sidebar rows; the same keys as the Mac with a keyboard | Chat menu: Jump to Latest, Next and Previous Unread Chat, Mark as Read, Next and Previous Conversation | `macNavMenuChat` | `HermesCommands` (unchanged) |
 
 Where the running app differs from the design files, as the code shows it (to check against the
@@ -297,7 +310,7 @@ app):
 - Quick Open is a palette on the Mac and a sheet on iOS; the design drew only the Mac palette.
 - The mode switcher pill draws its own shadow on glass, a stacked shadow the design doesn't have.
 - On the Mac, sidebar rows can overlap at the largest text sizes.
-- On the Mac the source list footer keeps its Settings gear beside the connection status.
+- On the Mac and iPad, the sidebar footer holds four icon-only buttons (Tasks, Skills, Stats, Settings) while the connection dot and gateway name sit at the top of the sidebar header.
 
 Hard to place:
 

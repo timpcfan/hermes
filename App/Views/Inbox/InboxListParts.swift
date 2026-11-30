@@ -3,9 +3,9 @@ import SwiftUI
 
 // MARK: - Filters
 
-/// The inbox's filter menu (`docs/inbox.md` §5): the sources it holds, the states that narrow
-/// Main, Hide Empty Chats, then Mark All as Read and Show Everything. The sidebar's filter button,
-/// iPhone's bottom bar and the Mac's View ▸ Filter menu all show it. Kept per gateway.
+/// The compact iPhone bottom bar's filter menu (`docs/inbox.md` §5): the sources it holds, the
+/// states that narrow Main, Hide Empty Chats, then Mark All as Read and Show Everything. Kept per
+/// gateway.
 struct InboxFilterMenuContent: View {
     @Bindable var workspace: BotWorkspace
 
@@ -92,38 +92,6 @@ struct InboxFilterButton: View {
         .accessibilityLabel("Filter")
         .accessibilityValue(scope.isStandard ? String(localized: "Everything") : scope.summary)
         .accessibilityIdentifier("inbox.filter")
-    }
-}
-
-/// "Filtered: No Telegram · Unread ✕" at the top of a filtered inbox: what it leaves out, and a
-/// tap back to everything (`docs/inbox.md` §5).
-struct FilteredLine: View {
-    @Bindable var workspace: BotWorkspace
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "line.3.horizontal.decrease.circle.fill")
-                .foregroundStyle(Theme.tertiaryText)
-                .accessibilityHidden(true)
-            Text("Filtered: \(workspace.inboxScope.summary)")
-                .foregroundStyle(Theme.secondaryText)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Spacer(minLength: 4)
-            Button {
-                withAnimation(Theme.snappy) { workspace.inboxScope = .standard }
-            } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .foregroundStyle(Theme.tertiaryText)
-                    .frame(minWidth: 24, minHeight: 24)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Show Everything")
-        }
-        .font(.footnote)
-        .padding(.vertical, 6)
-        .modifier(SidebarRowInsets())
     }
 }
 

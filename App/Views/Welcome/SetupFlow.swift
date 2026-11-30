@@ -283,6 +283,10 @@ final class SetupModel {
         startingPoints = Array(points.prefix(4))
     }
 
+    /// A panel (Tasks) to open once the Setup sheet has finished dismissing, so two sheets never
+    /// collide on iPad or Mac.
+    var pendingPanelAfterDismiss: BotWorkspace.PendingPanel?
+
     /// Goes where the card points. False if it couldn't.
     func open(_ point: StartingPoint) async -> Bool {
         switch point {
@@ -290,9 +294,8 @@ final class SetupModel {
             workspace.sidebarMode = .bots
             workspace.selection = nil
         case .briefing:
-            workspace.sidebarMode = .chats
-            workspace.selection = .tasks
             workspace.pendingNewTask = .morningBriefing
+            pendingPanelAfterDismiss = .tasks
         case .question:
             workspace.startChat(typing: StartingPoint.firstQuestion)
         }
@@ -307,13 +310,22 @@ struct SetupFlowView: View {
     @State private var model: SetupModel
     /// Only the model step, from Settings → Setup → Models: done once a provider is saved.
     var modelOnly = false
+    /// Deferred until the Setup sheet has left the screen (e.g. Morning Briefing → Tasks).
+    var onPendingPanel: ((BotWorkspace.PendingPanel) -> Void)?
     let onFinish: () -> Void
 
-    init(workspace: BotWorkspace, startAt step: SetupModel.Step? = nil, modelOnly: Bool = false, onFinish: @escaping () -> Void) {
+    init(
+        workspace: BotWorkspace,
+        startAt step: SetupModel.Step? = nil,
+        modelOnly: Bool = false,
+        onPendingPanel: ((BotWorkspace.PendingPanel) -> Void)? = nil,
+        onFinish: @escaping () -> Void
+    ) {
         let model = SetupModel(workspace: workspace)
         if let step { model.step = step }
         _model = State(initialValue: model)
         self.modelOnly = modelOnly
+        self.onPendingPanel = onPendingPanel
         self.onFinish = onFinish
     }
 
@@ -323,7 +335,7 @@ struct SetupFlowView: View {
                 switch model.step {
                 case .model: SetupModelStep(model: model)
                 case .you: SetupYouStep(model: model)
-                case .ready: SetupReadyStep(model: model, onFinish: onFinish)
+                case .ready: SetupReadyStep(model: model, onPendingPanel: onPendingPanel, onFinish: onFinish)
                 }
             }
             .animation(.smooth(duration: 0.3), value: model.step)
@@ -652,6 +664,7 @@ private struct SetupYouStep: View {
 
 private struct SetupReadyStep: View {
     let model: SetupModel
+    let onPendingPanel: ((BotWorkspace.PendingPanel) -> Void)?
     let onFinish: () -> Void
 
     private var title: String {
@@ -670,7 +683,17 @@ private struct SetupReadyStep: View {
                     ForEach(points) { point in
                         Button {
                             Task {
-                                if await model.open(point) { onFinish() }
+                                if await model.open(point) {
+                                    if let panel = model.pendingPanelAfterDismiss {
+                                        model.pendingPanelAfterDismiss = nil
+                                        if let onPendingPanel {
+                                            onPendingPanel(panel)
+                                        } else {
+                                            model.workspace.openPanel(panel)
+                                        }
+                                    }
+                                    onFinish()
+                                }
                             }
                         } label: {
                             StartCard(point: point)
@@ -742,6 +765,7 @@ struct SetupPresentation: ViewModifier {
     }
 
     @State private var debugStep: SetupModel.Step?
+    @State private var deferredPanel: (BotWorkspace, BotWorkspace.PendingPanel)?
 
     private var target: Binding<Target?> {
         Binding(
@@ -753,9 +777,9 @@ struct SetupPresentation: ViewModifier {
     func body(content: Content) -> some View {
         content
             #if os(iOS)
-            .fullScreenCover(item: target) { target in flow(target) }
+            .fullScreenCover(item: target, onDismiss: openDeferredPanel) { target in flow(target) }
             #else
-            .sheet(item: target) { target in
+            .sheet(item: target, onDismiss: openDeferredPanel) { target in
                 flow(target)
                     .frame(width: 560, height: 680)
             }
@@ -770,10 +794,20 @@ struct SetupPresentation: ViewModifier {
             #endif
     }
 
+    private func openDeferredPanel() {
+        guard let (workspace, panel) = deferredPanel else { return }
+        deferredPanel = nil
+        workspace.openPanel(panel)
+    }
+
     @ViewBuilder
     private func flow(_ target: Target) -> some View {
         if let workspace = app.workspaces[target.id] {
-            SetupFlowView(workspace: workspace, startAt: target.step) {
+            SetupFlowView(
+                workspace: workspace,
+                startAt: target.step,
+                onPendingPanel: { deferredPanel = (workspace, $0) }
+            ) {
                 app.setupGatewayID = nil
             }
         }
