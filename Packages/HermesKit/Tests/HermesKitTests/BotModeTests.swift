@@ -59,6 +59,27 @@ struct BackendClientTests {
         #expect(status.authRequired)
         #expect(status.authProviders == ["basic", "oidc"])
         #expect(status.supportsPassword)
+        #expect(status.gatewayPID == nil)
+    }
+
+    @Test func statusDecodesGatewayPID() throws {
+        let withInt = BackendStatus(json: try #require(JSONValue.parse(#"{"version":"0.23.3","auth_required":false,"gateway_pid":42319}"#)))
+        #expect(withInt.gatewayPID == 42319)
+
+        let missing = BackendStatus(json: try #require(JSONValue.parse(#"{"version":"0.23.3","auth_required":true}"#)))
+        #expect(missing.gatewayPID == nil)
+
+        let nullPID = BackendStatus(json: try #require(JSONValue.parse(#"{"version":"0.23.3","auth_required":false,"gateway_pid":null}"#)))
+        #expect(nullPID.gatewayPID == nil)
+
+        let withString = BackendStatus(json: try #require(JSONValue.parse(#"{"version":"0.23.3","auth_required":false,"gateway_pid":" 42320 "}"#)))
+        #expect(withString.gatewayPID == 42320)
+
+        let invalid = BackendStatus(json: try #require(JSONValue.parse(#"{"version":"0.23.3","auth_required":false,"gateway_pid":"not-a-pid"}"#)))
+        #expect(invalid.gatewayPID == nil)
+
+        let zero = BackendStatus(json: try #require(JSONValue.parse(#"{"version":"0.23.3","auth_required":false,"gateway_pid":0}"#)))
+        #expect(zero.gatewayPID == nil)
     }
 
     @Test func aMissingRouteIsToldFromAMissingSession() {
@@ -725,26 +746,31 @@ struct BackendCheckServerTests {
 
         await #expect(throws: BackendClient.Failure.signInRequired) { try await client.recentSessions(profile: nil) }
         #expect(await client.isRefused)
+        let afterFirst = asked()
+        // One initial attempt + one bounded Stage-1 cookie refresh retry before marking refused.
+        #expect(afterFirst == 2)
         for _ in 0..<3 {
             await #expect(throws: BackendClient.Failure.signInRequired) { try await client.recentSessions(profile: nil) }
         }
-        #expect(asked() == 1)
+        #expect(asked() == afterFirst)
 
-        // Check Again lets one more through.
+        // Check Again lets one more logical attempt through.
         await client.allowRequests()
         _ = try? await client.recentSessions(profile: nil)
-        #expect(asked() == 2)
+        let afterAllow = asked()
+        #expect(afterAllow == afterFirst + 2)
 
         // So does a new sign-in.
         await client.useSessionToken("another")
         #expect(await !client.isRefused)
         _ = try? await client.recentSessions(profile: nil)
-        #expect(asked() == 3)
+        let afterNewToken = asked()
+        #expect(afterNewToken == afterAllow + 2)
 
         // A wrong address holds requests back the same way.
         await client.refuse()
         _ = try? await client.recentSessions(profile: nil)
-        #expect(asked() == 3)
+        #expect(asked() == afterNewToken)
     }
 
     /// Edit Gateway's Save never waits on Bot Mode (`docs/setup.md` §4.1): with a refused

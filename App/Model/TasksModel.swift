@@ -3,6 +3,86 @@ import HermesKit
 import Observation
 import SwiftUI
 
+/// Where Tasks reads and writes scheduled jobs: the Hermes backend (`/api/cron/jobs`),
+/// the legacy API server (`/api/jobs`), or neither (unavailable / disconnected).
+nonisolated enum TasksSource: Sendable {
+    enum Fallback: Sendable {
+        case legacy(HermesClient)
+        case fail(any Error)
+    }
+
+    case backend(BackendClient, profile: String?, onFailure: (@MainActor @Sendable (any Error) -> Fallback)? = nil)
+    case legacy(HermesClient)
+    case unavailable(BackendCapabilities.Failure)
+    case none
+
+    func jobs() async throws -> [CronJob] {
+        try await perform(
+            backend: { try await $0.cronJobs(profile: $1) },
+            legacy: { try await $0.jobs() }
+        )
+    }
+
+    func create(_ draft: NewCronJob) async throws -> CronJob {
+        try await perform(
+            backend: { try await $0.createCronJob(draft, profile: $1) },
+            legacy: { try await $0.createJob(draft) }
+        )
+    }
+
+    func setPaused(id: String, paused: Bool) async throws -> CronJob {
+        try await perform(
+            backend: { paused ? try await $0.pauseCronJob(id: id, profile: $1) : try await $0.resumeCronJob(id: id, profile: $1) },
+            legacy: { paused ? try await $0.pauseJob(id: id) : try await $0.resumeJob(id: id) }
+        )
+    }
+
+    func runNow(id: String) async throws -> CronJob? {
+        try await perform(
+            backend: { try await $0.triggerCronJob(id: id, profile: $1) },
+            legacy: {
+                try await $0.runJobNow(id: id)
+                return nil
+            }
+        )
+    }
+
+    func delete(id: String) async throws {
+        try await perform(
+            backend: { try await $0.deleteCronJob(id: id, profile: $1) },
+            legacy: { try await $0.deleteJob(id: id) }
+        )
+    }
+
+    private func perform<T: Sendable>(
+        backend work: (BackendClient, String?) async throws -> T,
+        legacy fallbackWork: (HermesClient) async throws -> T
+    ) async throws -> T {
+        switch self {
+        case .backend(let client, let profile, let onFailure):
+            do {
+                return try await work(client, profile)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                guard let onFailure else { throw error }
+                switch await onFailure(error) {
+                case .legacy(let legacyClient):
+                    return try await fallbackWork(legacyClient)
+                case .fail(let mapped):
+                    throw mapped
+                }
+            }
+        case .legacy(let client):
+            return try await fallbackWork(client)
+        case .unavailable(let failure):
+            throw failure
+        case .none:
+            throw HermesError.invalidResponse(String(localized: "The gateway isn't connected."))
+        }
+    }
+}
+
 /// Hermes' scheduled jobs, shown as Tasks (`docs/tasks.md`). A change shows at once and settles in
 /// place when the gateway answers (`docs/chat.md` §4a): New Task's row appears as the sheet closes,
 /// Pause and Delete move the row now, and a refusal puts it back with a note.
@@ -50,10 +130,18 @@ final class TasksModel {
     }
 
     /// Reads the list. A read cancels the one still on its way, so the newest answer stands.
-    func load(client: HermesClient?) async {
-        guard let client else { return }
+    func load(source: TasksSource) async {
+        switch source {
+        case .none:
+            return
+        case .unavailable(let failure):
+            loadError = .invalidResponse(failure.localizedDescription)
+            return
+        case .backend, .legacy:
+            break
+        }
         isLoading = true
-        guard let result = await jobsRead.read({ try await client.jobs() }) else {
+        guard let result = await jobsRead.read({ try await source.jobs() }) else {
             // Replaced by a newer read, or Tasks closed: what's shown stays.
             isLoading = jobsRead.isReading
             return
@@ -71,18 +159,26 @@ final class TasksModel {
     }
 
     /// New Task: the row shows now, and the gateway's job replaces it.
-    func create(_ draft: NewCronJob, client: HermesClient?) async {
-        guard let client else {
+    func create(_ draft: NewCronJob, source: TasksSource) async {
+        switch source {
+        case .none:
             // New Task has closed: keep what was typed.
             refusedDraft = TaskPrefill(name: draft.name, schedule: draft.schedule, prompt: draft.prompt)
             refusal = RefusedChange(String(localized: "Couldn't add “\(draft.name)”"),
                                     message: String(localized: "The gateway isn't connected. Edit it and try again."))
             return
+        case .unavailable(let failure):
+            refusedDraft = TaskPrefill(name: draft.name, schedule: draft.schedule, prompt: draft.prompt)
+            refusal = RefusedChange(String(localized: "Couldn't add “\(draft.name)”"), message: Self.reason(failure)
+                + " " + String(localized: "Edit it and try again."))
+            return
+        case .backend, .legacy:
+            break
         }
         let id = Self.newPrefix + UUID().uuidString
         let token = pending.begin(.insert(CronJob(making: draft, id: id)), for: id)
         do {
-            let created = try await client.createJob(draft)
+            let created = try await source.create(draft)
             gatewayJobs.removeAll { $0.id == created.id }
             gatewayJobs.append(created)
             madeIDs[id] = created.id
@@ -94,11 +190,20 @@ final class TasksModel {
         pending.settle(token, for: id)
     }
 
-    func setPaused(_ job: CronJob, _ paused: Bool, client: HermesClient?) async {
-        guard let client, !isAdding(job) else { return }
+    func setPaused(_ job: CronJob, _ paused: Bool, source: TasksSource) async {
+        guard !isAdding(job) else { return }
+        switch source {
+        case .none:
+            return
+        case .unavailable(let failure):
+            refusal = RefusedChange(paused ? String(localized: "Couldn't pause “\(job.name)”") : String(localized: "Couldn't resume “\(job.name)”"), error: failure)
+            return
+        case .backend, .legacy:
+            break
+        }
         let token = pending.begin(.update(job.paused(paused)), for: job.id)
         do {
-            let updated = paused ? try await client.pauseJob(id: job.id) : try await client.resumeJob(id: job.id)
+            let updated = try await source.setPaused(id: job.id, paused: paused)
             take(updated)
         } catch {
             if pending.isNewest(token, for: job.id) {
@@ -118,15 +223,26 @@ final class TasksModel {
     /// Run Now: the row says it's starting until the list shows the run. Hermes only marks the
     /// task due, and its scheduler starts the run at its next tick (`docs/tasks.md` §1), so Tasks
     /// reads the list until the run shows (`refreshInterval`) or `runWait` has passed.
-    func runNow(_ job: CronJob, client: HermesClient?) async {
-        guard let client, !isAdding(job), !starting.contains(job.id) else { return }
+    func runNow(_ job: CronJob, source: TasksSource) async {
+        guard !isAdding(job), !starting.contains(job.id) else { return }
+        switch source {
+        case .none:
+            return
+        case .unavailable(let failure):
+            refusal = RefusedChange(String(localized: "Couldn't run “\(job.name)”"), error: failure, undone: false)
+            return
+        case .backend, .legacy:
+            break
+        }
         let before = gatewayJobs.first { $0.id == job.id } ?? job
         starting.insert(job.id)
         do {
-            try await client.runJobNow(id: job.id)
+            if let updated = try await source.runNow(id: job.id) {
+                take(updated)
+            }
             AccessibilityNotification.Announcement(String(localized: "\(job.name) started")).post()
             askedRuns[job.id] = (before, Date.now.addingTimeInterval(Self.runWait))
-            await load(client: client)
+            await load(source: source)
         } catch {
             starting.remove(job.id)
             refusal = RefusedChange(String(localized: "Couldn't run “\(job.name)”"), error: error, undone: false)
@@ -147,11 +263,20 @@ final class TasksModel {
     }
 
     /// Delete, once Tasks has asked: the row goes now, and comes back if the gateway refuses (§1).
-    func remove(_ job: CronJob, client: HermesClient?) async {
-        guard let client, !isAdding(job) else { return }
+    func remove(_ job: CronJob, source: TasksSource) async {
+        guard !isAdding(job) else { return }
+        switch source {
+        case .none:
+            return
+        case .unavailable(let failure):
+            refusal = RefusedChange(String(localized: "Couldn't delete “\(job.name)”"), error: failure)
+            return
+        case .backend, .legacy:
+            break
+        }
         let token = pending.begin(.remove, for: job.id)
         do {
-            try await client.deleteJob(id: job.id)
+            try await source.delete(id: job.id)
             gatewayJobs.removeAll { $0.id == job.id }
         } catch {
             if pending.isNewest(token, for: job.id) {
@@ -178,6 +303,44 @@ final class TasksModel {
         case (false, true): return true
         case (true, false): return false
         default: return (lhs.nextRunAt ?? .distantFuture) < (rhs.nextRunAt ?? .distantFuture)
+        }
+    }
+}
+
+extension BotWorkspace {
+    /// Active transport for scheduled jobs (`BackendDomain.cron`), with atomic whole-domain
+    /// fallback on unrouted 404 for dual-configured records.
+    var tasksSource: TasksSource {
+        switch route(.cron) {
+        case .backend:
+            guard let backend = roster?.backendClient else { return .none }
+            return .backend(backend, profile: backendProfile) { [weak self] error in
+                guard let self else { return .fail(error) }
+                switch self.recordBackendFailure(error, for: .cron) {
+                case .legacy:
+                    if let client = self.client { return .legacy(client) }
+                    return .fail(error)
+                case .missing:
+                    return .fail(BackendCapabilities.Failure.backendUpgradeRequired(
+                        domain: .cron,
+                        detail: self.missingDetail(for: .cron)
+                    ))
+                case .needsSignIn:
+                    return .fail(BackendCapabilities.Failure.needsSignIn(domain: .cron))
+                case .backend:
+                    return .fail(error)
+                }
+            }
+        case .legacy:
+            guard let client else { return .none }
+            return .legacy(client)
+        case .missing:
+            return .unavailable(.backendUpgradeRequired(domain: .cron, detail: missingDetail(for: .cron)))
+        case .needsSignIn:
+            if roster != nil {
+                return .unavailable(.needsSignIn(domain: .cron))
+            }
+            return .none
         }
     }
 }

@@ -423,12 +423,67 @@ final class BotWorkspace: Identifiable {
 
     /// Reads the skills when this gateway's list hasn't been read yet (or the last read failed),
     /// or always with `force` (pull to refresh).
+    /// Cache key address for `skillCatalog` (prefers backend URL, falls back to legacy URL).
+    var skillsAddress: URL {
+        bot.primaryURL ?? URL(string: "hermes://\(bot.id.uuidString)")!
+    }
+
     func loadSkills(force: Bool = false) async {
-        let address = bot.baseURL
-        guard let client, !isLoadingSkills,
-              force || skillCatalog.needsLoad(from: address, isOnline: connection.isOnline) else { return }
-        isLoadingSkills = true
-        defer { isLoadingSkills = false }
+        let address = skillsAddress
+        let isOnline = connection.isOnline || hasBackendSession
+        guard !isLoadingSkills,
+              force || skillCatalog.needsLoad(from: address, isOnline: isOnline) else { return }
+        switch route(.skills) {
+        case .backend:
+            guard let backend = roster?.backendClient else { return }
+            isLoadingSkills = true
+            defer { isLoadingSkills = false }
+            do {
+                let skills = try await backend.skills(profile: backendProfile)
+                recordBackendSuccess(for: .skills)
+                skillCatalog.received(skills, from: address)
+            } catch {
+                guard !Task.isCancelled else { return }
+                switch recordBackendFailure(error, for: .skills) {
+                case .legacy where hasLegacyAPIKey:
+                    if let client {
+                        await loadSkillsFromLegacy(client, address: address)
+                    } else {
+                        skillCatalog.failed(error as? HermesError ?? .invalidResponse(error.localizedDescription), from: address)
+                    }
+                case .missing:
+                    let failure = BackendCapabilities.Failure.backendUpgradeRequired(
+                        domain: .skills,
+                        detail: missingDetail(for: .skills)
+                    )
+                    skillCatalog.failed(.invalidResponse(failure.localizedDescription), from: address)
+                case .needsSignIn:
+                    let failure = BackendCapabilities.Failure.needsSignIn(domain: .skills)
+                    skillCatalog.failed(.invalidResponse(failure.localizedDescription), from: address)
+                case .backend, .legacy:
+                    skillCatalog.failed(error as? HermesError ?? .invalidResponse(error.localizedDescription), from: address)
+                }
+            }
+        case .legacy:
+            guard let client else { return }
+            isLoadingSkills = true
+            defer { isLoadingSkills = false }
+            await loadSkillsFromLegacy(client, address: address)
+        case .missing:
+            let failure = BackendCapabilities.Failure.backendUpgradeRequired(
+                domain: .skills,
+                detail: missingDetail(for: .skills)
+            )
+            skillCatalog.failed(.invalidResponse(failure.localizedDescription), from: address)
+        case .needsSignIn:
+            if roster != nil {
+                let failure = BackendCapabilities.Failure.needsSignIn(domain: .skills)
+                skillCatalog.failed(.invalidResponse(failure.localizedDescription), from: address)
+            }
+        }
+    }
+
+    private func loadSkillsFromLegacy(_ client: HermesClient, address: URL) async {
         do {
             skillCatalog.received(try await client.skills(), from: address)
         } catch {
@@ -542,8 +597,8 @@ final class BotWorkspace: Identifiable {
         self.unread = UnreadStore(gatewayID: bot.id)
         inboxScope = InboxScope.stored(for: bot.id)
         self.widgets = WidgetStore(gatewayID: bot.id)
-        if let apiKey, !apiKey.isEmpty {
-            client = HermesClient(baseURL: bot.baseURL, apiKey: apiKey)
+        if let baseURL = bot.baseURL, let apiKey, !apiKey.isEmpty {
+            client = HermesClient(baseURL: baseURL, apiKey: apiKey)
         }
         deliveryProtection = UserDefaults.standard.data(forKey: Self.deliveryProtectionKey(bot.id))
             .flatMap { try? JSONDecoder().decode(DeliveryProtection.self, from: $0) }
@@ -574,10 +629,10 @@ final class BotWorkspace: Identifiable {
     /// The model list this device saw last: the model picker opens on it instead of "Loading
     /// models…" while a busy Mac reads its providers (`ModelOptionsCache`).
     private func restoreCachedModels() {
-        let endpoint = bot.baseURL
+        let endpoint = bot.primaryURL
         Task { [weak self, id] in
             guard let data = await ModelOptionsCache.load(id), let options = try? ModelOptions.read(data), let self,
-                  self.modelOptions == nil, self.bot.baseURL == endpoint else { return }
+                  self.modelOptions == nil, self.bot.primaryURL == endpoint else { return }
             self.modelOptions = options
         }
     }
@@ -593,50 +648,66 @@ final class BotWorkspace: Identifiable {
         LaunchTrace.mark("cached chats shown (\(cached.count))", id: "cached chats")
     }
 
-    /// Applies edited settings; reconnects when the address or key changed. New access settings
-    /// reconnect too, but keep the chats: the gateway is the same one (`docs/connecting-and-voice.md`
-    /// §11.1).
+    /// Applies edited settings; reconnects when the address, key, sign-in or profile changed.
+    /// New access settings reconnect too, but keep the chats: the gateway is the same one
+    /// (`docs/connecting-and-voice.md` §11.1).
     func update(
         bot: BotConfiguration, apiKey: String?, keyChanged: Bool, backendSignInChanged: Bool = false,
-        accessChanged: Bool = false, botModeStop: BotModeStop? = nil
+        profileChanged: Bool = false, accessChanged: Bool = false, botModeStop: BotModeStop? = nil
     ) {
-        let endpointChanged = bot.baseURL != self.bot.baseURL || keyChanged
+        let previous = self.bot
+        let legacyEndpointChanged = bot.baseURL != previous.baseURL || keyChanged
+        let backendChanged = bot.backend != previous.backend || backendSignInChanged || profileChanged
         // First, so Bot Mode reads its sign-in for the addresses it's now saved for.
         self.bot = bot
-        updateBackend(bot.backend, signInChanged: backendSignInChanged || accessChanged, stopped: botModeStop)
-        guard endpointChanged else {
+        if let baseURL = bot.baseURL, let apiKey, !apiKey.isEmpty {
+            client = HermesClient(baseURL: baseURL, apiKey: apiKey)
+        } else {
+            client = nil
+        }
+        updateBackend(
+            bot.backend,
+            signInChanged: backendSignInChanged || accessChanged,
+            profileChanged: profileChanged,
+            stopped: botModeStop
+        )
+        guard legacyEndpointChanged || backendChanged else {
             // Same gateway: a sign-in or a token fixed in Edit Gateway wakes the replies that
             // waited for it, the same as the chat's Sign In… (§11.10).
             if accessChanged { signedIn() }
             return
         }
-        client = (apiKey?.isEmpty ?? true) ? nil : HermesClient(baseURL: bot.baseURL, apiKey: apiKey ?? "")
-        conversations.values.forEach { $0.cancelAll() }
-        conversations = [:]
-        closeSelection()
-        draft = ConversationModel(workspace: self)
-        hasFetchedSessions = false
-        allSessions = []
-        workingSince = [:]
-        workingPhases = [:]
-        hasWorkingBaseline = false
-        SessionsCache.remove(id)
-        ModelOptionsCache.remove(id)
-        LastLinesCache.remove(id)
-        nextSessionOffset = 0
-        modelOptions = nil
-        profileModelOptions = [:]
-        profileModelLoads.values.forEach { $0.cancel() }
-        profileModelLoads = [:]
-        connection = .idle
+        if bot.primaryURL != previous.primaryURL || profileChanged || (bot.backend == nil && legacyEndpointChanged) {
+            conversations.values.forEach { $0.cancelAll() }
+            conversations = [:]
+            closeSelection()
+            draft = ConversationModel(workspace: self)
+            hasFetchedSessions = false
+            allSessions = []
+            workingSince = [:]
+            workingPhases = [:]
+            hasWorkingBaseline = false
+            SessionsCache.remove(id)
+            ModelOptionsCache.remove(id)
+            LastLinesCache.remove(id)
+            nextSessionOffset = 0
+            modelOptions = nil
+            profileModelOptions = [:]
+            profileModelLoads.values.forEach { $0.cancel() }
+            profileModelLoads = [:]
+            connection = .idle
+        }
         Task { await connect() }
     }
 
     /// `stopped` when Edit Gateway saved a Bot Mode address or sign-in that can't work: the
     /// roster starts stopped, rather than asking again (`docs/setup.md` §4.1).
-    private func updateBackend(_ link: BackendLink?, signInChanged: Bool, stopped: BotModeStop? = nil) {
+    private func updateBackend(
+        _ link: BackendLink?, signInChanged: Bool, profileChanged: Bool = false, stopped: BotModeStop? = nil
+    ) {
         switch (roster, link) {
         case (nil, let link?):
+            resetDomainProbes()
             let roster = BotRoster(botID: id, link: link, credential: app?.backendCredential(for: bot), store: store)
             roster.workspace = self
             self.roster = roster
@@ -647,6 +718,7 @@ final class BotWorkspace: Identifiable {
                 roster.connectIfNeeded()
             }
         case (let roster?, nil):
+            resetDomainProbes()
             roster.tearDown()
             self.roster = nil
             sidebarMode = .chats
@@ -663,13 +735,69 @@ final class BotWorkspace: Identifiable {
             if case .bot = selection { closeSelection() }
         case (let roster?, let link?):
             if link != roster.link || stopped != nil {
+                resetDomainProbes()
                 roster.update(link: link, stopped: stopped)
-            } else if signInChanged {
-                Task { await roster.reconnectNow() }
+            } else if signInChanged || profileChanged {
+                resetDomainProbes()
+                Task { await roster.reconnectNow(refreshCredential: signInChanged) }
             }
         case (nil, nil):
             break
         }
+    }
+
+    // MARK: - Backend domain routing
+
+    /// Cached per-domain probes for the current backend connection. An unrouted 404 records
+    /// `.missing` so the entire domain moves atomically (dual-configured records fall back to
+    /// legacy; pure-backend records require upgrading the backend). Cleared when the backend
+    /// link or sign-in changes.
+    @ObservationIgnored private var domainProbes: [BackendDomain: BackendDomainProbe] = [:]
+
+    var hasBackendSession: Bool { roster?.isConnected == true }
+    var hasLegacyAPIKey: Bool { client != nil }
+    var backendProfile: String? { bot.profileName }
+
+    /// Atomic route for a feature domain, delegating to `BackendCapabilities.decide`.
+    /// When `probe` is `.unprobed`, any cached probe recorded for `domain` is used.
+    func route(_ domain: BackendDomain, probe: BackendDomainProbe = .unprobed) -> BackendRouteDecision {
+        let effectiveProbe = probe == .unprobed ? (domainProbes[domain] ?? .unprobed) : probe
+        return BackendCapabilities.decide(
+            domain: domain,
+            probe: effectiveProbe,
+            hasBackendSession: hasBackendSession,
+            hasLegacyAPIKey: hasLegacyAPIKey
+        )
+    }
+
+    /// Marks `domain` available on the current backend connection.
+    func recordBackendSuccess(for domain: BackendDomain) {
+        domainProbes[domain] = .available
+    }
+
+    /// Classifies a backend error and re-decides the route for `domain`.
+    ///
+    /// Unrouted 404s (`BackendClient.isUnroutedPath`) and `-32601` RPC errors cache `.missing`
+    /// so the entire domain falls back atomically on dual-configured records (or reports an
+    /// upgrade requirement on pure-backend records). 401 never falls back to legacy.
+    @discardableResult
+    func recordBackendFailure(_ error: any Error, for domain: BackendDomain) -> BackendRouteDecision {
+        let probe = BackendCapabilities.classifyProbe(from: error)
+        if case .missing = probe {
+            domainProbes[domain] = probe
+        }
+        return route(domain, probe: probe)
+    }
+
+    /// Detail text from a cached `.missing` probe for `domain`, if any.
+    func missingDetail(for domain: BackendDomain) -> String? {
+        if case .missing(let detail)? = domainProbes[domain] { return detail }
+        return nil
+    }
+
+    /// Clears cached per-domain probes when the backend connection changes.
+    func resetDomainProbes() {
+        domainProbes.removeAll()
     }
 
     // MARK: - Conversations
@@ -1086,8 +1214,11 @@ final class BotWorkspace: Identifiable {
         conversations[chat.rowKey] = nil
         forgetWaiting(chat)
         if selection == .session(chat.rowKey) { closeSelection() }
-        if let sessionID = chat.sessionID, let client {
-            try? await client.deleteSession(id: sessionID)
+        if let sessionID = chat.sessionID {
+            _ = try? await performSessionRoute(
+                backend: { try await $0.deleteSession(storedSessionID: sessionID, profile: self.backendProfile) },
+                legacy: { try await $0.deleteSession(id: sessionID) }
+            )
             allSessions.removeAll { $0.stableID == sessionID }
         }
     }
@@ -1127,15 +1258,24 @@ final class BotWorkspace: Identifiable {
     }
 
     private func refreshSession(forKey key: String) async {
-        guard let client, let current = session(forKey: key) else { return }
-        guard let fresh = try? await client.session(id: current.id) else { return }
+        guard let current = session(forKey: key) else { return }
+        let fresh: HermesSession?
+        if let keyProfile = current.keyProfile {
+            fresh = try? await roster?.backendClient.session(id: current.id, profile: keyProfile)
+        } else {
+            fresh = try? await performSessionRoute(
+                backend: { try await $0.session(id: current.id, profile: self.backendProfile) },
+                legacy: { try await $0.session(id: current.id) }
+            )
+        }
+        guard let fresh else { return }
         guard let index = allSessions.firstIndex(where: { $0.stableID == key }) else { return }
         var merged = allSessions[index]
         merged.title = fresh.title
-        merged.model = fresh.model
-        merged.messageCount = fresh.messageCount
-        merged.toolCallCount = fresh.toolCallCount
-        merged.estimatedCostUSD = fresh.estimatedCostUSD
+        if let model = fresh.model { merged.model = model }
+        if let messageCount = fresh.messageCount { merged.messageCount = messageCount }
+        if let toolCallCount = fresh.toolCallCount { merged.toolCallCount = toolCallCount }
+        if let estimatedCostUSD = fresh.estimatedCostUSD { merged.estimatedCostUSD = estimatedCostUSD }
         if merged.preview?.isEmpty ?? true, let text = conversations[key]?.items.firstUserText {
             merged.preview = String(text.prefix(60))
         }
@@ -1211,13 +1351,22 @@ final class BotWorkspace: Identifiable {
     }
 
     private func performConnect(quietly: Bool) async {
-        if client == nil, let key = app?.apiKey(for: bot) {
+        if client == nil, let baseURL = bot.baseURL, let key = app?.apiKey(for: bot), !key.isEmpty {
             // Unreadable as the app started (a locked Keychain), and readable now.
-            client = HermesClient(baseURL: bot.baseURL, apiKey: key)
+            client = HermesClient(baseURL: baseURL, apiKey: key)
         }
-        let endpoint = bot.baseURL
-        roster?.connectIfNeeded(quietly: quietly)
-        guard let client else {
+        // Backend-first: when a backend is configured, `roster` drives `connection` and initial
+        // data loading without touching the legacy API server (8642).
+        if bot.backend != nil, let roster {
+            if !quietly, roster.state.isFailed || roster.isSignInRequired {
+                roster.retryNow()
+            } else {
+                roster.connectIfNeeded(quietly: quietly)
+            }
+            rosterStateChanged(roster.state)
+            return
+        }
+        guard let endpoint = bot.baseURL, let client else {
             connection = .failed(store.missingKey(for: bot))
             return
         }
@@ -1259,6 +1408,52 @@ final class BotWorkspace: Identifiable {
         }
     }
 
+    /// Projects backend socket lifecycle onto `connection` for backend-first connections and runs
+    /// initial session/model/widget fetches once the backend comes online.
+    func rosterStateChanged(_ state: BotRoster.State) {
+        guard bot.backend != nil else { return }
+        switch state {
+        case .idle:
+            if !connection.isOnline { connection = .idle }
+        case .connecting:
+            if !connection.isOnline { connection = .connecting }
+        case .online(let version):
+            let wasOnline = connection.isOnline
+            connection = .online(version: version)
+            updateBusy { $0.reset() }
+            if !wasOnline {
+                LaunchTrace.mark("backend connected")
+                Task { [weak self] in
+                    await self?.loadInitialBackendData()
+                }
+            }
+        case .signInRequired(let reason):
+            updateBusy { $0.reset() }
+            connection = .failed(.server(
+                status: 401,
+                code: "needs_sign_in",
+                message: reason ?? String(localized: "Sign in to \(bot.name) again.")
+            ))
+        case .failed(let message):
+            updateBusy { $0.reset() }
+            if !store.isVerified(bot) {
+                connection = .failed(.keychainUnavailable)
+            } else {
+                let host = bot.backend?.url.host() ?? bot.displayAddress
+                let text = message.isEmpty ? HermesError.unreachable(host: host, reason: .cannotConnect).errorDescription : message
+                connection = .failed(.server(status: 503, code: "backend_offline", message: text))
+            }
+        }
+    }
+
+    private func loadInitialBackendData() async {
+        async let sessions: Void = refreshSessions()
+        async let models: Void = loadModelOptions()
+        await widgets.checkSupport(client: client, roster: roster)
+        widgets.flushWaiting()
+        _ = await (sessions, models)
+    }
+
     /// What this device says about a failure to reach the gateway: Mobile Data or Wi-Fi off for
     /// the app, or no local network access for a gateway on the local network (TN3179). Each
     /// looks like an unreachable host otherwise.
@@ -1266,7 +1461,7 @@ final class BotWorkspace: Identifiable {
         guard case .unreachable(let host, let reason) = failure else { return failure }
         switch reason {
         case .offline, .cannotConnect, .timedOut, .other:
-            if let blocked = route?.blocked { return .unreachable(host: host, reason: blocked.reason) }
+            if let blocked = networkRoute?.blocked { return .unreachable(host: host, reason: blocked.reason) }
             if await LocalNetworkAccess.isDenied(for: endpoint) { return .unreachable(host: host, reason: .localNetworkDenied) }
             return failure
         default:
@@ -1275,85 +1470,95 @@ final class BotWorkspace: Identifiable {
     }
 
     func refreshSessions() async {
-        guard let client else { return }
-        isLoadingSessions = true
-        defer { isLoadingSessions = false }
+        let limit = min(200, max(50, nextSessionOffset))
         let generation = listPaging.beginRefresh()
-        do {
-            let limit = min(200, max(50, nextSessionOffset))
-            var page: SessionPage
-            if let roster, roster.isConnected, profilesRouteMissing != ObjectIdentifier(roster) {
-                // Every profile's chats in one list (`docs/inbox.md` §9). A Hermes without the
-                // route answers 404: the gateway's own list is read instead, quietly.
-                do {
-                    let merged = try await watchingForBusy {
-                        try await roster.boardClient.profileSessions(archived: .exclude, limit: limit, offset: 0)
+        switch route(.sessions) {
+        case .backend:
+            guard let roster, let backend = Optional(roster.backendClient) else { return }
+            isLoadingSessions = true
+            defer { isLoadingSessions = false }
+            do {
+                let page: SessionPage
+                let fetchedLimit: Int
+                if roster.isConnected, profilesRouteMissing != ObjectIdentifier(roster) {
+                    // Every profile's chats in one list (`docs/inbox.md` §9). A Hermes without the
+                    // route answers 404: the connection's own session list is read instead, quietly.
+                    do {
+                        let merged = try await watchingForBusy(checkLegacyLiveness: false) {
+                            try await roster.boardClient.profileSessions(archived: .exclude, limit: limit, offset: 0)
+                        }
+                        let rows = ProfileRows.tagged(merged.sessions, home: bot.profileName)
+                        page = SessionPage(sessions: rows, hasMore: merged.hasMore(offset: 0, limit: limit))
+                        fetchedLimit = limit
+                        listsEveryProfile = true
+                    } catch {
+                        guard BackendClient.isMissingRoute(error) else { throw error }
+                        profilesRouteMissing = ObjectIdentifier(roster)
+                        if listsEveryProfile {
+                            listsEveryProfile = false
+                            unread.forgetProfiled()
+                        }
+                        page = try await watchingForBusy(checkLegacyLiveness: false) {
+                            try await backend.sessionPage(limit: limit, offset: 0, profile: backendProfile)
+                        }
+                        fetchedLimit = min(100, limit)
                     }
-                    let rows = ProfileRows.tagged(merged.sessions, home: bot.profileName)
-                    page = SessionPage(sessions: rows, hasMore: merged.hasMore(offset: 0, limit: limit))
-                    listsEveryProfile = true
-                } catch {
-                    guard BackendClient.isMissingRoute(error) else { throw error }
-                    profilesRouteMissing = ObjectIdentifier(roster)
-                    listsEveryProfile = false
-                    page = try await watchingForBusy { try await client.sessions(limit: limit) }
+                } else {
+                    if listsEveryProfile {
+                        listsEveryProfile = false
+                        unread.forgetProfiled()
+                    }
+                    page = try await watchingForBusy(checkLegacyLiveness: false) {
+                        try await backend.sessionPage(limit: limit, offset: 0, profile: backendProfile)
+                    }
+                    fetchedLimit = min(100, limit)
                 }
-            } else {
-                if listsEveryProfile {
-                    listsEveryProfile = false
-                    unread.forgetProfiled()
+                recordBackendSuccess(for: .sessions)
+                applyRefreshedSessions(page, fetchedLimit: fetchedLimit, generation: generation)
+            } catch is CancellationError {
+            } catch is TooSlow {
+                if !connection.isOnline { connection = .online(version: nil) }
+                retrySessionsWhileBusy()
+            } catch {
+                switch recordBackendFailure(error, for: .sessions) {
+                case .legacy where hasLegacyAPIKey:
+                    if let client {
+                        await refreshSessionsFromLegacy(client, limit: limit, generation: generation)
+                    } else {
+                        failSessionsRefresh(with: sessionsError(from: error), rawError: error)
+                    }
+                case .missing:
+                    updateBusy { $0.reset() }
+                    connection = .failed(sessionsRouteError(.missing))
+                case .needsSignIn:
+                    updateBusy { $0.reset() }
+                    connection = .failed(sessionsRouteError(.needsSignIn))
+                case .backend, .legacy:
+                    failSessionsRefresh(with: sessionsError(from: error), rawError: error)
                 }
-                page = try await watchingForBusy { try await client.sessions(limit: limit) }
             }
-            // A refresh started while this read was out: its answer is the list now.
-            guard listPaging.accepts(generation) else { return }
-            let localOnly = allSessions.filter { local in
-                // Keep rows this device just created if the list hasn't caught up yet.
-                conversations[local.stableID]?.isWorking == true && !page.sessions.contains { $0.stableID == local.stableID }
+        case .legacy:
+            guard let client else { return }
+            isLoadingSessions = true
+            defer { isLoadingSessions = false }
+            if listsEveryProfile {
+                listsEveryProfile = false
+                unread.forgetProfiled()
             }
-            // Most refreshes bring nothing new: an unchanged list redraws nothing and recounts
-            // nothing (the sidebar, the open chat's title and the unread counts all read it).
-            // Hermes back-fills pinned chats whatever their `archived`: a settled one lists in
-            // Settled, never here (`docs/inbox.md` §2a).
-            let fresh = localOnly + ScheduledRuns.kept(page.sessions.filter { !$0.isInternalChild && !$0.archived })
-            // A waiting chat Hermes lists now got its message (Hermes stores a chat with its first).
-            let stillWaiting = WaitingChat.remaining(waitingChats, gatewayListed: Set(page.sessions.map(\.stableID)))
-            if stillWaiting != waitingChats {
-                for chat in waitingChats where !stillWaiting.contains(chat) {
-                    conversations[chat.rowKey]?.restoreWaiting(nil)
-                }
-                waitingChats = stillWaiting
-                WaitingChatStore.save(stillWaiting, gateway: id)
-            }
-            if !hasFetchedSessions {
-                hasFetchedSessions = true
-                if fresh == allSessions { keepSessions() }
-            }
-            if fresh != allSessions {
-                allSessions = fresh
-                widgets.markKnownChats()
-            }
-            // The list is in hand: the chats already running can say when their turns began
-            // (`workingSince`, `docs/inbox.md` §2a).
-            if !hasWorkingBaseline { noteWorkingStarted() }
-            LaunchTrace.mark("chat list fetched (\(fresh.count))", id: "chat list fetched")
-            #if HERMES_PUSH
-            // Reads waiting for the push plugin are judged against this list (`PushReadQueue`).
-            PushCenter.shared.chatListFetched(self)
-            #endif
-            hasMoreSessions = page.hasMore
-            nextSessionOffset = limit
-            listPaging.nextOffset = limit
-            listPaging.hasMore = page.hasMore
-            for session in allSessions {
-                conversations[session.stableID]?.adoptSessionID(session.id)
-                // A model picked on another device follows into the open chat (`docs/sessions-and-models.md` §4).
-                conversations[session.stableID]?.sessionRowReported(model: session.model)
-            }
-            if case .failed = connection { connection = .online(version: nil) }
-            prefetchRecent()
-            // The list moved: Settled's count, and its rows while it's open.
-            settled.refresh()
+            await refreshSessionsFromLegacy(client, limit: limit, generation: generation)
+        case .missing:
+            updateBusy { $0.reset() }
+            connection = .failed(sessionsRouteError(.missing))
+        case .needsSignIn:
+            updateBusy { $0.reset() }
+            connection = .failed(roster != nil ? sessionsRouteError(.needsSignIn) : store.missingKey(for: bot))
+        }
+    }
+
+    private func refreshSessionsFromLegacy(_ client: HermesClient, limit: Int, generation: Int) async {
+        do {
+            let page = try await watchingForBusy { try await client.sessions(limit: limit) }
+            applyRefreshedSessions(page, fetchedLimit: limit, generation: generation)
         } catch is CancellationError {
         } catch is TooSlow {
             // Too slow, but alive: a busy Mac, not an offline one. Try again shortly.
@@ -1361,11 +1566,100 @@ final class BotWorkspace: Identifiable {
             retrySessionsWhileBusy()
         } catch {
             let failure = error as? HermesError ?? .invalidResponse(error.localizedDescription)
-            // It answered (an error, not a timeout or a proxy giving up): not busy. Kept rows don't
-            // hide a first read that failed.
-            if !BackendClient.isSlowAnswer(error) { updateBusy { $0.reset() } }
-            if !hasFetchedSessions { connection = .failed(failure) }
+            failSessionsRefresh(with: failure, rawError: error)
         }
+    }
+
+    private func applyRefreshedSessions(_ page: SessionPage, fetchedLimit: Int, generation: Int) {
+        // A refresh started while this read was out: its answer is the list now.
+        guard listPaging.accepts(generation) else { return }
+        let localOnly = allSessions.filter { local in
+            // Keep rows this device just created if the list hasn't caught up yet.
+            conversations[local.stableID]?.isWorking == true && !page.sessions.contains { $0.stableID == local.stableID }
+        }
+        // Most refreshes bring nothing new: an unchanged list redraws nothing and recounts
+        // nothing (the sidebar, the open chat's title and the unread counts all read it).
+        // Hermes back-fills pinned chats whatever their `archived`: a settled one lists in
+        // Settled, never here (`docs/inbox.md` §2a).
+        let fresh = localOnly + ScheduledRuns.kept(page.sessions.filter { !$0.isInternalChild && !$0.archived })
+        // A waiting chat Hermes lists now got its message (Hermes stores a chat with its first).
+        let stillWaiting = WaitingChat.remaining(waitingChats, gatewayListed: Set(page.sessions.map(\.stableID)))
+        if stillWaiting != waitingChats {
+            for chat in waitingChats where !stillWaiting.contains(chat) {
+                conversations[chat.rowKey]?.restoreWaiting(nil)
+            }
+            waitingChats = stillWaiting
+            WaitingChatStore.save(stillWaiting, gateway: id)
+        }
+        if !hasFetchedSessions {
+            hasFetchedSessions = true
+            if fresh == allSessions { keepSessions() }
+        }
+        if fresh != allSessions {
+            allSessions = fresh
+            widgets.markKnownChats()
+        }
+        // The list is in hand: the chats already running can say when their turns began
+        // (`workingSince`, `docs/inbox.md` §2a).
+        if !hasWorkingBaseline { noteWorkingStarted() }
+        LaunchTrace.mark("chat list fetched (\(fresh.count))", id: "chat list fetched")
+        #if HERMES_PUSH
+        // Reads waiting for the push plugin are judged against this list (`PushReadQueue`).
+        PushCenter.shared.chatListFetched(self)
+        #endif
+        hasMoreSessions = page.hasMore
+        nextSessionOffset = fetchedLimit
+        listPaging.nextOffset = fetchedLimit
+        listPaging.hasMore = page.hasMore
+        for session in allSessions {
+            conversations[session.stableID]?.adoptSessionID(session.id)
+            // A model picked on another device follows into the open chat (`docs/sessions-and-models.md` §4).
+            conversations[session.stableID]?.sessionRowReported(model: session.model)
+        }
+        if case .failed = connection { connection = .online(version: nil) }
+        prefetchRecent()
+        // The list moved: Settled's count, and its rows while it's open.
+        settled.refresh()
+    }
+
+    private func failSessionsRefresh(with failure: HermesError, rawError: any Error) {
+        // It answered (an error, not a timeout or a proxy giving up): not busy. Kept rows don't
+        // hide a first read that failed.
+        if !BackendClient.isSlowAnswer(rawError) { updateBusy { $0.reset() } }
+        if !hasFetchedSessions { connection = .failed(failure) }
+    }
+
+    private func sessionsRouteError(_ decision: BackendRouteDecision) -> HermesError {
+        switch decision {
+        case .missing:
+            let failure = BackendCapabilities.Failure.backendUpgradeRequired(
+                domain: .sessions,
+                detail: missingDetail(for: .sessions)
+            )
+            return .server(status: 404, code: "backend_upgrade_required", message: failure.localizedDescription)
+        case .needsSignIn:
+            let failure = BackendCapabilities.Failure.needsSignIn(domain: .sessions)
+            return .server(status: 401, code: "needs_sign_in", message: failure.localizedDescription)
+        case .backend, .legacy:
+            return .invalidResponse("Unable to load sessions.")
+        }
+    }
+
+    private func sessionsError(from error: any Error) -> HermesError {
+        if let error = error as? HermesError { return error }
+        if let failure = error as? BackendClient.Failure {
+            switch failure {
+            case .http(let status, _):
+                return .server(status: status, code: nil, message: failure.localizedDescription)
+            case .rateLimited:
+                return .rateLimited
+            case .signInRequired, .invalidCredentials, .tokenNotFound:
+                return .server(status: 401, code: "needs_sign_in", message: failure.localizedDescription)
+            case .notHermes:
+                return .invalidResponse(failure.localizedDescription)
+            }
+        }
+        return .invalidResponse(error.localizedDescription)
     }
 
     /// A request that timed out while the gateway was there (`GatewayLiveness`): its Mac is slow,
@@ -1376,22 +1670,26 @@ final class BotWorkspace: Identifiable {
     /// slowly, or timed out while it's there, the Mac is busy (unless the person's own turn
     /// explains it); back quickly, it may not be any more. A timeout with the gateway there
     /// throws `TooSlow`.
-    private func watchingForBusy<T>(_ work: () async throws -> T) async throws -> T {
+    private func watchingForBusy<T>(checkLegacyLiveness: Bool = true, _ work: () async throws -> T) async throws -> T {
         let ticket = busySignal.began()
-        let watcher = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(8))
-            guard !Task.isCancelled, let client = self?.client else { return }
-            if (try? await client.liveness())?.isThere == true, !Task.isCancelled {
-                self?.updateBusy { $0.stillRunning(ticket) }
+        let watcher: Task<Void, Never>? = if checkLegacyLiveness {
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(8))
+                guard !Task.isCancelled, let client = self?.client else { return }
+                if (try? await client.liveness())?.isThere == true, !Task.isCancelled {
+                    self?.updateBusy { $0.stillRunning(ticket) }
+                }
             }
+        } else {
+            nil
         }
-        defer { watcher.cancel() }
+        defer { watcher?.cancel() }
         do {
             let result = try await work()
             updateBusy { $0.answered(ticket) }
             return result
         } catch {
-            if (error as? HermesError)?.isTimeout == true, let client,
+            if checkLegacyLiveness, (error as? HermesError)?.isTimeout == true, let client,
                (try? await client.liveness())?.isThere == true {
                 updateBusy { $0.timedOut(ticket) }
                 throw TooSlow()
@@ -1455,23 +1753,57 @@ final class BotWorkspace: Identifiable {
     /// shows it at once. Once per chat per launch, after a pause (never competing with the chat
     /// being opened), and not in Low Power Mode.
     private func prefetchRecent() {
-        guard let client, !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+        guard !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+        switch route(.sessions) {
+        case .backend:
+            guard roster != nil else { return }
+        case .legacy:
+            guard client != nil else { return }
+        case .missing, .needsSignIn:
+            return
+        }
         let recent = sessions.sorted { $0.activityDate > $1.activityDate }.prefix(3)
             .filter { !prefetched.contains($0.stableID) && conversations[$0.stableID]?.isEmpty != false }
         guard !recent.isEmpty else { return }
         prefetched.formUnion(recent.map(\.stableID))
         let botID = bot.id.uuidString
         let gateway = bot.id
-        let roster = listsEveryProfile ? self.roster : nil
-        Task(priority: .utility) {
+        let profile = backendProfile ?? "default"
+        Task(priority: .utility) { [weak self] in
             try? await Task.sleep(for: .seconds(2))
+            guard let self, !Task.isCancelled else { return }
             for session in recent {
+                guard !Task.isCancelled else { return }
                 let transcript: SessionTranscript?
-                if let profile = session.keyProfile, let roster {
+                if let keyProfile = session.keyProfile, let roster = self.roster {
                     // Another profile's chat reads over the dashboard, under its profile.
-                    transcript = try? await roster.boardClient.transcript(storedSessionID: session.id, profile: profile)
+                    transcript = try? await roster.boardClient.transcript(storedSessionID: session.id, profile: keyProfile)
                 } else {
-                    transcript = try? await client.transcript(sessionID: session.id)
+                    switch self.route(.sessions) {
+                    case .backend:
+                        guard let roster = self.roster else { continue }
+                        do {
+                            transcript = try await roster.transcript(
+                                storedSessionID: session.id,
+                                profile: profile,
+                                limit: SessionTranscript.firstPage
+                            )
+                            self.recordBackendSuccess(for: .sessions)
+                        } catch is CancellationError {
+                            return
+                        } catch {
+                            if case .legacy = self.recordBackendFailure(error, for: .sessions),
+                               self.hasLegacyAPIKey, let client = self.client {
+                                transcript = try? await client.transcript(sessionID: session.id)
+                            } else {
+                                transcript = nil
+                            }
+                        }
+                    case .legacy:
+                        transcript = try? await self.client?.transcript(sessionID: session.id)
+                    case .missing, .needsSignIn:
+                        return
+                    }
                 }
                 guard let transcript else { continue }
                 TranscriptCache.save("\(botID)-\(session.stableID)", gateway: gateway, sessionID: transcript.sessionID,
@@ -1481,33 +1813,120 @@ final class BotWorkspace: Identifiable {
     }
 
     func loadMoreSessions() async {
-        guard let client, hasMoreSessions, !isLoadingSessions else { return }
-        isLoadingSessions = true
-        defer { isLoadingSessions = false }
+        guard hasMoreSessions, !isLoadingSessions else { return }
         let generation = listPaging.generation
         let offset = listPaging.nextOffset
-        let page: SessionPage?
-        if listsEveryProfile, let roster, roster.isConnected {
-            page = (try? await roster.boardClient.profileSessions(archived: .exclude, limit: 50, offset: offset))
-                .map { SessionPage(sessions: ProfileRows.tagged($0.sessions, home: bot.profileName), hasMore: $0.hasMore(offset: offset, limit: 50)) }
-        } else {
-            page = try? await client.sessions(limit: 50, offset: offset)
+        switch route(.sessions) {
+        case .backend:
+            guard let roster, let backend = Optional(roster.backendClient) else { return }
+            isLoadingSessions = true
+            defer { isLoadingSessions = false }
+            do {
+                let page: SessionPage
+                if listsEveryProfile, roster.isConnected {
+                    let merged = try await roster.boardClient.profileSessions(archived: .exclude, limit: 50, offset: offset)
+                    page = SessionPage(
+                        sessions: ProfileRows.tagged(merged.sessions, home: bot.profileName),
+                        hasMore: merged.hasMore(offset: offset, limit: 50)
+                    )
+                } else {
+                    page = try await backend.sessionPage(limit: 50, offset: offset, profile: backendProfile)
+                }
+                recordBackendSuccess(for: .sessions)
+                appendSessionsPage(page, pageSize: 50, generation: generation, offset: offset)
+            } catch is CancellationError {
+            } catch {
+                switch recordBackendFailure(error, for: .sessions) {
+                case .legacy where hasLegacyAPIKey:
+                    if let client, let page = try? await client.sessions(limit: 50, offset: offset) {
+                        appendSessionsPage(page, pageSize: 50, generation: generation, offset: offset)
+                    }
+                case .missing:
+                    connection = .failed(sessionsRouteError(.missing))
+                case .needsSignIn:
+                    connection = .failed(sessionsRouteError(.needsSignIn))
+                case .backend, .legacy:
+                    break
+                }
+            }
+        case .legacy:
+            guard let client else { return }
+            isLoadingSessions = true
+            defer { isLoadingSessions = false }
+            if let page = try? await client.sessions(limit: 50, offset: offset) {
+                appendSessionsPage(page, pageSize: 50, generation: generation, offset: offset)
+            }
+        case .missing:
+            connection = .failed(sessionsRouteError(.missing))
+        case .needsSignIn:
+            connection = .failed(roster != nil ? sessionsRouteError(.needsSignIn) : store.missingKey(for: bot))
         }
+    }
+
+    private func appendSessionsPage(_ page: SessionPage, pageSize: Int, generation: Int, offset: Int) {
         // A refresh landed while this page was out: its rows replace the list, so this page's
         // rows, read against the old one, would come back after the fresh ones.
-        guard let page, listPaging.accepts(generation) else { return }
+        guard listPaging.accepts(generation) else { return }
         let known = Set(allSessions.map(\.stableID))
         allSessions += ScheduledRuns.kept(page.sessions.filter { !known.contains($0.stableID) && !$0.isInternalChild && !$0.archived })
         hasMoreSessions = page.hasMore
-        nextSessionOffset = offset + 50
-        listPaging.nextOffset = offset + 50
+        nextSessionOffset = offset + pageSize
+        listPaging.nextOffset = offset + pageSize
         listPaging.hasMore = page.hasMore
     }
 
     func loadModelOptions(refresh: Bool = false) async {
-        guard let client, capabilities?.features.modelOptions != false else { return }
-        isRefreshingModels = true
-        defer { isRefreshingModels = false }
+        switch route(.models) {
+        case .backend:
+            guard let backend = roster?.backendClient else { return }
+            isRefreshingModels = true
+            defer { isRefreshingModels = false }
+            do {
+                let data = try await backend.modelOptionsJSON(refresh: refresh, profile: backendProfile)
+                modelOptions = try ModelOptions.read(data)
+                recordBackendSuccess(for: .models)
+                modelOptionsError = nil
+                ModelOptionsCache.save(id, data: data)
+            } catch is CancellationError {
+            } catch {
+                switch recordBackendFailure(error, for: .models) {
+                case .legacy where hasLegacyAPIKey:
+                    if let client, capabilities?.features.modelOptions != false {
+                        await loadModelOptionsFromLegacy(client, refresh: refresh)
+                    } else {
+                        modelOptionsError = BackendCapabilities.Failure.backendUpgradeRequired(
+                            domain: .models,
+                            detail: missingDetail(for: .models)
+                        ).localizedDescription
+                    }
+                case .missing:
+                    modelOptionsError = BackendCapabilities.Failure.backendUpgradeRequired(
+                        domain: .models,
+                        detail: missingDetail(for: .models)
+                    ).localizedDescription
+                case .needsSignIn:
+                    modelOptionsError = BackendCapabilities.Failure.needsSignIn(domain: .models).localizedDescription
+                case .backend, .legacy:
+                    // The picker says so with Try Again, instead of "Loading models…" for ever.
+                    modelOptionsError = error.localizedDescription
+                }
+            }
+        case .legacy:
+            guard let client, capabilities?.features.modelOptions != false else { return }
+            isRefreshingModels = true
+            defer { isRefreshingModels = false }
+            await loadModelOptionsFromLegacy(client, refresh: refresh)
+        case .missing:
+            modelOptionsError = BackendCapabilities.Failure.backendUpgradeRequired(
+                domain: .models,
+                detail: missingDetail(for: .models)
+            ).localizedDescription
+        case .needsSignIn:
+            modelOptionsError = BackendCapabilities.Failure.needsSignIn(domain: .models).localizedDescription
+        }
+    }
+
+    private func loadModelOptionsFromLegacy(_ client: HermesClient, refresh: Bool) async {
         do {
             let data = try await client.modelOptionsJSON(refresh: refresh)
             modelOptions = try ModelOptions.read(data)
@@ -1582,31 +2001,102 @@ final class BotWorkspace: Identifiable {
 
     // MARK: - Session actions
 
-    /// The client a row's sidebar edits go through: the dashboard while Bot Mode is connected, so
-    /// any profile's chat can be edited under its own profile (`docs/inbox.md` §9); otherwise the
-    /// gateway's own API, which only serves the gateway's own chats.
-    private func editClient(for session: HermesSession) -> (backend: BackendClient, profile: String?)? {
-        guard let roster, roster.isConnected else { return nil }
-        return (roster.boardClient, session.profile ?? bot.profileName)
-    }
-
-    func rename(_ session: HermesSession, to title: String) async throws {
-        guard let client else { return }
-        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let title = trimmed.isEmpty ? nil : String(trimmed.prefix(100))
-        if let (backend, profile) = editClient(for: session) {
-            try await backend.editSession(storedSessionID: session.id, profile: profile, fields: ["title": title.map(JSONValue.string) ?? .null])
-            var updated = session
-            updated.title = title
-            replace(session, with: updated)
-        } else {
-            let updated = try await client.renameSession(id: session.id, title: title)
-            replace(session, with: updated)
+    /// Routes an operation in the `.sessions` domain atomically: backend-first when signed in,
+    /// falling back once to legacy on unrouted 404 / `-32601` for dual-configured records,
+    /// surfacing `.needsSignIn` on 401 (never falling back), and `.backendUpgradeRequired` when
+    /// a pure-backend record lacks the route.
+    private func performSessionRoute<T>(
+        backend backendWork: (BackendClient) async throws -> T,
+        legacy legacyWork: (HermesClient) async throws -> T
+    ) async throws -> T? {
+        switch route(.sessions) {
+        case .backend:
+            guard let backend = roster?.backendClient else {
+                throw BackendCapabilities.Failure.needsSignIn(domain: .sessions)
+            }
+            do {
+                let result = try await backendWork(backend)
+                recordBackendSuccess(for: .sessions)
+                return result
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                switch recordBackendFailure(error, for: .sessions) {
+                case .legacy where hasLegacyAPIKey:
+                    guard let client else {
+                        throw BackendCapabilities.Failure.backendUpgradeRequired(
+                            domain: .sessions,
+                            detail: missingDetail(for: .sessions)
+                        )
+                    }
+                    return try await legacyWork(client)
+                case .missing:
+                    throw BackendCapabilities.Failure.backendUpgradeRequired(
+                        domain: .sessions,
+                        detail: missingDetail(for: .sessions)
+                    )
+                case .needsSignIn:
+                    throw BackendCapabilities.Failure.needsSignIn(domain: .sessions)
+                case .backend, .legacy:
+                    throw sessionsError(from: error)
+                }
+            }
+        case .legacy:
+            guard let client else { return nil }
+            return try await legacyWork(client)
+        case .missing:
+            throw BackendCapabilities.Failure.backendUpgradeRequired(
+                domain: .sessions,
+                detail: missingDetail(for: .sessions)
+            )
+        case .needsSignIn:
+            if roster != nil {
+                throw BackendCapabilities.Failure.needsSignIn(domain: .sessions)
+            }
+            return nil
         }
     }
 
+    func rename(_ session: HermesSession, to title: String) async throws {
+        guard roster != nil || client != nil else { return }
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let newTitle = trimmed.isEmpty ? nil : String(trimmed.prefix(100))
+        if let keyProfile = session.keyProfile {
+            guard let backend = roster?.boardClient ?? roster?.backendClient else {
+                throw BackendCapabilities.Failure.needsSignIn(domain: .sessions)
+            }
+            try await backend.editSession(
+                storedSessionID: session.id,
+                profile: keyProfile,
+                fields: ["title": newTitle.map(JSONValue.string) ?? .null]
+            )
+            var updated = self.session(forKey: session.stableID) ?? session
+            updated.title = newTitle
+            replace(session, with: updated)
+            return
+        }
+        let updated = try await performSessionRoute(
+            backend: { backend -> HermesSession in
+                let receipt = try await backend.fencedPatchSession(
+                    id: session.id,
+                    title: newTitle ?? "",
+                    profile: self.backendProfile
+                )
+                var patched = self.session(forKey: session.stableID) ?? session
+                if let echoed = receipt["title"]?.stringValue {
+                    patched.title = echoed.isEmpty ? nil : echoed
+                } else {
+                    patched.title = newTitle
+                }
+                return patched
+            },
+            legacy: { try await $0.renameSession(id: session.id, title: newTitle) }
+        )
+        if let updated { replace(session, with: updated) }
+    }
+
     func setPinned(_ session: HermesSession, _ pinned: Bool) async throws {
-        guard let client else { return }
+        guard roster != nil || client != nil else { return }
         // A project chat older than the loaded pages joins the list as it's pinned: Hermes lists
         // every pinned chat, so the next read would bring it anyway.
         let joined = pinned && !allSessions.contains { $0.stableID == session.stableID }
@@ -1618,14 +2108,33 @@ final class BotWorkspace: Identifiable {
             allSessions[index].pinned = pinned
         }
         do {
-            if let (backend, profile) = editClient(for: session) {
-                try await backend.editSession(storedSessionID: session.id, profile: profile, fields: ["pinned": .bool(pinned)])
-                var updated = session
+            if let keyProfile = session.keyProfile {
+                guard let backend = roster?.boardClient ?? roster?.backendClient else {
+                    throw BackendCapabilities.Failure.needsSignIn(domain: .sessions)
+                }
+                try await backend.editSession(
+                    storedSessionID: session.id,
+                    profile: keyProfile,
+                    fields: ["pinned": .bool(pinned)]
+                )
+                var updated = self.session(forKey: session.stableID) ?? session
                 updated.pinned = pinned
                 replace(session, with: updated)
             } else {
-                let updated = try await client.setSessionFlags(id: session.id, pinned: pinned)
-                replace(session, with: updated)
+                let updated = try await performSessionRoute(
+                    backend: { backend -> HermesSession in
+                        let receipt = try await backend.fencedPatchSession(
+                            id: session.id,
+                            pinned: pinned,
+                            profile: self.backendProfile
+                        )
+                        var patched = self.session(forKey: session.stableID) ?? session
+                        patched.pinned = receipt["pinned"]?.boolValue ?? pinned
+                        return patched
+                    },
+                    legacy: { try await $0.setSessionFlags(id: session.id, pinned: pinned) }
+                )
+                if let updated { replace(session, with: updated) }
             }
         } catch {
             if joined {
@@ -1641,7 +2150,7 @@ final class BotWorkspace: Identifiable {
     /// open chat opens the next one in Main (the one above it if it was last; nothing if Main is
     /// empty); on iPhone, settled from the list, the list stays.
     func archive(_ session: HermesSession) async throws {
-        guard let client else { return }
+        guard roster != nil || client != nil else { return }
         let key = session.stableID
         let index = allSessions.firstIndex { $0.stableID == key }
         let next = InboxNext.after(key, in: inboxSections.main.map(\.stableID))
@@ -1656,12 +2165,21 @@ final class BotWorkspace: Identifiable {
         }
         // Undo is offered at once, not once a busy Mac has answered.
         recentlyArchived = session
-        let edits = editClient(for: session)
         let call = Task {
-            if let (backend, profile) = edits {
-                try await backend.editSession(storedSessionID: session.id, profile: profile, fields: ["archived": .bool(true)])
+            if let keyProfile = session.keyProfile {
+                guard let backend = self.roster?.boardClient ?? self.roster?.backendClient else {
+                    throw BackendCapabilities.Failure.needsSignIn(domain: .sessions)
+                }
+                try await backend.editSession(
+                    storedSessionID: session.id,
+                    profile: keyProfile,
+                    fields: ["archived": .bool(true)]
+                )
             } else {
-                _ = try await client.setSessionFlags(id: session.id, archived: true)
+                _ = try await self.performSessionRoute(
+                    backend: { _ = try await $0.fencedPatchSession(id: session.id, archived: true, profile: self.backendProfile) },
+                    legacy: { _ = try await $0.setSessionFlags(id: session.id, archived: true) }
+                )
             }
         }
         archiving[session.stableID] = call
@@ -1683,7 +2201,7 @@ final class BotWorkspace: Identifiable {
     /// Un-settle (or Undo a settle): back at the top of Main at once; the gateway's row replaces
     /// it when it answers.
     func unarchive(_ session: HermesSession) async throws {
-        guard let client else { return }
+        guard roster != nil || client != nil else { return }
         if recentlyArchived?.stableID == session.stableID { recentlyArchived = nil }
         settled.unsettledHere(session.stableID)
         if !allSessions.contains(where: { $0.stableID == session.stableID }) {
@@ -1698,18 +2216,41 @@ final class BotWorkspace: Identifiable {
             return // it never was archived
         }
         do {
-            var updated = session
-            updated.archived = false
-            if let (backend, profile) = editClient(for: session) {
-                try await backend.editSession(storedSessionID: session.id, profile: profile, fields: ["archived": .bool(false)])
+            let updated: HermesSession?
+            if let keyProfile = session.keyProfile {
+                guard let backend = roster?.boardClient ?? roster?.backendClient else {
+                    throw BackendCapabilities.Failure.needsSignIn(domain: .sessions)
+                }
+                try await backend.editSession(
+                    storedSessionID: session.id,
+                    profile: keyProfile,
+                    fields: ["archived": .bool(false)]
+                )
+                var patched = self.session(forKey: session.stableID) ?? session
+                patched.archived = false
+                updated = patched
             } else {
-                updated = try await client.setSessionFlags(id: session.id, archived: false)
+                updated = try await performSessionRoute(
+                    backend: { backend -> HermesSession in
+                        let receipt = try await backend.fencedPatchSession(
+                            id: session.id,
+                            archived: false,
+                            profile: self.backendProfile
+                        )
+                        var patched = self.session(forKey: session.stableID) ?? session
+                        patched.archived = receipt["archived"]?.boolValue ?? false
+                        return patched
+                    },
+                    legacy: { try await $0.setSessionFlags(id: session.id, archived: false) }
+                )
             }
-            // A list read between Undo and here (the gateway still had it archived) took the row.
-            if let index = allSessions.firstIndex(where: { $0.stableID == session.stableID }) {
-                allSessions[index] = updated
-            } else {
-                allSessions.append(updated)
+            if let updated {
+                // A list read between Undo and here (the gateway still had it archived) took the row.
+                if let index = allSessions.firstIndex(where: { $0.stableID == session.stableID }) {
+                    allSessions[index] = updated
+                } else {
+                    allSessions.append(updated)
+                }
             }
         } catch {
             allSessions.removeAll { $0.stableID == session.stableID }
@@ -1722,11 +2263,17 @@ final class BotWorkspace: Identifiable {
             await discardWaiting(waiting)
             return
         }
-        guard let client else { return }
-        if let (backend, profile) = editClient(for: session) {
-            try await backend.deleteSession(storedSessionID: session.id, profile: profile)
+        guard roster != nil || client != nil else { return }
+        if let keyProfile = session.keyProfile {
+            guard let backend = roster?.boardClient ?? roster?.backendClient else {
+                throw BackendCapabilities.Failure.needsSignIn(domain: .sessions)
+            }
+            try await backend.deleteSession(storedSessionID: session.id, profile: keyProfile)
         } else {
-            try await client.deleteSession(id: session.id)
+            _ = try await performSessionRoute(
+                backend: { try await $0.deleteSession(storedSessionID: session.id, profile: self.backendProfile) },
+                legacy: { try await $0.deleteSession(id: session.id) }
+            )
         }
         allSessions.removeAll { $0.stableID == session.stableID }
         // Its widgets' sort, filter and step go with the chat (`docs/widgets.md` §4).
@@ -1765,36 +2312,78 @@ final class BotWorkspace: Identifiable {
 
     /// Branches a conversation and opens the branch.
     func fork(_ session: HermesSession) async throws {
-        guard let client else { return }
-        var row: HermesSession
-        if let roster, roster.isConnected, session.keyProfile != nil {
+        guard roster != nil || client != nil else { return }
+        let outcome: (row: HermesSession, endedParent: Bool)?
+        if let keyProfile = session.keyProfile {
             // Another profile's chat forks over the dashboard (`session.branch`): the gateway's
             // own fork only knows its profile. The stored id goes with the row's profile, and
             // Hermes resolves the chat under it (`docs/inbox.md` §9).
+            guard let roster else {
+                throw BackendCapabilities.Failure.needsSignIn(domain: .sessions)
+            }
             var params: [String: JSONValue] = [
                 "session_id": .string(conversations[session.stableID]?.runtimeSessionID ?? session.id),
                 "idempotency_key": .string(UUID().uuidString),
                 "omit_messages": .bool(true),
             ]
-            if let profile = session.profile { params["profile"] = .string(profile) }
+            if let profile = session.profile ?? Optional(keyProfile), !profile.isEmpty {
+                params["profile"] = .string(profile)
+            }
             let branch = try await roster.request("session.branch", params)
             guard let stored = branch["stored_session_id"]?.stringValue else {
                 throw HermesError.invalidResponse("session.branch")
             }
-            row = HermesSession(id: stored)
+            var row = HermesSession(id: stored)
             row.title = branch["title"]?.stringValue
             row.profile = session.profile
             row.keyProfile = session.keyProfile
             row.gitRepoRoot = session.gitRepoRoot
+            outcome = (row, true)
         } else {
-            row = try await client.forkSession(id: session.id)
+            outcome = try await performSessionRoute(
+                backend: { _ -> (HermesSession, Bool) in
+                    guard let roster = self.roster else {
+                        throw BackendCapabilities.Failure.needsSignIn(domain: .sessions)
+                    }
+                    var params: [String: JSONValue] = [
+                        "parent_session_id": .string(session.id),
+                        "idempotency_key": .string(UUID().uuidString),
+                        "omit_messages": .bool(true),
+                    ]
+                    if let profile = self.backendProfile, !profile.isEmpty {
+                        params["profile"] = .string(profile)
+                    }
+                    let result = try await roster.request("session.branch_stored", params)
+                    guard let stored = result["stored_session_id"]?.stringValue ?? result["session_id"]?.stringValue else {
+                        throw HermesError.invalidResponse("session.branch_stored")
+                    }
+                    var row = HermesSession(id: stored, lastActive: session.lastActive ?? .now)
+                    row.title = result["title"]?.stringValue
+                    row.source = session.source ?? PreviewBridge.sessionSource
+                    row.model = session.model
+                    row.parentSessionID = session.id
+                    row.preview = session.preview
+                    row.profile = session.profile
+                    row.keyProfile = session.keyProfile
+                    row.gitRepoRoot = session.gitRepoRoot
+                    return (row, false)
+                },
+                legacy: { client -> (HermesSession, Bool) in
+                    let branch = try await client.forkSession(id: session.id)
+                    return (branch, true)
+                }
+            )
         }
+        guard let outcome else { return }
+        var row = outcome.row
         // Hermes' answer has the copied messages' activity; the row's time is theirs (`RowTime`).
         row.lastActive = row.lastActive ?? session.lastActive
         row.preview = row.preview ?? session.preview
         row.source = row.source ?? session.source
-        allSessions.insert(row, at: 0)
-        if let index = allSessions.firstIndex(where: { $0.stableID == session.stableID }) {
+        if !allSessions.contains(where: { $0.stableID == row.stableID }) {
+            allSessions.insert(row, at: 0)
+        }
+        if outcome.endedParent, let index = allSessions.firstIndex(where: { $0.stableID == session.stableID }) {
             allSessions[index].endReason = "branched"
         }
         selection = .session(row.stableID)
@@ -1826,11 +2415,17 @@ final class BotWorkspace: Identifiable {
     private static let healthIntervalInBack: Double = 120
     @ObservationIgnored private var lastHealthCheck = Date.distantPast
     /// The device's route: coming back reconnects at once, changing proves the connection.
-    @ObservationIgnored private var route: RouteWatcher?
+    @ObservationIgnored private var networkRoute: RouteWatcher?
 
     func keepConnected() {
-        if route == nil {
-            route = RouteWatcher(label: "hermes.gateway.network") { [weak self] cameBack in
+        // Backend-first connections rely on `BotRoster`'s WebSocket heartbeat and RouteWatcher
+        // rather than polling the legacy API server (8642).
+        if bot.backend != nil {
+            roster?.connectIfNeeded(quietly: true)
+            return
+        }
+        if networkRoute == nil {
+            networkRoute = RouteWatcher(label: "hermes.gateway.network") { [weak self] cameBack in
                 self?.routeChanged(cameBack: cameBack)
             }
         }
@@ -1909,7 +2504,7 @@ final class BotWorkspace: Identifiable {
         case .connecting: 5
         // No route at all: nothing to try until there is one (`routeChanged` connects then).
         case .idle, .failed:
-            route?.isUp == false ? Self.healthInterval : misses == 0 ? 2 : min(Self.healthInterval, 2 * pow(2, Double(min(misses, 4))))
+            networkRoute?.isUp == false ? Self.healthInterval : misses == 0 ? 2 : min(Self.healthInterval, 2 * pow(2, Double(min(misses, 4))))
         }
     }
 
@@ -1924,7 +2519,10 @@ final class BotWorkspace: Identifiable {
     /// flash "Offline". A health check that the gateway took and didn't answer in time is no miss:
     /// the gateway is there and busy (`GatewayLiveness`), and the status line says so.
     private func isStillOnline() async -> Bool {
-        guard let client else { return true }
+        if bot.backend != nil {
+            return roster?.state.isOnline ?? true
+        }
+        guard let endpoint = bot.baseURL, let client else { return true }
         lastHealthCheck = .now
         var failure: HermesError?
         for attempt in 0..<2 {
@@ -1957,7 +2555,6 @@ final class BotWorkspace: Identifiable {
             }
         }
         guard !Task.isCancelled, connection.isOnline, let failure else { return true }
-        let endpoint = bot.baseURL
         let explained = await explained(failure, endpoint: endpoint)
         guard connection.isOnline, bot.baseURL == endpoint else { return false }
         connection = .failed(explained)
@@ -2034,8 +2631,8 @@ final class BotWorkspace: Identifiable {
     func tearDown() {
         stopKeepingConnected()
         appPluginsModel?.tearDown()
-        route?.cancel()
-        route = nil
+        networkRoute?.cancel()
+        networkRoute = nil
         roster?.tearDown()
         for conversation in conversations.values {
             conversation.cancelAll()

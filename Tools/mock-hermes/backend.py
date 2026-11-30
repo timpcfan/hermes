@@ -29,17 +29,21 @@ Scripted Bot Chat behaviour by message content:
 
 import argparse
 import base64
+import copy
 import hashlib
 import importlib.util
 import itertools
 import json
+import os
 import pathlib
 import re
 import secrets
 import shlex
+import shutil
 import socket
 import struct
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -152,8 +156,17 @@ CLIENTS = set()    # connected WebSocket peers
 DROP = {"settle": 0, "refuse_until": 0.0}  # /api/mock/drop-sockets: resumes answered 4009, sockets refused
 HISTORY_DOWN = {"until": 0.0, "status": 502}  # /api/mock/history-down: stored chats' messages refused meanwhile
 TICKETS = {}       # ws ticket -> expiry
+TICKET_SEQ = 0     # monotonically incrementing ws-ticket sequence
 SESSIONS_AUTH = {} # access cookie -> username
+AUTH_STATS = {     # mock-only counters for auth single-flight & retry tests
+    "start_page_hits": 0,
+    "ws_ticket_hits": 0,
+    "password_login_hits": 0,
+    "unauth_401_sent": 0,
+    "ws_4401_sent": 0,
+}
 STATUS_EXTRA = {}  # fields setup.py adds to /api/status (gateway_running, fts_rebuild)
+GATEWAY_RUNTIME = {"pid": 40000}  # reported as /api/status gateway_pid when ungated; app_plugins.py bumps it on restart
 HTTP_ROUTES = {}   # (method, path) -> fn(query, body) -> (status, json): REST added by modules (projects.py)
 PUBLIC_ROUTES = {}  # path -> fn(query) -> (status, content_type, bytes): pages a browser opens without the token
 PATTERN_ROUTES = []  # (method, compiled regex, fn(match, query, body) -> (status, json)): REST with ids in the path (kanban.py)
@@ -173,9 +186,72 @@ def ws_max_bytes():
             break
         parts.append(int(digits))
     return 384 * 1024 * 1024 if (parts + [0, 0, 0])[:3] >= [0, 23, 1] else 16 * 1024 * 1024
+
+
+ATTACHMENTS_DIR = pathlib.Path(tempfile.gettempdir()) / "hermes-mock" / "attachments"
+# Fault injection for domain-fallback and auth-recovery tests (`--inject-unauth`, `--inject-unauth-once`,
+# `--inject-4401`, `--inject-unrouted`, `--inject-slow`, `POST /api/mock/faults`).
+FAULTS = {
+    "unauth": False,
+    "unauth_once": 0,
+    "unauth_once_paths": set(),
+    "unauth_once_cookie": False,
+    "ws_4401": False,
+    "unrouted": set(),
+    "slow": 0.0,
+    "slow_paths": set(),
+}
+# Requests caught by `--api-server-trap-port` (P2 zero-8642 assertion).
+TRAP_REQUESTS = []
+CRON_RUNS = {}     # job_id -> [run dict, ...] newest first
+SKILLS_DISABLED = {}  # profile -> set of disabled skill names
+TOOLSETS_BY_PROFILE = {}  # profile -> list of toolset dicts
 GATEWAY_PAGING = []  # server.py's page_rows and throttle, when it runs alongside
 CHATS = []    # chats.py, when the gateway runs alongside: its group chats (`/api/mock/burst`)
 GATEWAY = []  # server.py itself, when it runs alongside: the default profile's chats are its sessions
+
+MODEL_OPTIONS = {
+    "model": "anthropic/claude-sonnet-4.6", "provider": "openrouter",
+    "providers": [
+        {"slug": "openrouter", "name": "OpenRouter", "is_current": True, "is_user_defined": False, "authenticated": True,
+         "models": ["anthropic/claude-sonnet-4.6", "anthropic/claude-opus-4.6", "openai/gpt-5", "x-ai/grok-4.5", "google/gemini-3-pro", "deepseek/deepseek-v4", "qwen/qwen3-coder", "moonshotai/kimi-k2"],
+         "featured_models": ["anthropic/claude-sonnet-4.6", "openai/gpt-5", "x-ai/grok-4.5", "google/gemini-3-pro"], "total_models": 8,
+         "capabilities": {"openai/gpt-5": {"fast": True, "reasoning": True}},
+         "pricing": {"anthropic/claude-sonnet-4.6": {"input": "$3.00", "output": "$15.00", "cache": None, "free": False}}},
+        {"slug": "nous", "name": "Nous Portal", "is_current": False, "is_user_defined": False, "authenticated": True,
+         "models": ["Hermes-4-405B", "Hermes-4-70B"], "featured_models": [], "total_models": 2},
+        {"slug": "anthropic", "name": "Anthropic", "is_current": False, "is_user_defined": False, "authenticated": False,
+         "models": [], "warning": "paste ANTHROPIC_API_KEY to activate"},
+    ],
+}
+
+SKILLS_CATALOG = [
+    {"name": "github-pr-workflow", "description": "Open, review and land pull requests with the gh CLI.",
+     "category": "software-development", "locked": False, "usage": 14, "provenance": "bundled"},
+    {"name": "arxiv", "description": "Search and summarise papers from arXiv.",
+     "category": "research", "locked": False, "usage": 6, "provenance": "hub"},
+    {"name": "blogwatcher", "description": "Watch RSS feeds and summarise new posts.",
+     "category": "research", "locked": False, "usage": 2, "provenance": "external"},
+    {"name": "synology", "description": "Manage a Synology NAS over SSH.",
+     "category": "devops", "locked": True, "usage": 9, "provenance": "agent"},
+    {"name": "excalidraw", "description": "Draw diagrams as Excalidraw files.",
+     "category": "creative", "locked": False, "usage": 0, "provenance": "bundled"},
+]
+
+DEFAULT_TOOLSETS = [
+    {"name": "core", "label": "Core", "description": "Files, terminal and code execution", "platform": "cli",
+     "platform_label": "CLI", "enabled": True, "available": True, "configured": True,
+     "tools": ["execute_code", "patch", "read_file", "search_files", "terminal", "write_file"]},
+    {"name": "web", "label": "Web", "description": "Search and read the web", "platform": "cli",
+     "platform_label": "CLI", "enabled": True, "available": True, "configured": True,
+     "tools": ["web_extract", "web_search"]},
+    {"name": "browser", "label": "Browser", "description": "Drive a real browser", "platform": "cli",
+     "platform_label": "CLI", "enabled": False, "available": False, "configured": False,
+     "tools": ["browser_click", "browser_navigate", "browser_snapshot", "browser_type"]},
+    {"name": "memory", "label": "Memory", "description": "Long-term memory and past sessions", "platform": "cli",
+     "platform_label": "CLI", "enabled": True, "available": True, "configured": True,
+     "tools": ["memory", "session_search"]},
+]
 
 
 # Mock-only: shared with server.py when it runs alongside (`/api/mock/fail-reads`).
@@ -288,6 +364,35 @@ def seed():
     other = add_session("default", "Swift 6 migration plan", source="tui", started=NOW - 3 * HOUR)
     add_message(other, "user", "Help me plan the Swift 6 migration", NOW - 3 * HOUR)
     add_message(other, "assistant", "Start with complete checking in one module at a time.", NOW - 3 * HOUR + 12)
+    CRON["default"]["job_brief"] = {
+        "job_id": "job_brief", "name": "Morning briefing",
+        "prompt": "Summarise overnight news, my calendar and the weather.",
+        "skills": [], "schedule": "30 7 * * *", "schedule_display": "every day at 07:30",
+        "repeat": {"times": None, "completed": 41}, "deliver": "telegram", "enabled": True, "state": "scheduled",
+        "created_at": "2026-09-01T07:30:00+02:00", "next_run_at": "2026-10-13T07:30:00+02:00",
+        "last_run_at": "2026-10-12T07:30:04.120391+02:00", "last_status": "ok", "last_error": None,
+    }
+    CRON["default"]["job_backup"] = {
+        "job_id": "job_backup", "name": "Check NAS backups",
+        "prompt": "Verify last night's backups finished and report failures.",
+        "skills": ["synology"], "schedule": "0 6 * * *", "schedule_display": "0 6 * * *",
+        "repeat": {"times": None, "completed": 12}, "deliver": "local", "enabled": False, "state": "paused",
+        "created_at": "2026-09-20T10:00:00+02:00", "next_run_at": None,
+        "last_run_at": "2026-10-09T06:00:01+02:00", "last_status": "error",
+        "last_error": "ssh: connect to host nas.local port 22: Connection refused",
+    }
+    CRON_RUNS["job_brief"] = [
+        {"id": "cron_job_brief_20261012", "session_id": "cron_job_brief_20261012", "status": "ok",
+         "started_at": NOW - 6 * HOUR, "ended_at": NOW - 6 * HOUR + 18,
+         "summary": "Sunny, 14°C. Two meetings before noon."},
+    ]
+    CRON_RUNS["job_backup"] = [
+        {"id": "cron_output:job_backup:exec:0", "kind": "output", "status": "error",
+         "started_at": NOW - 3 * DAY, "ended_at": NOW - 3 * DAY + 4,
+         "error": "ssh: connect to host nas.local port 22: Connection refused"},
+    ]
+    SKILLS_DISABLED["default"] = {"blogwatcher"}
+    TOOLSETS_BY_PROFILE["default"] = copy.deepcopy(DEFAULT_TOOLSETS)
 
     add_profile("researcher", description="Research Buddy — digs through papers and the web for answers",
                 meta={"title": "Research Buddy", "shape": "hexagon", "color": "hsl(150 68% 58%)", "imageKind": "shape",
@@ -466,14 +571,61 @@ def profile_row(profile, include_sessions=True):
 
 
 def cron_job(job):
-    out = {"job_id": job["job_id"], "name": job["name"], "skill": None, "skills": [],
+    out = {"job_id": job["job_id"], "name": job["name"], "skill": None, "skills": list(job.get("skills") or []),
            "prompt_preview": job["prompt"][:100], "model": None, "provider": None, "pinned": False, "base_url": None,
            "schedule": job["schedule"], "repeat": job["repeat"], "deliver": job["deliver"],
            "next_run_at": job.get("next_run_at"), "last_run_at": job.get("last_run_at"),
            "last_status": job.get("last_status"), "last_delivery_error": job.get("last_delivery_error"), "last_delivery_unverified": None,
            "last_fire_error": job.get("last_fire_error"), "last_error": job.get("last_error"), "enabled": job["enabled"],
-           "state": job["state"], "paused_at": None, "paused_reason": job.get("paused_reason")}
+           "state": job["state"], "paused_at": job.get("paused_at"), "paused_reason": job.get("paused_reason")}
     return out
+
+
+def cron_rest_job(job):
+    """REST `/api/cron/jobs*` shape (hermes_cli/web_routers/cron.py + cron/jobs.py): bare job dict
+    keyed by `id`, structured `schedule` and `repeat`, no `job` wrapper."""
+    raw_schedule = job.get("schedule")
+    if isinstance(raw_schedule, dict):
+        schedule_obj = dict(raw_schedule)
+        display = job.get("schedule_display") or schedule_obj.get("display") or ""
+    else:
+        text = str(raw_schedule or "")
+        display = job.get("schedule_display") or text
+        kind = "interval" if text.startswith("every ") else ("once" if text.startswith(("once ", "in ")) else "cron")
+        schedule_obj = {"kind": kind, "expr": text, "display": display}
+    raw_repeat = job.get("repeat")
+    if isinstance(raw_repeat, dict):
+        repeat_obj = dict(raw_repeat)
+    elif raw_repeat == "once":
+        repeat_obj = {"times": 1, "completed": 0}
+    elif isinstance(raw_repeat, int):
+        repeat_obj = {"times": raw_repeat, "completed": 0}
+    else:
+        repeat_obj = {"times": None, "completed": 0}
+    skills = list(job.get("skills") or [])
+    return {
+        "id": job["job_id"],
+        "name": job["name"],
+        "prompt": job.get("prompt") or "",
+        "skills": skills,
+        "skill": skills[0] if skills else None,
+        "schedule": schedule_obj,
+        "schedule_display": display,
+        "repeat": repeat_obj,
+        "enabled": bool(job.get("enabled", True)),
+        "state": job.get("state") or ("scheduled" if job.get("enabled", True) else "paused"),
+        "paused_at": job.get("paused_at"),
+        "paused_reason": job.get("paused_reason"),
+        "created_at": job.get("created_at"),
+        "next_run_at": job.get("next_run_at"),
+        "last_run_at": job.get("last_run_at"),
+        "last_status": job.get("last_status"),
+        "last_error": job.get("last_error"),
+        "last_delivery_error": job.get("last_delivery_error"),
+        "last_delivery_unverified": job.get("last_delivery_unverified"),
+        "last_fire_error": job.get("last_fire_error"),
+        "deliver": job.get("deliver") or "local",
+    }
 
 
 # ── WebSocket plumbing (RFC 6455, server side) ───────────────────────────────
@@ -2558,6 +2710,105 @@ def method_image_attach_bytes(params):
     return {"attached": True, "path": path, "count": count, "name": params.get("filename") or "image.png"}
 
 
+TINY_PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+)
+
+
+def _format_ref_value(ref_path):
+    return f'"{ref_path}"' if any(ch.isspace() for ch in ref_path) else ref_path
+
+
+def _decode_base64_payload(raw):
+    text = raw.strip()
+    if text.startswith("data:") and "," in text:
+        text = text.split(",", 1)[1]
+    try:
+        return base64.b64decode(text, validate=True)
+    except Exception as exc:
+        raise RPCError(4017, f"invalid base64 payload: {exc}")
+
+
+def method_file_attach(params):
+    """Stage a non-image file into the mock's attachment directory and return `@file:<path>`
+    (mirrors `tui_gateway/methods_prompt.py:1154-1174`). Works in backend-only mode too."""
+    runtime_for(params)
+    raw = str(params.get("path") or "").strip()
+    data_url = str(params.get("data_url") or "").strip()
+    raw_b64 = str(params.get("content_base64") or params.get("data") or "").strip()
+    name = str(params.get("name") or "").strip()
+    if not raw and not data_url and not raw_b64:
+        raise RPCError(4015, "path or data_url required")
+    try:
+        subdir = ATTACHMENTS_DIR / uuid.uuid4().hex[:8]
+        subdir.mkdir(parents=True, exist_ok=True)
+        if data_url or raw_b64:
+            payload = _decode_base64_payload(data_url or raw_b64)
+            safe_name = pathlib.Path(name or "file").name or "file"
+            stored_path = subdir / safe_name
+            stored_path.write_bytes(payload)
+            uploaded = True
+        else:
+            src = pathlib.Path(raw)
+            if not src.is_file():
+                raise RPCError(5028, f"file not found: {raw}")
+            safe_name = pathlib.Path(name or src.name).name or src.name
+            stored_path = subdir / safe_name
+            shutil.copyfile(src, stored_path)
+            uploaded = False
+    except RPCError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise RPCError(5028, str(exc))
+    ref_path = str(stored_path)
+    return {
+        "attached": True,
+        "name": stored_path.name,
+        "path": ref_path,
+        "ref_path": ref_path,
+        "ref_text": f"@file:{_format_ref_value(ref_path)}",
+        "uploaded": uploaded,
+    }
+
+
+def method_pdf_attach(params):
+    """Render PDF pages into PNG images staged on `attached_images`
+    (mirrors `tui_gateway/methods_prompt.py:1096-1151`). Works in backend-only mode too."""
+    sid, runtime = runtime_for(params)
+    raw_path = str(params.get("path") or "").strip()
+    raw_b64 = str(params.get("content_base64") or params.get("data") or "").strip()
+    if not raw_path and not raw_b64:
+        raise RPCError(4015, "path or content_base64 required")
+    display_name = str(params.get("filename") or "").strip() or (pathlib.Path(raw_path).name if raw_path else "document.pdf")
+    if "nopdftoppm" in display_name:
+        raise RPCError(5028, "pdftoppm not installed (poppler-utils package required)")
+    if raw_b64:
+        _decode_base64_payload(raw_b64)
+    elif raw_path and not pathlib.Path(raw_path).is_file():
+        raise RPCError(5028, f"PDF not found: {raw_path}")
+    first_page = max(1, int(params.get("first_page") or 1))
+    last_page = max(first_page, min(first_page + 1, int(params.get("last_page") or (first_page + 1))))
+    subdir = ATTACHMENTS_DIR / "pdf" / uuid.uuid4().hex[:8]
+    subdir.mkdir(parents=True, exist_ok=True)
+    pages = []
+    with LOCK:
+        attached = runtime.setdefault("attached_images", [])
+        for page_num in range(first_page, last_page + 1):
+            dst = subdir / f"pdf_p{page_num}.png"
+            dst.write_bytes(TINY_PNG)
+            attached.append(str(dst))
+            pages.append({"path": str(dst), "page": page_num, "bytes": len(TINY_PNG)})
+        count = len(attached)
+    return {
+        "attached": True,
+        "filename": display_name,
+        "pages_attached": len(pages),
+        "pages": pages,
+        "count": count,
+        "text": f"[User attached PDF: {display_name} ({len(pages)} page(s))]",
+    }
+
+
 def method_image_detach(params):
     sid, runtime = runtime_for(params)
     path = (params.get("path") or "").strip()
@@ -2630,6 +2881,8 @@ METHODS = {
     "prompt.submit": method_prompt_submit,
     "image.attach_bytes": method_image_attach_bytes,
     "image.detach": method_image_detach,
+    "file.attach": method_file_attach,
+    "pdf.attach": method_pdf_attach,
     "session.redirect": method_session_redirect,
     "session.steer": method_session_steer,
     "config.get": method_config_get,
@@ -2639,6 +2892,560 @@ METHODS = {
 }
 
 EPOCH = uuid.uuid4().hex[:8]
+
+
+# ── Backend-only REST routes, fault injection, and 8642 trap ─────────────────
+
+UNAUTH_BODY = {"error": "unauthenticated", "detail": "Unauthorized", "reason": "no_cookie", "login_url": "/login"}
+
+
+def _profile_arg(query, body=None, default="default"):
+    raw = (body or {}).get("profile") if isinstance(body, dict) else None
+    if not raw and query:
+        raw = (query.get("profile") or [None])[0]
+    raw = (raw or "").strip()
+    return raw or default
+
+
+def _parse_fault_paths(value):
+    if value is None or value is False:
+        return set()
+    if value is True:
+        return {"*"}
+    if isinstance(value, (list, tuple, set)):
+        items = [str(item).strip() for item in value if str(item).strip()]
+    else:
+        text = str(value).strip()
+        if not text or text.lower() in ("0", "false", "off", "none"):
+            return set()
+        if text.lower() in ("1", "true", "on", "all", "*"):
+            return {"*"}
+        items = [part.strip() for part in text.split(",") if part.strip()]
+    return {"*"} if any(item.lower() in ("all", "*") for item in items) else set(items)
+
+
+def _matches_fault_path(path, patterns):
+    if not patterns:
+        return False
+    if "*" in patterns:
+        return path.startswith("/api/")
+    return any(path == prefix or path.startswith(prefix.rstrip("/") + "/") for prefix in patterns)
+
+
+def _parse_unauth_once(value):
+    """Parse `unauth_once`: returns `(countdown: int, paths: set[str] | None)`."""
+    if value is None or value is False:
+        return 0, set()
+    if value is True:
+        return 1, set()
+    if isinstance(value, int):
+        return max(0, value), None
+    if isinstance(value, (list, tuple, set)):
+        paths = _parse_fault_paths(value)
+        return (1 if paths else 0), paths
+    text = str(value).strip()
+    if not text or text.lower() in ("0", "false", "off", "none"):
+        return 0, set()
+    if text.lower() in ("1", "true", "on", "all", "*"):
+        return 1, set()
+    if text.isdigit():
+        return max(0, int(text)), None
+    paths = _parse_fault_paths(text)
+    return (1 if paths else 0), paths
+
+
+def _parse_ws_4401(value):
+    if value is None or value is False:
+        return False
+    if value is True:
+        return True
+    if isinstance(value, int):
+        return max(0, value) if value > 0 else False
+    text = str(value).strip().lower()
+    if not text or text in ("0", "false", "off", "none"):
+        return False
+    if text in ("true", "on", "all", "*"):
+        return True
+    if text.isdigit():
+        return int(text) if int(text) > 0 else False
+    return False
+
+
+def configure_faults(payload):
+    with LOCK:
+        if "unauth" in payload:
+            parsed = _parse_fault_paths(payload["unauth"])
+            FAULTS["unauth"] = parsed if parsed else False
+        if "unauth_once" in payload:
+            count, paths = _parse_unauth_once(payload["unauth_once"])
+            FAULTS["unauth_once"] = count
+            if paths is not None:
+                FAULTS["unauth_once_paths"] = paths
+        if "unauth_once_paths" in payload:
+            FAULTS["unauth_once_paths"] = _parse_fault_paths(payload["unauth_once_paths"])
+        if "unauth_once_cookie" in payload:
+            FAULTS["unauth_once_cookie"] = bool(payload["unauth_once_cookie"])
+        if "ws_4401" in payload:
+            FAULTS["ws_4401"] = _parse_ws_4401(payload["ws_4401"])
+        if "unrouted" in payload:
+            FAULTS["unrouted"] = _parse_fault_paths(payload["unrouted"])
+        if "slow" in payload:
+            FAULTS["slow"] = max(0.0, float(payload["slow"] or 0.0))
+        if "slow_paths" in payload:
+            FAULTS["slow_paths"] = _parse_fault_paths(payload["slow_paths"])
+        return {
+            "unauth": sorted(FAULTS["unauth"]) if isinstance(FAULTS["unauth"], set) else bool(FAULTS["unauth"]),
+            "unauth_once": FAULTS["unauth_once"],
+            "unauth_once_paths": sorted(FAULTS["unauth_once_paths"]),
+            "unauth_once_cookie": bool(FAULTS["unauth_once_cookie"]),
+            "ws_4401": FAULTS["ws_4401"],
+            "unrouted": sorted(FAULTS["unrouted"]),
+            "slow": FAULTS["slow"],
+            "slow_paths": sorted(FAULTS["slow_paths"]),
+        }
+
+
+def _find_cron_job(job_id, profile=None):
+    """Locate a job by id in `profile`, or across all profiles if `profile` is omitted."""
+    if profile:
+        job = CRON.get(profile, {}).get(job_id)
+        return (profile, job) if job is not None else (None, None)
+    for prof, jobs in CRON.items():
+        if job_id in jobs:
+            return prof, jobs[job_id]
+    return None, None
+
+
+def rest_model_options(query, body):
+    return 200, copy.deepcopy(MODEL_OPTIONS)
+
+
+def rest_skills_list(query, body):
+    profile = _profile_arg(query, body)
+    with LOCK:
+        disabled = set(SKILLS_DISABLED.get(profile, SKILLS_DISABLED.get("default", set())))
+    return 200, [{**row, "enabled": row["name"] not in disabled} for row in SKILLS_CATALOG]
+
+
+def rest_skills_toggle(query, body):
+    name = str((body or {}).get("name") or "").strip()
+    if not name:
+        return 400, {"detail": "name is required"}
+    enabled = bool((body or {}).get("enabled", True))
+    profile = _profile_arg(query, body)
+    with LOCK:
+        disabled = SKILLS_DISABLED.setdefault(profile, set(SKILLS_DISABLED.get("default", set())))
+        if enabled:
+            disabled.discard(name)
+        else:
+            disabled.add(name)
+    return 200, {"ok": True, "name": name, "enabled": enabled}
+
+
+def _toolsets_for(profile):
+    if profile not in TOOLSETS_BY_PROFILE:
+        TOOLSETS_BY_PROFILE[profile] = copy.deepcopy(DEFAULT_TOOLSETS)
+    return TOOLSETS_BY_PROFILE[profile]
+
+
+def rest_toolsets_list(query, body):
+    profile = _profile_arg(query, body)
+    with LOCK:
+        return 200, copy.deepcopy(_toolsets_for(profile))
+
+
+def rest_toolset_toggle(match, query, body):
+    name = unquote(match.group(1))
+    enabled = bool((body or {}).get("enabled", True))
+    profile = _profile_arg(query, body)
+    with LOCK:
+        rows = _toolsets_for(profile)
+        target = next((row for row in rows if row["name"] == name), None)
+        if target is None:
+            return 400, {"detail": f"Unknown toolset: {name}"}
+        target["enabled"] = enabled
+        target["available"] = enabled
+        platform = target.get("platform", "cli")
+    return 200, {"ok": True, "name": name, "platform": platform, "enabled": enabled, "post_setup_started": None}
+
+
+def rest_cron_list(query, body):
+    requested = ((query.get("profile") or ["all"])[0] or "all").strip()
+    with LOCK:
+        if requested.lower() != "all":
+            if requested not in CRON and requested not in PROFILES:
+                return 404, {"detail": f"Unknown profile: {requested}"}
+            return 200, [cron_rest_job(job) for job in CRON.get(requested, {}).values()]
+        by_id = {}
+        for prof in (["default"] + [p for p in CRON if p != "default"]):
+            for jid, job in CRON.get(prof, {}).items():
+                if jid not in by_id:
+                    by_id[jid] = cron_rest_job(job)
+        return 200, list(by_id.values())
+
+
+def rest_cron_get(match, query, body):
+    jid = unquote(match.group(1))
+    profile = (query.get("profile") or [None])[0]
+    with LOCK:
+        _, job = _find_cron_job(jid, profile)
+        if job is None:
+            return 404, {"detail": "Job not found"}
+        return 200, cron_rest_job(job)
+
+
+def rest_cron_create(query, body):
+    schedule = str((body or {}).get("schedule") or "").strip()
+    if not schedule:
+        return 400, {"detail": "schedule is required"}
+    profile = _profile_arg(query, body)
+    paused = bool((body or {}).get("paused", False))
+    prompt = str((body or {}).get("prompt") or "")
+    name = str((body or {}).get("name") or "").strip() or (prompt[:50].strip() or "cron job")
+    skills = list((body or {}).get("skills") or [])
+    deliver = str((body or {}).get("deliver") or "local")
+    now_iso = iso(time.time())
+    once = schedule.startswith(("in ", "once "))
+    raw_repeat = (body or {}).get("repeat")
+    if raw_repeat == "once" or (raw_repeat is None and once):
+        repeat = {"times": 1, "completed": 0}
+    elif isinstance(raw_repeat, int):
+        repeat = {"times": raw_repeat, "completed": 0}
+    else:
+        repeat = {"times": None, "completed": 0}
+    jid = f"job_{uuid.uuid4().hex[:8]}"
+    record = {
+        "job_id": jid,
+        "name": name,
+        "prompt": prompt,
+        "skills": skills,
+        "schedule": schedule,
+        "schedule_display": schedule,
+        "repeat": repeat,
+        "deliver": deliver,
+        "enabled": not paused,
+        "state": "paused" if paused else "scheduled",
+        "paused_at": now_iso if paused else None,
+        "paused_reason": (body or {}).get("paused_reason") if paused else None,
+        "created_at": now_iso,
+        "next_run_at": None if paused else iso(time.time() + 1800),
+        "last_run_at": None,
+        "last_status": None,
+        "last_error": None,
+    }
+    with LOCK:
+        CRON.setdefault(profile, {})[jid] = record
+        return 200, cron_rest_job(record)
+
+
+def rest_cron_update(match, query, body):
+    jid = unquote(match.group(1))
+    profile = (query.get("profile") or [None])[0]
+    updates = (body or {}).get("updates")
+    if not isinstance(updates, dict):
+        return 400, {"detail": "updates dict is required"}
+    with LOCK:
+        _, job = _find_cron_job(jid, profile)
+        if job is None:
+            return 404, {"detail": "Job not found"}
+        for key in ("name", "prompt", "deliver", "paused_reason"):
+            if key in updates:
+                job[key] = updates[key]
+        if "skills" in updates and isinstance(updates["skills"], list):
+            job["skills"] = list(updates["skills"])
+        if "schedule" in updates:
+            job["schedule"] = updates["schedule"]
+            if isinstance(updates["schedule"], dict):
+                job["schedule_display"] = updates["schedule"].get("display") or updates["schedule"].get("expr") or ""
+            else:
+                job["schedule_display"] = str(updates["schedule"])
+        if "enabled" in updates:
+            job["enabled"] = bool(updates["enabled"])
+            job["state"] = "scheduled" if job["enabled"] else "paused"
+            job["next_run_at"] = iso(time.time() + 1800) if job["enabled"] else None
+        return 200, cron_rest_job(job)
+
+
+def rest_cron_pause(match, query, body):
+    jid = unquote(match.group(1))
+    profile = (query.get("profile") or [None])[0]
+    with LOCK:
+        _, job = _find_cron_job(jid, profile)
+        if job is None:
+            return 404, {"detail": "Job not found"}
+        job["enabled"] = False
+        job["state"] = "paused"
+        job["paused_at"] = iso(time.time())
+        job["next_run_at"] = None
+        return 200, cron_rest_job(job)
+
+
+def rest_cron_resume(match, query, body):
+    jid = unquote(match.group(1))
+    profile = (query.get("profile") or [None])[0]
+    with LOCK:
+        _, job = _find_cron_job(jid, profile)
+        if job is None:
+            return 404, {"detail": "Job not found"}
+        job["enabled"] = True
+        job["state"] = "scheduled"
+        job["paused_at"] = None
+        job["paused_reason"] = None
+        job["next_run_at"] = iso(time.time() + 1800)
+        return 200, cron_rest_job(job)
+
+
+def rest_cron_trigger(match, query, body):
+    jid = unquote(match.group(1))
+    profile = (query.get("profile") or [None])[0]
+    with LOCK:
+        owner, job = _find_cron_job(jid, profile)
+        if job is None:
+            return 404, {"detail": "Job not found"}
+        now = time.time()
+        job["last_run_at"] = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(now))
+        job["last_status"] = "ok"
+        run_id = f"cron_{jid}_{int(now)}"
+        CRON_RUNS.setdefault(jid, []).insert(0, {
+            "id": run_id, "session_id": run_id, "status": "ok",
+            "started_at": now, "ended_at": now + 1, "summary": "Triggered run completed.",
+        })
+        deliver = job.get("deliver") or "local"
+        name = job["name"]
+        prompt = job.get("prompt") or ""
+        payload = cron_rest_job(job)
+    if deliver.startswith("bot-chat") and owner:
+        deliver_routine(owner, name.split("] ", 1)[-1], prompt, "Done. Everything looks good ✅")
+    return 200, payload
+
+
+def rest_cron_delete(match, query, body):
+    jid = unquote(match.group(1))
+    profile = (query.get("profile") or [None])[0]
+    with LOCK:
+        owner, job = _find_cron_job(jid, profile)
+        if job is None:
+            return 404, {"detail": "Job not found"}
+        del CRON[owner][jid]
+        CRON_RUNS.pop(jid, None)
+    return 200, {"ok": True}
+
+
+def rest_cron_runs(match, query, body):
+    jid = unquote(match.group(1))
+    profile = (query.get("profile") or [None])[0]
+    try:
+        limit = max(1, min(int((query.get("limit") or ["20"])[0]), 100))
+    except ValueError:
+        limit = 20
+    with LOCK:
+        _, job = _find_cron_job(jid, profile)
+        if job is None:
+            return 404, {"detail": "Job not found"}
+        runs = list(CRON_RUNS.get(jid, []))[:limit]
+    return 200, {"runs": runs, "limit": limit}
+
+
+def rpc_toolsets_list(params):
+    extra = set(params or {}) - {"session_id"}
+    if extra:
+        raise RPCError(4000, f"unknown parameters: {sorted(extra)}")
+    with LOCK:
+        rows = [
+            {
+                "name": row["name"],
+                "description": row["description"],
+                "tool_count": len(row.get("tools") or []),
+                "enabled": bool(row.get("enabled", True)),
+            }
+            for row in _toolsets_for("default")
+        ]
+    return {"toolsets": rows}
+
+
+def rpc_tools_list(params):
+    extra = set(params or {}) - {"session_id"}
+    if extra:
+        raise RPCError(4000, f"unknown parameters: {sorted(extra)}")
+    with LOCK:
+        rows = [
+            {
+                "name": row["name"],
+                "description": row["description"],
+                "tool_count": len(row.get("tools") or []),
+                "enabled": bool(row.get("enabled", True)),
+                "tools": list(row.get("tools") or []),
+            }
+            for row in _toolsets_for("default")
+        ]
+        if CONFIG.get("widgets_enabled", True):
+            rows.append({
+                "name": "widgets",
+                "description": "Widgets in the Hermes app",
+                "tool_count": 2,
+                "enabled": True,
+                "tools": ["widget", "widget_examples"],
+            })
+    return {"toolsets": rows}
+
+
+def rest_sessions_list(query, _body):
+    """Backend-only `GET /api/sessions?order=recent&limit=&offset=&profile=` from `STORED`."""
+    def arg(name, default=None):
+        return (query.get(name) or [default])[0]
+    try:
+        limit = int(arg("limit", "20"))
+        offset = int(arg("offset", "0"))
+    except ValueError:
+        return 422, {"detail": [{"loc": ["query", "limit"], "msg": "Input should be a valid integer"}]}
+    if limit < 1 or limit > 100:
+        return 422, {"detail": [{"loc": ["query", "limit"], "msg": "Input should be less than or equal to 100"}]}
+    if offset < 0:
+        return 422, {"detail": [{"loc": ["query", "offset"], "msg": "Input should be greater than or equal to 0"}]}
+    profile = arg("profile", "default") or "default"
+    archived = arg("archived", "exclude")
+    now = time.time()
+    with LOCK:
+        rows = []
+        for s in STORED.values():
+            if profile != "all" and s["profile"] != profile:
+                continue
+            if s.get("hidden") and not s.get("pinned"):
+                continue
+            if archived == "exclude" and s.get("archived") and not s.get("pinned"):
+                continue
+            if archived == "only" and not s.get("archived"):
+                continue
+            last = s.get("last_active") or s.get("started_at") or now
+            read = s.get("last_read_at")
+            rows.append({
+                "id": s["id"],
+                "title": s.get("title"),
+                "source": s.get("source"),
+                "model": s.get("model") or (PROFILES.get(s["profile"]) or {}).get("model"),
+                "started_at": s.get("started_at"),
+                "ended_at": s.get("ended_at"),
+                "message_count": len(s.get("messages") or []),
+                "last_active": last,
+                "last_activity_at": last,
+                "last_read_at": read,
+                "preview": preview_of(s),
+                "pinned": bool(s.get("pinned", False)),
+                "archived": bool(s.get("archived", False)),
+                "unread": False if read is None else last > read,
+                "is_active": s.get("ended_at") is None and now - last < 300,
+                "profile": s["profile"],
+                "is_default_profile": s["profile"] == "default",
+            })
+    key = "last_active" if arg("order", "created") == "recent" else "started_at"
+    rows.sort(key=lambda r: r.get(key) or 0, reverse=True)
+    return 200, {"sessions": rows[offset:offset + limit], "total": len(rows), "limit": limit, "offset": offset, "storage": {}}
+
+
+def method_session_branch_stored(params):
+    """WS `session.branch_stored`: copy a stored session's messages into a new branch, keeping the
+    parent session active (`tui_gateway/methods_session.py`)."""
+    parent_id = (params.get("parent_session_id") or params.get("session_id") or "").strip()
+    if not parent_id:
+        raise RPCError(4000, "parent_session_id is required")
+    profile = (params.get("profile") or "default").strip() or "default"
+    chat = gateway_chat(parent_id, profile) if STORED.get(parent_id) is None else None
+    if chat is not None:
+        with GATEWAY[0].LOCK:
+            rows = [dict(r) for r in GATEWAY[0].MESSAGES.get(parent_id, [])]
+            title = params.get("title") or f"{chat.get('title') or 'Chat'} (branch)"
+            new_sid = new_id()
+            now = time.time()
+            GATEWAY[0].session_row(new_sid, title, chat.get("source") or "hermes_app", now, now,
+                                   chat.get("preview") or "", model=chat.get("model"))
+            GATEWAY[0].SESSIONS[new_sid]["parent_session_id"] = parent_id
+        for row in rows:
+            GATEWAY[0].add_message(new_sid, row["role"], row.get("content") or "")
+        runtime_sid = new_runtime(new_sid, profile)
+        return {
+            "session_id": runtime_sid,
+            "stored_session_id": new_sid,
+            "parent_session_id": parent_id,
+            "title": title,
+            "profile": profile,
+            "message_count": len(rows),
+            "messages_omitted": bool(params.get("omit_messages", True)),
+        }
+    with LOCK:
+        parent = STORED.get(parent_id)
+        if parent is None or parent["profile"] != profile:
+            raise RPCError(4001, "session not found")
+        now = time.time()
+        title = params.get("title") or f"{parent.get('title') or 'Chat'} (branch)"
+        new_sid = add_session(profile, title, hidden=False, source=parent.get("source") or "hermes_app", started=now)
+        branch = STORED[new_sid]
+        branch["model"] = parent.get("model")
+        branch["parent_session_id"] = parent_id
+        branch["last_active"] = parent.get("last_active") or now
+        copied = []
+        for row in parent.get("messages") or []:
+            clone = copy.deepcopy(row)
+            clone["session_id"] = new_sid
+            copied.append(clone)
+        branch["messages"] = copied
+    runtime_sid = new_runtime(new_sid, profile)
+    return {
+        "session_id": runtime_sid,
+        "stored_session_id": new_sid,
+        "parent_session_id": parent_id,
+        "title": title,
+        "profile": profile,
+        "message_count": len(copied),
+        "messages_omitted": bool(params.get("omit_messages", True)),
+    }
+
+
+def install_backend_routes():
+    """Register backend REST and RPC routes that work without `--gateway-port`."""
+    HTTP_ROUTES.setdefault(("GET", "/api/sessions"), rest_sessions_list)
+    HTTP_ROUTES.setdefault(("GET", "/api/model/options"), rest_model_options)
+    HTTP_ROUTES.setdefault(("GET", "/api/skills"), rest_skills_list)
+    HTTP_ROUTES.setdefault(("PUT", "/api/skills/toggle"), rest_skills_toggle)
+    HTTP_ROUTES.setdefault(("GET", "/api/tools/toolsets"), rest_toolsets_list)
+    HTTP_ROUTES.setdefault(("GET", "/api/cron/jobs"), rest_cron_list)
+    HTTP_ROUTES.setdefault(("POST", "/api/cron/jobs"), rest_cron_create)
+    METHODS.setdefault("tools.list", rpc_tools_list)
+    METHODS.setdefault("toolsets.list", rpc_toolsets_list)
+    METHODS.setdefault("session.branch_stored", method_session_branch_stored)
+    PATTERN_ROUTES.extend([
+        ("PUT", re.compile(r"/api/tools/toolsets/([^/]+)"), rest_toolset_toggle),
+        ("GET", re.compile(r"/api/cron/jobs/([^/]+)/runs"), rest_cron_runs),
+        ("GET", re.compile(r"/api/cron/jobs/([^/]+)"), rest_cron_get),
+        ("PUT", re.compile(r"/api/cron/jobs/([^/]+)"), rest_cron_update),
+        ("POST", re.compile(r"/api/cron/jobs/([^/]+)/pause"), rest_cron_pause),
+        ("POST", re.compile(r"/api/cron/jobs/([^/]+)/resume"), rest_cron_resume),
+        ("POST", re.compile(r"/api/cron/jobs/([^/]+)/trigger"), rest_cron_trigger),
+        ("DELETE", re.compile(r"/api/cron/jobs/([^/]+)"), rest_cron_delete),
+    ])
+
+
+class TrapHandler(BaseHTTPRequestHandler):
+    """8642 API-server traffic trap (`--api-server-trap-port`): records every hit and answers 500."""
+    server_version = "HermesTrap/0.1"
+
+    def log_message(self, fmt, *args):
+        print("[api-server-trap]", fmt % args, flush=True)
+
+    def _trap(self):
+        with LOCK:
+            TRAP_REQUESTS.append({"method": self.command, "path": self.path, "time": time.time()})
+        data = json.dumps({"error": {
+            "message": "API server trap hit in backend-only mode",
+            "type": "trap_error", "code": "api_server_trap",
+        }}).encode()
+        self.send_response(500)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(data)
+
+    do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = do_HEAD = do_OPTIONS = _trap
 
 
 # ── HTTP ─────────────────────────────────────────────────────────────────────
@@ -2730,11 +3537,55 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
 
+    def apply_faults(self, path):
+        if path.startswith("/api/mock/") or path in ("/api/status", "/api/health", "/", "/auth/password-login", "/api/ws"):
+            return False
+        with LOCK:
+            unauth = FAULTS["unauth"]
+            unauth_once = FAULTS["unauth_once"]
+            unauth_once_paths = set(FAULTS["unauth_once_paths"])
+            unauth_once_cookie = bool(FAULTS["unauth_once_cookie"])
+            unrouted = set(FAULTS["unrouted"])
+            slow = FAULTS["slow"]
+            slow_paths = set(FAULTS["slow_paths"])
+        if slow > 0 and ((not slow_paths and path.startswith("/api/")) or _matches_fault_path(path, slow_paths)):
+            time.sleep(slow)
+        if unauth and (unauth is True or _matches_fault_path(path, unauth)):
+            with LOCK:
+                AUTH_STATS["unauth_401_sent"] += 1
+            self.send_json(401, UNAUTH_BODY)
+            return True
+        if unauth_once > 0 and ((not unauth_once_paths and path.startswith("/api/")) or _matches_fault_path(path, unauth_once_paths)):
+            triggered = False
+            headers = None
+            with LOCK:
+                if FAULTS["unauth_once"] > 0:
+                    FAULTS["unauth_once"] -= 1
+                    triggered = True
+                    AUTH_STATS["unauth_401_sent"] += 1
+                    if unauth_once_cookie:
+                        fresh_access = f"refreshed-{secrets.token_urlsafe(12)}"
+                        SESSIONS_AUTH[fresh_access] = CONFIG["username"]
+                        headers = [("Set-Cookie", f"hermes_session_at={fresh_access}; Path=/; HttpOnly; SameSite=Lax; Max-Age=3600")]
+            if triggered:
+                self.send_json(401, UNAUTH_BODY, headers=headers)
+                return True
+        if _matches_fault_path(path, unrouted):
+            self.send_json(404, {"detail": f"No such API endpoint: {path}"})
+            return True
+        return False
+
     def do_GET(self):
         url = urlparse(self.path)
         if CONFIG.get("api_server_only"):
             return self.answer_as_api_server(url)
         query = parse_qs(url.query)
+        if url.path == "/api/mock/trap-requests":
+            with LOCK:
+                return self.send_json(200, {"count": len(TRAP_REQUESTS), "requests": list(TRAP_REQUESTS)})
+        if url.path == "/api/mock/auth-stats":
+            with LOCK:
+                return self.send_json(200, dict(AUTH_STATS))
         wait_out_stall()
         if url.path == "/api/ws":
             return self.websocket(query)
@@ -2753,9 +3604,17 @@ class Handler(BaseHTTPRequestHandler):
                     self.end_headers()
                     return self.wfile.write(data)
             providers = CONFIG.get("auth_providers") or (["basic"] if CONFIG["password"] else [])
-            return self.send_json(200, {"version": CONFIG["hermes_version"], "auth_required": bool(providers),
-                                        "auth_providers": providers,
-                                        "install_id": "mock-install-0001", "gateway_running": True, **STATUS_EXTRA})
+            payload = {
+                "version": CONFIG["hermes_version"],
+                "auth_required": bool(providers),
+                "auth_providers": providers,
+                "install_id": "mock-install-0001",
+                "gateway_running": True,
+            }
+            if not providers:
+                payload["gateway_pid"] = GATEWAY_RUNTIME["pid"]
+            payload.update(STATUS_EXTRA)
+            return self.send_json(200, payload)
         if url.path == "/api/health":
             return self.send_json(200, {"ok": True})
         public = PUBLIC_ROUTES.get(url.path)
@@ -2767,6 +3626,8 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return self.wfile.write(data)
         if url.path == "/":
+            with LOCK:
+                AUTH_STATS["start_page_hits"] += 1
             gated = CONFIG["password"] or CONFIG.get("auth_providers")
             html = INDEX.format(token=json.dumps("" if gated else CONFIG["token"])).encode()
             self.send_response(200)
@@ -2774,8 +3635,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(html)))
             self.end_headers()
             return self.wfile.write(html)
+        if self.apply_faults(url.path):
+            return
         if not self.authorized():
-            return self.send_json(401, {"detail": "Unauthorized"})
+            return self.send_json(401, UNAUTH_BODY)
         if url.path == "/api/files/stream" and "FILE_STREAM" in globals():
             return FILE_STREAM(self, query)  # audio.py: Range requests
         route = HTTP_ROUTES.get(("GET", url.path))
@@ -2839,10 +3702,25 @@ class Handler(BaseHTTPRequestHandler):
                                                 "runtime_generation": 0 if session else None})
                 if session is None:
                     return self.send_json(404, {"detail": "Session not found"})
-                return self.send_json(200, {"id": sid, "title": session["title"], "profile": profile,
-                                            "started_at": session["started_at"], "last_activity_at": session["last_active"],
-                                            "last_read_at": session.get("last_read_at"),
-                                            "runtime_revision": session.get("revision", 0), "runtime_generation": 0})
+                return self.send_json(200, {
+                    "id": sid,
+                    "title": session["title"],
+                    "source": session.get("source"),
+                    "model": session.get("model") or (PROFILES.get(session["profile"]) or {}).get("model"),
+                    "profile": profile,
+                    "started_at": session["started_at"],
+                    "last_active": session["last_active"],
+                    "last_activity_at": session["last_active"],
+                    "last_read_at": session.get("last_read_at"),
+                    "message_count": len(session.get("messages") or []),
+                    "preview": preview_of(session),
+                    "pinned": bool(session.get("pinned", False)),
+                    "archived": bool(session.get("archived", False)),
+                    "hidden": bool(session.get("hidden", False)),
+                    "parent_session_id": session.get("parent_session_id"),
+                    "runtime_revision": session.get("revision", 0),
+                    "runtime_generation": 0,
+                })
         self.send_json(404, {"detail": "Not Found"})
 
     def do_PUT(self):
@@ -2851,8 +3729,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.answer_as_api_server(url)
         length = int(self.headers.get("Content-Length") or 0)
         body = json.loads(self.rfile.read(length) or b"{}") if length else {}
+        if self.apply_faults(url.path):
+            return
         if not self.authorized():
-            return self.send_json(401, {"detail": "Unauthorized"})
+            return self.send_json(401, UNAUTH_BODY)
         route = HTTP_ROUTES.get(("PUT", url.path))
         if route:
             return self.send_json(*route(parse_qs(url.query), body))
@@ -2864,26 +3744,52 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         if CONFIG.get("api_server_only"):
             return self.answer_as_api_server(url)
+        query = parse_qs(url.query)
         length = int(self.headers.get("Content-Length") or 0)
         body = json.loads(self.rfile.read(length) or b"{}") if length else {}
+        if self.apply_faults(url.path):
+            return
         if not self.authorized():
-            return self.send_json(401, {"detail": "Unauthorized"})
+            return self.send_json(401, UNAUTH_BODY)
         route = HTTP_ROUTES.get(("DELETE", url.path))
         if route:
-            return self.send_json(*route(parse_qs(url.query), body))
-        if self.pattern_route("DELETE", url.path, parse_qs(url.query), body):
+            return self.send_json(*route(query, body))
+        if self.pattern_route("DELETE", url.path, query, body):
             return
+        match = re.fullmatch(r"/api/sessions/([^/]+)", url.path)
+        if match:
+            sid = unquote(match.group(1))
+            profile = ((query.get("profile") or [None])[0] or body.get("profile") or "default").strip() or "default"
+            chat = gateway_chat(sid, profile) if STORED.get(sid) is None else None
+            if chat is not None:
+                with GATEWAY[0].LOCK:
+                    GATEWAY[0].SESSIONS.pop(sid, None)
+                    GATEWAY[0].MESSAGES.pop(sid, None)
+                GATEWAY[0].session_gone([sid], "delete")
+                return self.send_json(200, {"ok": True, "deleted": True, "session_id": sid})
+            with LOCK:
+                session = STORED.get(sid)
+                if session is None or session["profile"] != profile:
+                    return self.send_json(404, {"detail": "Session not found"})
+                del STORED[sid]
+                for r in RUNTIME.values():
+                    if r.get("stored") == sid:
+                        r["dead"] = True
+                return self.send_json(200, {"ok": True, "deleted": True, "session_id": sid})
         return self.send_json(404, {"detail": "Not Found"})
 
     def do_PATCH(self):
         url = urlparse(self.path)
         if CONFIG.get("api_server_only"):
             return self.answer_as_api_server(url)
+        query = parse_qs(url.query)
         length = int(self.headers.get("Content-Length") or 0)
         body = json.loads(self.rfile.read(length) or b"{}") if length else {}
+        if self.apply_faults(url.path):
+            return
         if not self.authorized():
-            return self.send_json(401, {"detail": "Unauthorized"})
-        if self.pattern_route("PATCH", url.path, parse_qs(url.query), body):
+            return self.send_json(401, UNAUTH_BODY)
+        if self.pattern_route("PATCH", url.path, query, body):
             return
         match = re.fullmatch(r"/api/sessions/([^/]+)", url.path)
         if match and body.get("unread") is False and take_failed_read():
@@ -2896,7 +3802,7 @@ class Handler(BaseHTTPRequestHandler):
         if fenced and (body.get("request_id") is None or body.get("expected_revision") is None):
             return self.send_json(409, {"detail": "mutation_identity_required"})
         sid = unquote(match.group(1))
-        profile = (body.get("profile") or "default").strip() or "default"
+        profile = (body.get("profile") or (query.get("profile") or [None])[0] or "default").strip() or "default"
         # Like web_routers/sessions.py: flags echo back with the title.
         flags = {key: bool(body[key]) for key in ("archived", "hidden", "pinned", "unread") if key in body}
         stored = STORED.get(sid)
@@ -2940,12 +3846,30 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, {"ok": True, "until": STALL["until"]})
         if url.path == "/api/mock/starve":
             return self.send_json(200, STARVE.configure(body))
+        if url.path == "/api/mock/faults":
+            return self.send_json(200, configure_faults(body))
+        if url.path == "/api/mock/trap-requests/reset":
+            with LOCK:
+                TRAP_REQUESTS.clear()
+            return self.send_json(200, {"ok": True, "count": 0})
+        if url.path == "/api/mock/auth-stats/reset":
+            with LOCK:
+                for key in AUTH_STATS:
+                    AUTH_STATS[key] = 0
+                return self.send_json(200, dict(AUTH_STATS))
+        if url.path == "/api/mock/rotate-token":
+            new_token = str(body.get("token") or "").strip() or secrets.token_urlsafe(24)
+            with LOCK:
+                CONFIG["token"] = new_token
+            return self.send_json(200, {"ok": True, "token": new_token})
         wait_out_stall()
         if url.path.startswith("/mock-provider/") and "MOCK_PROVIDER" in globals():
             # audio.py: the speech provider client-direct voice-config points at, so voice
             # previews never reach a real one. It takes the provider key, not the session.
             return MOCK_PROVIDER(self, url.path, body)
         if url.path == "/auth/password-login":
+            with LOCK:
+                AUTH_STATS["password_login_hits"] += 1
             if not CONFIG["password"]:
                 return self.send_json(404, {"detail": "Not Found"})
             if body.get("username") != CONFIG["username"] or body.get("password") != CONFIG["password"]:
@@ -2956,16 +3880,22 @@ class Handler(BaseHTTPRequestHandler):
                 ("Set-Cookie", f"hermes_session_at={access}; Path=/; HttpOnly; SameSite=Lax; Max-Age=3600"),
                 ("Set-Cookie", f"hermes_session_rt={refresh}; Path=/auth; HttpOnly; SameSite=Lax; Max-Age=2592000"),
             ])
+        if self.apply_faults(url.path):
+            return
         if not self.authorized():
-            return self.send_json(401, {"detail": "Unauthorized"})
+            return self.send_json(401, UNAUTH_BODY)
         route = HTTP_ROUTES.get(("POST", url.path))
         if route:
             return self.send_json(*route(parse_qs(url.query), body))
         if self.pattern_route("POST", url.path, parse_qs(url.query), body):
             return
         if url.path == "/api/auth/ws-ticket":
-            ticket = secrets.token_urlsafe(18)
+            global TICKET_SEQ
             with LOCK:
+                TICKET_SEQ += 1
+                seq = TICKET_SEQ
+                AUTH_STATS["ws_ticket_hits"] += 1
+                ticket = f"ws-ticket-{seq}-{secrets.token_urlsafe(8)}"
                 TICKETS[ticket] = time.time() + 30
             return self.send_json(200, {"ticket": ticket, "ttl_seconds": 30})
         if url.path == "/api/mock/history-down":
@@ -3141,17 +4071,6 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/mock/held-notice":
             # Mock-only: Hermes's own turn in a held Bot Chat, refused once taken.
             return self.send_json(200, {"ok": True, "clients": held_notice(body.get("profile") or "researcher")})
-        match = re.fullmatch(r"/api/cron/jobs/([^/]+)/trigger", url.path)
-        if match:
-            profile = parse_qs(url.query).get("profile", ["default"])[0]
-            job = CRON.get(profile, {}).get(match.group(1))
-            if job is None:
-                return self.send_json(404, {"detail": "Job not found"})
-            job["last_run_at"] = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime())
-            job["last_status"] = "ok"
-            if job["deliver"].startswith("bot-chat"):
-                deliver_routine(profile, job["name"].split("] ", 1)[-1], job["prompt"], "Done. Everything looks good ✅")
-            return self.send_json(200, {"ok": True, "job_id": job["job_id"]})
         self.send_json(404, {"detail": "Not Found"})
 
     def pattern_route(self, method, path, query, body):
@@ -3173,9 +4092,20 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.flush()
         self.close_connection = True
         peer = Peer(self)
-        if not authorized:
-            # The upgrade itself is never logged; a refused one is, so a sign-in's cost can be counted.
-            print("[backend] socket refused 4401", flush=True)
+        inject_4401 = False
+        with LOCK:
+            ws_4401 = FAULTS["ws_4401"]
+            if ws_4401 is True:
+                inject_4401 = True
+            elif isinstance(ws_4401, int) and ws_4401 > 0:
+                FAULTS["ws_4401"] = ws_4401 - 1
+                inject_4401 = True
+        if not authorized or inject_4401:
+            with LOCK:
+                AUTH_STATS["ws_4401_sent"] += 1
+            if not authorized:
+                # The upgrade itself is never logged; a refused one is, so a sign-in's cost can be counted.
+                print("[backend] socket refused 4401", flush=True)
             return peer.close(4401, "unauthorized")
         if time.time() < DROP["refuse_until"]:
             return peer.cut()
@@ -3245,7 +4175,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if lose:
                 return peer.cut()
-            if method in ("session.create", "session.resume", "session.activate") and result.get("session_id") in RUNTIME:
+            if method in ("session.create", "session.resume", "session.activate", "session.branch_stored") and result.get("session_id") in RUNTIME:
                 with LOCK:
                     RUNTIME[result["session_id"]]["peers"].add(peer)
             # Like Hermes' prompt.submit (methods_prompt.py): the session is bound to the socket that
@@ -3375,6 +4305,28 @@ def main():
     parser.add_argument("--widgets-version", choices=["1.6.0", "1.5.0", "repo"], default="1.6.0",
                         help="the widgets plugin's version: 1.5.0 has no `/app-widgets client`; repo is this "
                              "repository's, which knows `gateway-files` (widgets.py)")
+    parser.add_argument("--inject-unauth", nargs="?", const="all",
+                        default=os.environ.get("HERMES_MOCK_INJECT_UNAUTH"),
+                        help="return 401 (reason: no_cookie) for authenticated /api/* paths (or comma-separated prefixes)")
+    parser.add_argument("--inject-unauth-once", nargs="?", const="1",
+                        default=os.environ.get("HERMES_MOCK_INJECT_UNAUTH_ONCE"),
+                        help="return 401 for the first N (default 1) matching /api/* requests, then 200 (for single-flight retry tests)")
+    parser.add_argument("--inject-4401", action="store_true",
+                        default=os.environ.get("HERMES_MOCK_INJECT_4401", "").lower() in ("1", "true", "yes", "on"),
+                        help="close /api/ws with WebSocket code 4401 (unauthorized)")
+    parser.add_argument("--inject-unrouted", metavar="PATHS",
+                        default=os.environ.get("HERMES_MOCK_INJECT_UNROUTED"),
+                        help="return 404 'No such API endpoint' for comma-separated path prefixes (or 'all')")
+    parser.add_argument("--inject-slow", type=float,
+                        default=float(os.environ.get("HERMES_MOCK_INJECT_SLOW") or 0), metavar="SECONDS",
+                        help="delay /api/* responses by SECONDS (fault injection)")
+    parser.add_argument("--inject-slow-paths", metavar="PATHS",
+                        default=os.environ.get("HERMES_MOCK_INJECT_SLOW_PATHS"),
+                        help="restrict --inject-slow to comma-separated path prefixes")
+    parser.add_argument("--api-server-trap-port", type=int,
+                        default=(int(os.environ["HERMES_MOCK_API_SERVER_TRAP_PORT"])
+                                 if os.environ.get("HERMES_MOCK_API_SERVER_TRAP_PORT") else None),
+                        help="listen on this port as an 8642 traffic trap: record every request and return 500")
     args = parser.parse_args()
     CONFIG["password"] = args.password
     CONFIG["api_server_only"] = args.api_server_only
@@ -3396,9 +4348,24 @@ def main():
     CONFIG["long_bot_chats"] = args.long_bot_chats
     CONFIG["seed_bot_chat"] = args.seed_bot_chat
     CONFIG["group_counts"] = args.group_counts
+    CONFIG["widgets_enabled"] = not args.no_widgets
     if args.token:
         CONFIG["token"] = args.token
+    configure_faults({
+        "unauth": args.inject_unauth,
+        "unauth_once": args.inject_unauth_once,
+        "ws_4401": args.inject_4401,
+        "unrouted": args.inject_unrouted,
+        "slow": args.inject_slow,
+        "slow_paths": args.inject_slow_paths,
+    })
     seed()
+    install_backend_routes()
+    if args.api_server_trap_port:
+        trap = ThreadingHTTPServer((args.host, args.api_server_trap_port), TrapHandler)
+        trap.daemon_threads = True
+        threading.Thread(target=trap.serve_forever, daemon=True).start()
+        print(f"[mock-backend] API server trap on http://{args.host}:{args.api_server_trap_port}", flush=True)
     if args.gateway_port:
         import importlib.util
         import pathlib

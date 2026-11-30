@@ -62,9 +62,10 @@ welcome window (§6).
   Agent is free and open source, by Nous Research.
 - Three steps (`stepRow`):
   - iPhone and iPad: 1. Install it. 2. Show a pairing code: in Hermes for Mac, Settings → Pair a
-    Device; on a server, Set Up Manually with its address and API key. 3. Scan it here.
+    Device; on a server, Set Up Manually with its backend address. 3. Scan it here.
   - Mac: 1. Install it. 2. Come back here: the welcome window finds the agent on this Mac.
-    3. Or use another machine with Connect to Another Gateway.
+    3. Or use another machine: start `hermes serve` and use Connect to Another Gateway with its
+    backend address.
 - **iPhone and iPad:** a bottom bar with **Send to My Mac** (the share sheet with the command and
   `https://hermes-agent.nousresearch.com`, for AirDrop or Messages) and **Scan Code** (or Set Up
   Manually without a camera).
@@ -201,24 +202,20 @@ capsules can be clicked) and the way in at the right: "Welcome to Hermes", a car
 Agent on this Mac, then **Connect to Another Gateway…** (the Add Gateway sheet) and **Get Hermes
 Agent** (§2, as a sheet).
 
-- **Looking.** The app asks `GET http://127.0.0.1:8642/v1/health` (no key, 2.5 s; the address, not
-  `localhost`, which may reach a listener on IPv6's `::1` first), and
-  `GET http://127.0.0.1:9119/api/status` to see whether Bot Mode is there (any answer below 500).
-- **Running:** "Hermes Agent is running on this Mac", with "Hermes 0.21.6 · 127.0.0.1:8642 · Bot
-  Mode on", and **Connect** as the default button.
-- **Connect** reads `API_SERVER_KEY` from `~/.hermes/.env` only when it's clicked (plain,
-  `export`ed, quoted or with a trailing comment). The Mac app isn't sandboxed (it ships as a
-  Developer ID app), so it reads the file directly; there's no open panel. The key goes straight
-  to the Keychain and never into a log. The gateway is saved with the Mac's name, and with Bot
-  Mode (Automatic sign-in) when the backend answered. Setup (§3) follows.
-- Before the key is read, the process listening on the port must be the one Hermes recorded in
-  `~/.hermes/gateway.pid` (`LocalListener`, read through libproc, which only sees this user's
-  processes). Anything can answer `/v1/health` on a free port, a sandboxed app that can't read
-  `~/.hermes` included, and the key runs commands on this Mac. Otherwise: "Something other than
-  Hermes Agent is answering on 127.0.0.1:8642. Quit it or restart Hermes Agent, then try again."
-- No key in the file: "Hermes Agent on this Mac has no API key yet. Set API_SERVER_KEY in
-  ~/.hermes/.env, restart it, then try again."
-- **Not running:** "Hermes Agent isn't running on this Mac", a line about `hermes gateway`, and
+- **Looking.** The app asks `GET http://127.0.0.1:9119/api/status` first (no sign-in, 2.5 s; the
+  address, not `localhost`, which may reach a listener on IPv6's `::1` first). Only when no local
+  backend answers does it check the legacy API server (`GET http://127.0.0.1:8642/v1/health`).
+- **Running (backend):** "Hermes Agent is running on this Mac", with "Hermes 0.21.6 ·
+  127.0.0.1:9119" (or "… · Sign-in required" when `auth_required` is true).
+  - Ungated backend: **Connect** probes the backend with Automatic sign-in and saves a pure-backend
+    record under the Mac's name, without reading `~/.hermes/.env` or `gateway.pid`. Setup (§3)
+    follows.
+  - Password-gated backend: **Sign In…** opens Add Gateway (`BotEditorView`) prefilled with the
+    local backend address and Username & password sign-in, without creating a record automatically.
+- **Running (legacy API server only):** "Hermes 0.21.6 · 127.0.0.1:8642 · Compatibility mode".
+  **Connect** verifies `LocalListener` (`~/.hermes/gateway.pid`), reads `API_SERVER_KEY` from
+  `~/.hermes/.env` only when clicked, probes the API server, and saves the legacy record.
+- **Not running:** "Hermes Agent isn't running on this Mac", a line about `hermes serve`, and
   **Look Again**.
 
 ## 7. Accessibility

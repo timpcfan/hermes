@@ -25,7 +25,7 @@ struct SkillsView: View {
 
     /// What shows where the skills go: them, placeholders, or why there are none.
     private var shown: SkillCatalog.Shown {
-        catalog.shown(for: workspace.bot.baseURL, isLoading: workspace.isLoadingSkills,
+        catalog.shown(for: workspace.skillsAddress, isLoading: workspace.isLoadingSkills,
                       isUnreachable: workspace.connection.isFailed)
     }
 
@@ -290,12 +290,14 @@ struct SkillsView: View {
         let workspace: UUID
         let address: URL
         let isOnline: Bool
+        let backendOnline: Bool
         let generation: Int
 
         init(workspace: BotWorkspace) {
             self.workspace = workspace.id
-            address = workspace.bot.baseURL
+            address = workspace.skillsAddress
             isOnline = workspace.connection.isOnline
+            backendOnline = workspace.hasBackendSession
             generation = workspace.skillsGeneration
         }
     }

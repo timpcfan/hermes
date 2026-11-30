@@ -71,21 +71,25 @@ about messaging-platform DM pairing and is unrelated.) The QR code is defined by
 (`PairingLink`):
 
 ```
-https://hermesapp.dev/connect#v=1&name=<gateway name>&gateway=<API server URL>&key=<API_SERVER_KEY>
-    [&backend=<backend URL>&signin=automatic|token|password[&user=<username>][&token=<session token>]]
+https://hermesapp.dev/connect#v=2&name=<name>&backend=<backend URL>&signin=automatic|token|password
+    [&user=<username>][&token=<session token>][&profile=<profile>]
 ```
 
+Legacy `v=1` codes (`https://hermesapp.dev/connect#v=1&…&gateway=<API server URL>&key=<API_SERVER_KEY>`
+and older `hermesapp://connect?v=1&…`) remain readable for backward compatibility.
+
+- `v=2` codes are backend-first and never include `gateway`, `key`, plaintext passwords or session
+  cookies. `user` travels only with password sign-in, `token` only when explicitly included for
+  token sign-in, and `profile` is optional.
 - It's a universal link: the release app's Associated Domains entitlement claims
   `applinks:hermesapp.dev`, and the site's `/.well-known/apple-app-site-association` names only
   `29ZNGBT83H.co.caffeinatedcode.hermes` for `/connect`, so the system hands it to Hermes and no
   other app. The details ride in the fragment, which a browser never sends: on a device without
-  Hermes, the Camera opens hermesapp.dev's page and the key reaches no server. A
+  Hermes, the Camera opens hermesapp.dev's page and secrets reach no server. A
   `hermesapp://connect?…` code, which older builds made, could be handed to any app that claims
   the scheme; it still connects (security scan F10, F17).
-- `user` travels only with password sign-in, `token` only with token sign-in. Passwords and
-  cookies never travel: a password-gated backend asks for its password on the new device.
-- Values are percent-encoded except unreserved characters, so `&`, `=` and `+` in a key or name
-  survive any parser.
+- Values are percent-encoded except unreserved characters, so `&`, `=` and `+` in a value survive
+  any parser.
 - Codes are always the universal link. Debug builds register `hermesapp-dev` for opening their other
   links, aren't named by the site's association file, and like the release accept every form when
   scanning.
@@ -93,38 +97,41 @@ https://hermesapp.dev/connect#v=1&name=<gateway name>&gateway=<API server URL>&k
 **Showing a code.** Pair a Device… is in the gateway menu at the top of the sidebar, in the Mac's
 File menu and Settings → Gateways, and in Quick Open. The sheet (`macPairShown`, `macPairFrosted`):
 
+- Pure-backend and dual-legacy records with a reachable backend emit `v=2` codes (showing the
+  backend address with no API-key prompt). Legacy-only records and dual records whose backend is
+  local-only fall back to `v=1`.
 - The code starts frosted, a mosaic too coarse to scan, until **Show Code**; it then resolves
   outwards from the Hermes badge. It hides again whenever the app leaves the front (the app
   switcher's snapshot, another window in front on the Mac).
-- Below it: the gateway, "Bot Mode included" (and "asks for the password" for password sign-in),
-  and "Anyone who scans this code can use your Hermes. Show it only to devices you own."
-- A gateway on a loopback address (`localhost`, `127.*`, `::1`) can't pair: the sheet says other
-  devices can't reach it and offers Edit Gateway… to give it a Tailscale or network address. A Bot
-  Mode backend on a loopback address is left out of the code; the gateway still pairs and the sheet
-  says Bot Mode stays on this device.
+- A loopback address (`localhost`, `127.*`, `::1`) can't pair: the sheet says other devices can't
+  reach it and offers Edit Gateway… to give it a Tailscale or network address. On `v=1`, a Bot Mode
+  backend on a loopback address is left out of the code; the gateway still pairs and the sheet says
+  Bot Mode stays on this device.
 
 **Scanning.** Scan Pairing Code uses VisionKit's `DataScannerViewController` where it's supported;
 elsewhere the sheet says to use the Camera app, which opens the link in Hermes. A code that isn't a
-Hermes link says "That isn't a Hermes pairing code."; a `hermesapp` link that isn't a `v=1`
-`connect` link says "This code needs a newer Hermes. Update the app, then scan again."
+Hermes link says "That isn't a Hermes pairing code."; a `https://hermesapp.dev/connect` or
+`hermesapp` link with a newer unknown version says "This code needs a newer Hermes. Update the app,
+then scan again."; a malformed `v=2` or `v=1` code reports its specific parse error.
 
 **Connecting from a code or link** (`PairingConnectView`):
 
 - A link opened from elsewhere (the Camera app, Messages) always asks first: "Connect to <name>?",
-  or "Update <name>?" when a gateway at that address is already saved. A code scanned in Hermes
-  connects at once unless it needs a password or a warning applies.
-- It shows the whole address, scheme included, since whoever made the link chose the name.
-- Warnings: plain `http` to an address that isn't local ("the API key and your chats would travel
-  readable"), and a saved gateway with the same name at another address ("Connect only if you made
-  this code yourself"). Either stops a scanned code from connecting by itself.
-- What it will add: chats, tasks and skills; Bot Mode when included; "The API key is saved in this
-  device's Keychain".
-- Nothing is saved until it works. "Checking the gateway…" runs the same probe as Add Gateway
-  (§6) with a 12 s deadline, and tries once more after 1.5 s when the first attempt failed fast
-  (iOS fails the first try while it asks for Local Network access). "Signing in to Bot Mode…" has
-  20 s and reads the roster once. If only Bot Mode fails, **Connect Without Bot Mode** saves the
-  gateway alone.
-- An update keeps the saved gateway's Bot Mode when the code has none.
+  or "Update <name>?" when a connection at that address is already saved. A code scanned in Hermes
+  connects at once unless it needs a password/token or a warning applies.
+- It shows the whole primary address (`backend.url` when present, else `gateway`), scheme included,
+  since whoever made the link chose the name.
+- Warnings: plain `http` to an address that isn't local (checking both `backend.url` and `gateway`),
+  and a saved connection with the same name at another address. Either stops a scanned code from
+  connecting by itself.
+- What it will add: chats, tasks and skills; Bot Mode when included; optional profile; "Your sign-in
+  stays in this device's Keychain".
+- Nothing is saved until it works. For `v=2`, "Connecting to backend…" probes only the backend
+  (20 s deadline, one retry after 1.5 s on fast failure for iOS Local Network permission) with zero
+  API server traffic. For `v=1`, "Checking the gateway…" runs the legacy probe (12 s deadline),
+  then "Signing in to Bot Mode…" (20 s) when included; if only the gateway fails while a backend is
+  present, **Connect Using Backend Only** connects over the backend, and if only Bot Mode fails,
+  **Connect Without Bot Mode** saves the legacy gateway alone.
 
 Not built yet:
 

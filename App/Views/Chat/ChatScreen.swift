@@ -947,8 +947,8 @@ struct ConnectionBanner: View {
                     }
                 }
                 Spacer(minLength: 8)
-                if error == .missingAPIKey || error == .unauthorized {
-                    Button("Edit Gateway") {
+                if error == .missingAPIKey || error == .unauthorized || Self.needsSignIn(error) {
+                    Button(Self.needsSignIn(error) ? "Sign In…" : "Edit Gateway") {
                         router?.sheet = .editGateway(workspace.bot)
                     }
                     .cardButton()
@@ -1029,6 +1029,11 @@ struct ConnectionBanner: View {
     static func isDeviceSetting(_ error: HermesError) -> Bool {
         guard case .unreachable(_, let reason) = error else { return false }
         return reason == .localNetworkDenied || reason == .mobileDataOff || reason == .wifiOff
+    }
+
+    private static func needsSignIn(_ error: HermesError) -> Bool {
+        if case .server(401, "needs_sign_in", _) = error { return true }
+        return false
     }
 }
 

@@ -595,9 +595,19 @@ final class ConversationModel: Identifiable {
         waitingChat = nil
     }
 
+    /// Whether this chat has a connected backend socket for reading and sending turns.
+    private var canUseBackend: Bool {
+        isBotChat ? roster?.isConnected == true : gatewayRoster?.isConnected == true
+    }
+
+    /// Whether a normal chat can read its stored transcript over the backend or legacy API server.
+    private var canLoadTranscript: Bool {
+        canUseBackend || gatewayRoster != nil || workspace?.client != nil
+    }
+
     /// The gateway or API server is there to send to.
     private var isReachable: Bool {
-        isBotChat ? roster?.isConnected == true : (usesGateway ? gatewayRoster?.isConnected == true : workspace?.client != nil)
+        canUseBackend || (!isBotChat && workspace?.client != nil)
     }
 
     /// What Send would send: the command and its argument, or skills and the text with its pills.
@@ -615,7 +625,7 @@ final class ConversationModel: Identifiable {
         let waitsOnlyForSend = SlashCommands.known(draftCommand)?.confirmsOnSend == true
         guard waitsOnlyForSend || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         if isBotChat { return roster?.isConnected == true }
-        return usesGateway || workspace?.client != nil
+        return canUseBackend || workspace?.client != nil
     }
 
     @ObservationIgnored private(set) weak var workspace: BotWorkspace?
@@ -1274,7 +1284,7 @@ final class ConversationModel: Identifiable {
             if case .signInRequired = roster.state { return false }
             return true
         }
-        return usesGateway || workspace?.client != nil
+        return canUseBackend || workspace?.client != nil
     }
 
     var supportsImages: Bool {
@@ -1288,7 +1298,7 @@ final class ConversationModel: Identifiable {
     // MARK: - Loading
 
     func loadIfNeeded() {
-        LoadTrace.mark(stableKey, "loadIfNeeded state=\(loadState) client=\(workspace?.client != nil)")
+        LoadTrace.mark(stableKey, "loadIfNeeded state=\(loadState) client=\(workspace?.client != nil) backend=\(canUseBackend)")
         guard loadState == .idle, sessionID != nil || isBotChat else { return }
         reload()
     }
@@ -1311,8 +1321,8 @@ final class ConversationModel: Identifiable {
             reloadBotChat(attaching: attaching)
             return
         }
-        LoadTrace.begin(stableKey ?? "?", "reload (client: \(workspace?.client != nil))")
-        guard let sessionID, workspace?.client != nil else { return }
+        LoadTrace.begin(stableKey ?? "?", "reload (client: \(workspace?.client != nil), backend: \(canUseBackend))")
+        guard let sessionID, canLoadTranscript else { return }
         loadTask?.cancel()
         let opening = items.isEmpty
         if opening { loadState = .loading }
@@ -1366,17 +1376,23 @@ final class ConversationModel: Identifiable {
                 await shown
                 guard !Task.isCancelled else { return }
                 if retriesQuietly(after: error) { return }
-                if waitingChat != nil, case HermesError.notFound = error {
+                let isMissingSession: Bool = {
+                    if case HermesError.notFound = error { return true }
+                    if case BackendClient.Failure.http(404, let message) = error, !BackendClient.isUnroutedPath(message ?? "") { return true }
+                    return false
+                }()
+                if waitingChat != nil, isMissingSession {
                     // A new chat whose message went out before a relaunch and that Hermes never
                     // stored: it didn't get the message, which waits in Up Next for a Send.
                     loadState = .loaded
                     settleOutbox()
                     return
                 }
+                let usesBackendError = usesGateway || workspace?.client == nil
                 if items.isEmpty {
-                    loadState = .failed(error as? HermesError ?? .invalidResponse(error.localizedDescription))
+                    loadState = .failed(error as? HermesError ?? (usesBackendError ? HermesError.botMode(error) : .invalidResponse(error.localizedDescription)))
                 } else {
-                    banner = error as? HermesError
+                    banner = error as? HermesError ?? (usesBackendError ? HermesError.botMode(error) : nil)
                 }
             }
         }
@@ -1834,17 +1850,58 @@ final class ConversationModel: Identifiable {
         if let botName, let roster {
             return try await roster.transcript(storedSessionID: id, profile: botName, limit: limit, offset: offset)
         }
+        let route = workspace?.route(.sessions)
         // Another profile's row: only its own profile's store holds it (`docs/inbox.md` §9), so
         // the read goes to the backend under that profile even with the API server connected.
-        if let roster = gatewayRoster, roster.isConnected,
+        if let roster = gatewayRoster, (route == .backend || roster.isConnected),
            let profile = ProfileRowKey.parse(stableKey ?? id).profile {
             return try await roster.transcript(storedSessionID: id, profile: profile, limit: limit, offset: offset)
+        }
+        if route == .backend, let roster = gatewayRoster {
+            do {
+                let transcript = try await roster.transcript(
+                    storedSessionID: id,
+                    profile: gatewayProfile ?? "default",
+                    limit: limit,
+                    offset: offset
+                )
+                workspace?.recordBackendSuccess(for: .sessions)
+                return transcript
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                if case .legacy = workspace?.recordBackendFailure(error, for: .sessions),
+                   workspace?.hasLegacyAPIKey == true, let client = workspace?.client {
+                    return try await client.transcript(sessionID: id, limit: limit, offset: offset)
+                }
+                throw error
+            }
+        }
+        if route == .missing {
+            throw BackendCapabilities.Failure.backendUpgradeRequired(
+                domain: .sessions,
+                detail: workspace?.missingDetail(for: .sessions)
+            )
         }
         if let client = workspace?.client {
             return try await client.transcript(sessionID: id, limit: limit, offset: offset)
         }
         if let roster = gatewayRoster {
-            return try await roster.transcript(storedSessionID: id, profile: gatewayProfile ?? "default", limit: limit, offset: offset)
+            do {
+                let transcript = try await roster.transcript(
+                    storedSessionID: id,
+                    profile: gatewayProfile ?? "default",
+                    limit: limit,
+                    offset: offset
+                )
+                workspace?.recordBackendSuccess(for: .sessions)
+                return transcript
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                workspace?.recordBackendFailure(error, for: .sessions)
+                throw error
+            }
         }
         throw GatewaySocket.Failure.notConnected
     }
@@ -2950,8 +3007,7 @@ final class ConversationModel: Identifiable {
             sendOrQueue(QueuedFollowUp(text: text))
             return true
         }
-        let reachable = isBotChat ? roster?.isConnected == true : usesGateway || workspace?.client != nil
-        guard reachable else {
+        guard isReachable else {
             draft = draft.isEmpty ? text : draft + " " + text
             return false
         }
@@ -5740,7 +5796,7 @@ extension ConversationModel {
             }
         }
         endDelivery()
-        if roster != nil || workspace?.client != nil || gatewayRoster != nil {
+        if roster != nil || canLoadTranscript {
             await finishTurn { try await self.fetchLatest($0) }
         }
     }

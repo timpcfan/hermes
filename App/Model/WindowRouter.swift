@@ -6,6 +6,7 @@ import SwiftUI
 /// scenes never mirror each other's sheets.
 enum WindowSheet: Identifiable {
     case addGateway
+    case addGatewayPrefilled(name: String?, backendURL: URL, signIn: BackendLink.SignIn)
     case editGateway(BotConfiguration)
     /// Settings as a sheet (iPhone and iPad; the Mac has its Settings window).
     case settings
@@ -28,13 +29,14 @@ enum WindowSheet: Identifiable {
     var id: String {
         switch self {
         case .addGateway: "add"
+        case .addGatewayPrefilled(_, let url, _): "add-\(url.absoluteString)"
         case .editGateway(let bot): "edit-\(bot.id)"
         case .settings: "settings"
         case .tasks: "tasks"
         case .skills: "skills"
         case .monitoring: "monitoring"
         case .pairing(let botID): "pairing-\(botID)"
-        case .connect(let link, _): "connect-\(link.gateway.absoluteString)"
+        case .connect(let link, _): "connect-\(link.primaryURL?.absoluteString ?? link.name)"
         case .scanner: "scanner"
         case .quickOpen: "quick-open"
         }
