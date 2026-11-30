@@ -32,8 +32,15 @@ struct SidebarOverChat: View {
 
     private var panel: some View {
         VStack(spacing: 0) {
+            // Keep `topRow` above `SidebarView`'s soft top scroll-edge effect so the mode and
+            // collapse buttons stay crisp rather than sitting behind the list's edge blur.
             topRow
+                .zIndex(1)
+            // `SidebarOverChat` sits in `NarrowWindow`'s overlay, outside `content`'s
+            // `.environment(\.windowIsNarrow, ...)`, so mark it narrow explicitly to suppress
+            // `SidebarView.macTopBar` and keep `topRow` as the single mode/collapse bar.
             SidebarView(workspace: workspace)
+                .environment(\.windowIsNarrow, true)
         }
         .frame(width: 240)
         .frame(maxHeight: .infinity)
