@@ -1184,8 +1184,8 @@ enum GatewayAvatarRasterizer {
     }
 }
 
-/// How the gateway (and in Bots mode, Bot Mode) is doing: a status dot and one line. The iPad and
-/// Mac sidebar footer shows it, and iPhone's chat list at the accessibility sizes.
+/// How the gateway (and in Bots mode, Bot Mode) is doing: a status dot and one line. Shown in the
+/// compact iOS list at accessibility text sizes.
 struct ConnectionStatusLabel: View {
     let workspace: BotWorkspace
 
