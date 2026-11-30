@@ -217,13 +217,29 @@ public struct Skill: Decodable, Sendable, Hashable, Identifiable {
     public var name: String
     public var description: String?
     public var category: String?
+    public var enabled: Bool?
+    public var locked: Bool?
+    public var usage: Int?
+    public var provenance: String?
 
     public var id: String { name }
 
-    public init(name: String, description: String? = nil, category: String? = nil) {
+    public init(
+        name: String,
+        description: String? = nil,
+        category: String? = nil,
+        enabled: Bool? = nil,
+        locked: Bool? = nil,
+        usage: Int? = nil,
+        provenance: String? = nil
+    ) {
         self.name = name
         self.description = description
         self.category = category
+        self.enabled = enabled
+        self.locked = locked
+        self.usage = usage
+        self.provenance = provenance
     }
 }
 
@@ -231,11 +247,41 @@ public struct Toolset: Decodable, Sendable, Hashable, Identifiable {
     public var name: String
     public var label: String?
     public var description: String?
+    public var platform: String?
+    public var platformLabel: String?
     public var enabled: Bool?
+    public var available: Bool?
     public var configured: Bool?
     public var tools: [String]?
 
     public var id: String { name }
+
+    enum CodingKeys: String, CodingKey {
+        case name, label, description, platform, enabled, available, configured, tools
+        case platformLabel = "platform_label"
+    }
+
+    public init(
+        name: String,
+        label: String? = nil,
+        description: String? = nil,
+        platform: String? = nil,
+        platformLabel: String? = nil,
+        enabled: Bool? = nil,
+        available: Bool? = nil,
+        configured: Bool? = nil,
+        tools: [String]? = nil
+    ) {
+        self.name = name
+        self.label = label
+        self.description = description
+        self.platform = platform
+        self.platformLabel = platformLabel
+        self.enabled = enabled
+        self.available = available
+        self.configured = configured
+        self.tools = tools
+    }
 }
 
 struct ListEnvelope<Element: Decodable>: Decodable {

@@ -239,12 +239,16 @@ struct DashboardSessionPage: Decodable {
     var sessions: [HermesSession]
     /// How many rows the filter matches in all (`total`), back-filled pins not counted.
     var total: Int?
+    var limit: Int?
+    var offset: Int?
 
     init(from decoder: any Decoder) throws {
-        enum Keys: String, CodingKey { case sessions, total }
+        enum Keys: String, CodingKey { case sessions, total, limit, offset }
         let c = try decoder.container(keyedBy: Keys.self)
         sessions = try c.decode([LossyElement<HermesSession>].self, forKey: .sessions).compactMap(\.value)
         total = try? c.decodeIfPresent(Int.self, forKey: .total)
+        limit = try? c.decodeIfPresent(Int.self, forKey: .limit)
+        offset = try? c.decodeIfPresent(Int.self, forKey: .offset)
     }
 }
 

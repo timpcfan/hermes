@@ -1,0 +1,47 @@
+[
+  {
+    "name": "github-pr-workflow",
+    "description": "Open, review and land pull requests with the gh CLI.",
+    "category": "software-development",
+    "locked": false,
+    "usage": 14,
+    "provenance": "bundled",
+    "enabled": true
+  },
+  {
+    "name": "arxiv",
+    "description": "Search and summarise papers from arXiv.",
+    "category": "research",
+    "locked": false,
+    "usage": 6,
+    "provenance": "hub",
+    "enabled": true
+  },
+  {
+    "name": "blogwatcher",
+    "description": "Watch RSS feeds and summarise new posts.",
+    "category": "research",
+    "locked": false,
+    "usage": 2,
+    "provenance": "external",
+    "enabled": false
+  },
+  {
+    "name": "synology",
+    "description": "Manage a Synology NAS over SSH.",
+    "category": "devops",
+    "locked": true,
+    "usage": 9,
+    "provenance": "agent",
+    "enabled": true
+  },
+  {
+    "name": "excalidraw",
+    "description": "Draw diagrams as Excalidraw files.",
+    "category": "creative",
+    "locked": false,
+    "usage": 0,
+    "provenance": "bundled",
+    "enabled": true
+  }
+]

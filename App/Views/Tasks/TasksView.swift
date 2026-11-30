@@ -62,8 +62,8 @@ struct TasksView: View {
                 // Read when Tasks opens and again whenever the gateway comes online (a late
                 // connect, a reconnect, a new address). Offline, a read only says why the list is
                 // empty: a list already shown stays as it is.
-                guard workspace.connection.isOnline || model.jobs.isEmpty else { return }
-                await model.load(client: workspace.client)
+                guard workspace.connection.isOnline || workspace.hasBackendSession || model.jobs.isEmpty else { return }
+                await model.load(source: workspace.tasksSource)
             }
             .task(id: workspace.pendingNewTask) {
                 // Something suggested a task (setup's morning briefing): New Task, filled in.
@@ -73,16 +73,16 @@ struct TasksView: View {
                 isCreating = true
             }
             .modifier(TasksRefresh(model: model, workspace: workspace))
-            .refreshable { await model.load(client: workspace.client) }
+            .refreshable { await model.load(source: workspace.tasksSource) }
             .sheet(isPresented: $isCreating, onDismiss: { prefill = nil }) {
                 #if os(macOS)
                 NewTaskView(prefill: prefill) { draft in
-                    Task { await model.create(draft, client: workspace.client) }
+                    Task { await model.create(draft, source: workspace.tasksSource) }
                 }
                 #else
                 NavigationStack {
                     NewTaskView(prefill: prefill) { draft in
-                        Task { await model.create(draft, client: workspace.client) }
+                        Task { await model.create(draft, source: workspace.tasksSource) }
                     }
                 }
                 #endif
@@ -112,7 +112,7 @@ struct TasksView: View {
     private func deleteAlert(isPresented: Binding<Bool>) -> some ViewModifier {
         DeleteAlert(title: deleteTitle, isPresented: isPresented, job: deleting) { job in
             if opened?.id == job.id { opened = nil }
-            Task { await model.remove(job, client: workspace.client) }
+            Task { await model.remove(job, source: workspace.tasksSource) }
         }
     }
 
@@ -125,7 +125,7 @@ struct TasksView: View {
                 message: error.errorDescription,
                 actionTitle: String(localized: "Try Again")
             ) {
-                Task { await model.load(client: workspace.client) }
+                Task { await model.load(source: workspace.tasksSource) }
             }
         } else if model.jobs.isEmpty && model.isLoading {
             loading
@@ -224,11 +224,11 @@ struct TasksView: View {
     }
 
     private func togglePause(_ job: CronJob) {
-        Task { await model.setPaused(job, !job.isPaused, client: workspace.client) }
+        Task { await model.setPaused(job, !job.isPaused, source: workspace.tasksSource) }
     }
 
     private func runNow(_ job: CronJob) {
-        Task { await model.runNow(job, client: workspace.client) }
+        Task { await model.runNow(job, source: workspace.tasksSource) }
     }
 
     private var deleteTitle: String {
@@ -273,7 +273,7 @@ struct TasksView: View {
                 while !Task.isCancelled {
                     try? await Task.sleep(for: interval)
                     guard !Task.isCancelled else { return }
-                    await model.load(client: workspace.client)
+                    await model.load(source: workspace.tasksSource)
                 }
             }
         }
@@ -283,13 +283,15 @@ struct TasksView: View {
     /// coming online or going offline.
     private struct LoadTrigger: Equatable {
         let workspace: UUID
-        let address: URL
+        let address: URL?
         let isOnline: Bool
+        let backendOnline: Bool
 
         init(workspace: BotWorkspace) {
             self.workspace = workspace.id
-            address = workspace.bot.baseURL
+            address = workspace.bot.primaryURL
             isOnline = workspace.connection.isOnline
+            backendOnline = workspace.hasBackendSession
         }
     }
 }

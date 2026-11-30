@@ -496,13 +496,12 @@ Rules:
   in the session's `session.resume` snapshot (`open_requests`, matched by the first question) and
   calls `request.answer {id, result: {answers}}`; a question with several parts gets the answer for
   the first and the rest in the app.
-- **Reply…** on a reply or a message sends a new message: a chat's as a new run on the API server
-  (`POST /v1/runs`), a Bot Chat's (or, when the list holds every profile's chats, another profile's
-  chat's) with `session.resume` in that profile and `prompt.submit`, a room's with `groups.send`.
-  Which route is decided by the chat, as a tap is: a chat that isn't a Bot's own and isn't another
-  profile's runs on the gateway even when its notice carries a profile, so it needs no Bot Mode.
-  On a card that needs you it comments on the card and moves it back to Ready
-  ([board.md](board.md)).
+- **Reply…** on a reply or a message sends a new message: a chat's, Bot Chat's, or another
+  profile's chat's over the backend socket with `session.resume` (`omit_messages: true`, passing the
+  routed profile from `NoticeRouting` or the notice's/connection's profile when set) and
+  `prompt.submit` (falling back to `POST /v1/runs` on legacy API-server-only gateways without a
+  backend), a room's with `groups.send`. On a card that needs you it comments on the card and moves
+  it back to Ready ([board.md](board.md)).
 - A tap or **Open** shows the chat, Bot Chat, room, Tasks, the card or Tidying (`NoticeRouting`,
   for pushes and the Mac's own notifications alike). The chat a notice names decides. A Bot's own
   chat (the roster's, or the copy shared with the extension) opens the Bot. When the list holds

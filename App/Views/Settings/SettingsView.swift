@@ -449,13 +449,14 @@ private struct SkillsSettingsRow: View {
                         hint: "What this Hermes knows how to do") {
             SkillsView(workspace: workspace)
         }
-        .task(id: workspace.connection.isOnline) { await workspace.loadSkills() }
+        .task(id: workspace.connection.isOnline || workspace.hasBackendSession) { await workspace.loadSkills() }
     }
 
     /// "104 skills", or why there's no count yet.
     static func summary(_ workspace: BotWorkspace) -> String {
-        HermesPageSummary.skills(workspace.skillCatalog, from: workspace.bot.baseURL,
-                                 isLoading: workspace.isLoadingSkills, isOnline: workspace.connection.isOnline)
+        HermesPageSummary.skills(workspace.skillCatalog, from: workspace.skillsAddress,
+                                 isLoading: workspace.isLoadingSkills,
+                                 isOnline: workspace.connection.isOnline || workspace.hasBackendSession)
     }
 }
 
@@ -479,12 +480,12 @@ private struct TasksSettingsRow: View {
     /// "5 tasks · 2 active", or why there's no count yet.
     static func summary(_ model: TasksModel, workspace: BotWorkspace) -> String {
         HermesPageSummary.tasks(model.hasLoaded ? model.jobs : nil, failed: model.loadError != nil,
-                                isOnline: workspace.connection.isOnline)
+                                isOnline: workspace.connection.isOnline || workspace.hasBackendSession)
     }
 
     static func load(_ model: TasksModel, workspace: BotWorkspace) async {
-        guard workspace.connection.isOnline, !model.hasLoaded, !model.isLoading else { return }
-        await model.load(client: workspace.client)
+        guard workspace.connection.isOnline || workspace.hasBackendSession, !model.hasLoaded, !model.isLoading else { return }
+        await model.load(source: workspace.tasksSource)
     }
 
     /// What the row reads for: the list it counts (the iPad's arrives once Settings has made it)
@@ -495,7 +496,7 @@ private struct TasksSettingsRow: View {
 
         init(workspace: BotWorkspace, model: TasksModel?) {
             self.model = model.map(ObjectIdentifier.init)
-            isOnline = workspace.connection.isOnline
+            isOnline = workspace.connection.isOnline || workspace.hasBackendSession
         }
     }
 }

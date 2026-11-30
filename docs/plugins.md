@@ -106,7 +106,8 @@ The design is the Elyx project's `docs/plugins.md`; its frames are named below.
   (`POST /api/gateway/restart`, the backend's `hermes gateway restart`; running replies finish
   first), because the scheduled-task delivery and the Board and tidy watcher start with the
   gateway. **Later** leaves "Restart the gateway to finish" in Settings. The app remembers that per
-  gateway with the gateway's process id at the time (`GET /health/detailed` → `pid`) and drops it
+  gateway with the gateway's process id at the time (`GET /api/status` → `gateway_pid` on the
+  backend, falling back to `GET /health/detailed` → `pid` on legacy gateways) and drops it
   when a later check sees a new process, however the gateway restarted. On a Mac the restart writes
   the gateway's plist without full priority, so the app reads it again afterwards and puts it back
   as Settings → Setup's restart does ([setup.md](setup.md) §4.17).

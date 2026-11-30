@@ -1,0 +1,64 @@
+[
+  {
+    "name": "core",
+    "label": "Core",
+    "description": "Files, terminal and code execution",
+    "platform": "cli",
+    "platform_label": "CLI",
+    "enabled": true,
+    "available": true,
+    "configured": true,
+    "tools": [
+      "execute_code",
+      "patch",
+      "read_file",
+      "search_files",
+      "terminal",
+      "write_file"
+    ]
+  },
+  {
+    "name": "web",
+    "label": "Web",
+    "description": "Search and read the web",
+    "platform": "cli",
+    "platform_label": "CLI",
+    "enabled": true,
+    "available": true,
+    "configured": true,
+    "tools": [
+      "web_extract",
+      "web_search"
+    ]
+  },
+  {
+    "name": "browser",
+    "label": "Browser",
+    "description": "Drive a real browser",
+    "platform": "cli",
+    "platform_label": "CLI",
+    "enabled": false,
+    "available": false,
+    "configured": false,
+    "tools": [
+      "browser_click",
+      "browser_navigate",
+      "browser_snapshot",
+      "browser_type"
+    ]
+  },
+  {
+    "name": "memory",
+    "label": "Memory",
+    "description": "Long-term memory and past sessions",
+    "platform": "cli",
+    "platform_label": "CLI",
+    "enabled": true,
+    "available": true,
+    "configured": true,
+    "tools": [
+      "memory",
+      "session_search"
+    ]
+  }
+]

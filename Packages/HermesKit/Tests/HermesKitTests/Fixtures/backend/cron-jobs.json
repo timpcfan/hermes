@@ -1,0 +1,64 @@
+[
+  {
+    "id": "job_brief",
+    "name": "Morning briefing",
+    "prompt": "Summarise overnight news, my calendar and the weather.",
+    "skills": [],
+    "skill": null,
+    "schedule": {
+      "kind": "cron",
+      "expr": "30 7 * * *",
+      "display": "every day at 07:30"
+    },
+    "schedule_display": "every day at 07:30",
+    "repeat": {
+      "times": null,
+      "completed": 41
+    },
+    "enabled": true,
+    "state": "scheduled",
+    "paused_at": null,
+    "paused_reason": null,
+    "created_at": "2026-09-01T07:30:00+02:00",
+    "next_run_at": "2026-10-13T07:30:00+02:00",
+    "last_run_at": "2026-10-12T07:30:04.120391+02:00",
+    "last_status": "ok",
+    "last_error": null,
+    "last_delivery_error": null,
+    "last_delivery_unverified": null,
+    "last_fire_error": null,
+    "deliver": "telegram"
+  },
+  {
+    "id": "job_backup",
+    "name": "Check NAS backups",
+    "prompt": "Verify last night's backups finished and report failures.",
+    "skills": [
+      "synology"
+    ],
+    "skill": "synology",
+    "schedule": {
+      "kind": "cron",
+      "expr": "0 6 * * *",
+      "display": "0 6 * * *"
+    },
+    "schedule_display": "0 6 * * *",
+    "repeat": {
+      "times": null,
+      "completed": 12
+    },
+    "enabled": false,
+    "state": "paused",
+    "paused_at": null,
+    "paused_reason": null,
+    "created_at": "2026-09-20T10:00:00+02:00",
+    "next_run_at": null,
+    "last_run_at": "2026-10-09T06:00:01+02:00",
+    "last_status": "error",
+    "last_error": "ssh: connect to host nas.local port 22: Connection refused",
+    "last_delivery_error": null,
+    "last_delivery_unverified": null,
+    "last_fire_error": null,
+    "deliver": "local"
+  }
+]

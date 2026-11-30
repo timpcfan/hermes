@@ -6,25 +6,68 @@ import Synchronization
 /// The API key is deliberately not a property: it lives in the Keychain under
 /// ``id`` and never touches the JSON file this type is saved to.
 public struct BotConfiguration: Identifiable, Hashable, Codable, Sendable {
+    public static let currentSchemaVersion = 2
+
+    /// 1 = legacy gateway-first record (default when omitted in older files);
+    /// 2 = backend-first record.
+    public var schemaVersion: Int
     public var id: UUID
     public var name: String
-    /// Root URL of the gateway, e.g. `http://mac-mini.local:8642` or
-    /// `https://hermes.example.com/p/research` for a multiplexed profile.
-    public var baseURL: URL
+    /// Optional legacy API server URL (8642), e.g. `http://mac-mini.local:8642` or
+    /// `https://hermes.example.com/p/research`. Nil on pure-backend connections (omitted from JSON).
+    public var baseURL: URL?
     /// Name of the avatar accent colour.
     public var accent: String
     public var createdAt: Date
-    /// The `hermes serve` backend behind this gateway, for Bot Mode. Optional:
-    /// sessions work without it.
+    /// The `hermes serve` backend behind this connection. Required on new connections; optional
+    /// only for legacy-only records migrated from v1.
     public var backend: BackendLink?
     /// How the app passes an access gateway in front of this gateway and its backend; nil is none
     /// (`docs/connecting-and-voice.md` §11). Its secret is in the Keychain (`BotStore.accessSecret`).
     public var access: GatewayAccess?
+    /// Explicit Hermes profile name (e.g. migrated from `/p/<name>`). Nil means the primary profile.
+    public var profile: String?
+    /// True for records migrated from v1 or explicitly configured with API server compatibility fallback.
+    public var legacy: Bool
+
+    /// Convenience alias for `legacy`.
+    public var isLegacy: Bool {
+        get { legacy }
+        set { legacy = newValue }
+    }
+
+    /// Transport shape of this connection (derived, not persisted).
+    public enum ConnectionKind: Equatable, Sendable {
+        /// Default for new connections: backend only, zero API server (8642) traffic.
+        case backendOnly
+        /// Backend primary with legacy API server URL kept as explicit fallback.
+        case dualLegacy
+        /// Legacy API server only (no backend configured yet).
+        case legacyOnly
+    }
+
+    public var connectionKind: ConnectionKind {
+        switch (backend, baseURL) {
+        case (.some, nil): .backendOnly
+        case (.some, .some): .dualLegacy
+        case (nil, .some): .legacyOnly
+        case (nil, nil): .legacyOnly
+        }
+    }
 
     public init(
-        id: UUID = UUID(), name: String, baseURL: URL, accent: String, createdAt: Date = .now, backend: BackendLink? = nil,
-        access: GatewayAccess? = nil
+        id: UUID = UUID(),
+        name: String,
+        baseURL: URL? = nil,
+        accent: String,
+        createdAt: Date = .now,
+        backend: BackendLink? = nil,
+        access: GatewayAccess? = nil,
+        profile: String? = nil,
+        legacy: Bool? = nil,
+        schemaVersion: Int = BotConfiguration.currentSchemaVersion
     ) {
+        self.schemaVersion = schemaVersion
         self.id = id
         self.name = name
         self.baseURL = baseURL
@@ -32,19 +75,103 @@ public struct BotConfiguration: Identifiable, Hashable, Codable, Sendable {
         self.createdAt = createdAt
         self.backend = backend
         self.access = access
+        let trimmedProfile = profile?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.profile = (trimmedProfile?.isEmpty == true) ? nil : trimmedProfile
+        self.legacy = legacy ?? (baseURL != nil)
     }
 
     /// The addresses an access gateway's headers may go to: the gateway's and its backend's.
     public var accessAddresses: [URL] {
-        [baseURL] + (backend.map { [$0.url] } ?? [])
+        [baseURL, backend?.url].compactMap { $0 }
     }
 
-    /// The Hermes profile this gateway serves: the `<name>` of a multiplexed `/p/<name>` URL,
-    /// or `nil` for the main profile.
-    public var profileName: String? {
-        let parts = baseURL.path.split(separator: "/")
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion
+        case id
+        case name
+        case baseURL
+        case accent
+        case createdAt
+        case backend
+        case access
+        case profile
+        case legacy
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try container.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
+        id = try container.decode(UUID.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        baseURL = try container.decodeIfPresent(URL.self, forKey: .baseURL)
+        accent = try container.decode(String.self, forKey: .accent)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        backend = try container.decodeIfPresent(BackendLink.self, forKey: .backend)
+        access = try container.decodeIfPresent(GatewayAccess.self, forKey: .access)
+        let decodedProfile = try container.decodeIfPresent(String.self, forKey: .profile)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        profile = (decodedProfile?.isEmpty == true) ? nil : decodedProfile
+        legacy = try container.decodeIfPresent(Bool.self, forKey: .legacy) ?? (baseURL != nil)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(schemaVersion, forKey: .schemaVersion)
+        try container.encode(id, forKey: .id)
+        try container.encode(name, forKey: .name)
+        try container.encodeIfPresent(baseURL, forKey: .baseURL)
+        try container.encode(accent, forKey: .accent)
+        try container.encode(createdAt, forKey: .createdAt)
+        try container.encodeIfPresent(backend, forKey: .backend)
+        try container.encodeIfPresent(access, forKey: .access)
+        try container.encodeIfPresent(profile, forKey: .profile)
+        try container.encode(legacy, forKey: .legacy)
+    }
+
+    /// Returns a lossless v2 copy when decoded from an older schema, leaving current records untouched.
+    public func migratedToCurrentSchema() -> BotConfiguration {
+        guard schemaVersion < Self.currentSchemaVersion else { return self }
+        var upgraded = self
+        upgraded.schemaVersion = Self.currentSchemaVersion
+        upgraded.legacy = upgraded.legacy || upgraded.baseURL != nil
+        if upgraded.profile == nil, let baseURL = upgraded.baseURL {
+            upgraded.profile = Self.profileFromGatewayURL(baseURL)
+        }
+        return upgraded
+    }
+
+    /// Primary address for host checks and display: prefers the backend URL, falls back to legacy `baseURL`.
+    public var primaryURL: URL? {
+        backend?.url ?? baseURL
+    }
+
+    /// Extracts `<name>` from a multiplexed legacy `/p/<name>` gateway URL.
+    public static func profileFromGatewayURL(_ url: URL) -> String? {
+        let parts = url.path.split(separator: "/")
         guard let index = parts.firstIndex(of: "p"), parts.indices.contains(index + 1) else { return nil }
         return String(parts[index + 1])
+    }
+
+    /// The Hermes profile this connection targets: explicit `profile` first, falling back to
+    /// `/p/<name>` on a legacy gateway URL, or `nil` for the primary profile.
+    public var profileName: String? {
+        if let profile {
+            let trimmed = profile.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return trimmed }
+        }
+        return baseURL.flatMap(Self.profileFromGatewayURL)
+    }
+
+    /// Matches an existing connection by backend URL (scoped by profile) or legacy gateway URL.
+    public func matches(backendURL: URL?, gatewayURL: URL?, profile: String? = nil) -> Bool {
+        let trimmed = profile?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetProfile = (trimmed?.isEmpty == true) ? nil : trimmed
+        if let backendURL, let ownBackend = backend?.url, ownBackend == backendURL, profileName == targetProfile {
+            return true
+        }
+        if let gatewayURL, let ownGateway = baseURL, ownGateway == gatewayURL {
+            return true
+        }
+        return false
     }
 
     /// Normalises what a person types into a gateway URL.
@@ -97,16 +224,20 @@ public struct BotConfiguration: Identifiable, Hashable, Codable, Sendable {
     /// The gateway's and its backend's host names, lowercased: the only places a reply's picture
     /// loads from by itself (`WebLink.isOnGateway`).
     public var hosts: Set<String> {
-        Set([baseURL.host(), backend?.url.host()].compactMap { $0?.lowercased() })
+        Set([backend?.url.host(), baseURL?.host()].compactMap { $0?.lowercased() })
     }
 
-    /// True when requests (and the bearer key) would travel unencrypted across the internet.
+    /// True when requests (and credentials) would travel unencrypted across the internet.
     public var isInsecureOverInternet: Bool {
-        baseURL.scheme == "http" && !Self.looksLocal(baseURL.host() ?? "")
+        if let backend, backend.isInsecureOverInternet { return true }
+        guard let baseURL else { return false }
+        return baseURL.scheme == "http" && !Self.looksLocal(baseURL.host() ?? "")
     }
 
-    /// Host and port for compact display, e.g. `mac-mini.local:8642/p/research`.
+    /// Host, port and path for compact display, preferring the backend address.
     public var displayAddress: String {
+        if let backend { return backend.displayAddress }
+        guard let baseURL else { return "" }
         var text = baseURL.host() ?? baseURL.absoluteString
         if let port = baseURL.port { text += ":\(port)" }
         let path = baseURL.path(percentEncoded: false)
@@ -118,13 +249,14 @@ public struct BotConfiguration: Identifiable, Hashable, Codable, Sendable {
     /// may break after a dot or hyphen in the host or before a slash in the path, but the port
     /// stays whole, on the line with the end of the host.
     public var wrappingDisplayAddress: String {
+        guard let url = primaryURL else { return "" }
         let breakable = "\u{200B}", joiner = "\u{2060}"
-        let host = baseURL.host() ?? baseURL.absoluteString
+        let host = url.host() ?? url.absoluteString
         var text = host.replacing(".", with: "." + breakable).replacing("-", with: "-" + breakable)
-        if let port = baseURL.port {
+        if let port = url.port {
             text += joiner + (":" + String(port)).map(String.init).joined(separator: joiner)
         }
-        let path = baseURL.path(percentEncoded: false)
+        let path = url.path(percentEncoded: false)
         if !path.isEmpty, path != "/" { text += path.replacing("/", with: breakable + "/") }
         return text
     }
@@ -150,6 +282,26 @@ public struct BackendLink: Hashable, Codable, Sendable {
         self.url = url
         self.signIn = signIn
         self.username = username
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case url
+        case signIn
+        case username
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        url = try container.decode(URL.self, forKey: .url)
+        signIn = try container.decode(SignIn.self, forKey: .signIn)
+        username = try container.decodeIfPresent(String.self, forKey: .username)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(url, forKey: .url)
+        try container.encode(signIn, forKey: .signIn)
+        try container.encodeIfPresent(username, forKey: .username)
     }
 
     /// The backend's default port.
@@ -203,6 +355,8 @@ public struct BackendLink: Hashable, Codable, Sendable {
     public var displayAddress: String {
         var text = url.host() ?? url.absoluteString
         if let port = url.port { text += ":\(port)" }
+        let path = url.path(percentEncoded: false)
+        if !path.isEmpty, path != "/" { text += path }
         return text
     }
 }
@@ -320,6 +474,16 @@ public struct BotModeSave: Equatable, Sendable {
 
 /// Persists bot configurations to a JSON file and their keys to the Keychain.
 public struct BotStore: Sendable {
+    public struct LoadResult: Sendable {
+        public var bots: [BotConfiguration]
+        public var migrationWarning: String?
+
+        public init(bots: [BotConfiguration], migrationWarning: String? = nil) {
+            self.bots = bots
+            self.migrationWarning = migrationWarning
+        }
+    }
+
     public let fileURL: URL
     public let keychain: KeychainStore
     /// The client certificates proxies ask for, found by the fingerprint each Bot's access names.
@@ -327,6 +491,11 @@ public struct BotStore: Sendable {
     /// The addresses each Bot was last confirmed for, against its pin read or written then. Shared
     /// by every copy of this store.
     private let verified = Verified()
+
+    /// One-time pre-migration backup of the original v1 `bots.json`, kept alongside it.
+    public var backupFileURL: URL {
+        fileURL.deletingLastPathComponent().appending(path: "bots.v1.backup.json")
+    }
 
     public init(fileURL: URL, keychain: KeychainStore, identities: ClientIdentityStore = .keychain) {
         self.fileURL = fileURL
@@ -353,9 +522,46 @@ public struct BotStore: Sendable {
     /// yet (the Keychain before the first unlock) stays unverified: its secrets are read only once
     /// a later read finds its addresses pinned (`check`).
     public func load() throws -> [BotConfiguration] {
-        guard FileManager.default.fileExists(atPath: fileURL.path(percentEncoded: false)) else { return [] }
+        try loadWithStatus().bots
+    }
+
+    /// Loads saved Bots and runs idempotent v1 → v2 schema migration when needed.
+    ///
+    /// Migration writes `bots.v1.backup.json` once before updating `bots.json`, never overwrites an
+    /// existing backup, never touches the Keychain, and keeps every `id` intact.
+    public func loadWithStatus() throws -> LoadResult {
+        guard FileManager.default.fileExists(atPath: fileURL.path(percentEncoded: false)) else {
+            return LoadResult(bots: [])
+        }
         let data = try Data(contentsOf: fileURL)
         var bots = try JSONDecoder().decode([BotConfiguration].self, from: data)
+        var migrationWarning: String?
+
+        if bots.contains(where: { $0.schemaVersion < BotConfiguration.currentSchemaVersion }) {
+            let migrated = bots.map { $0.migratedToCurrentSchema() }
+            var backupReady = true
+            if !FileManager.default.fileExists(atPath: backupFileURL.path(percentEncoded: false)) {
+                do {
+                    try FileManager.default.createDirectory(
+                        at: backupFileURL.deletingLastPathComponent(),
+                        withIntermediateDirectories: true
+                    )
+                    try data.write(to: backupFileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                } catch {
+                    backupReady = false
+                    migrationWarning = "Couldn't back up your saved gateways before updating. Your existing settings weren't changed."
+                }
+            }
+            bots = migrated
+            if backupReady {
+                do {
+                    try write(bots)
+                } catch {
+                    migrationWarning = "Couldn't save your updated gateways (\(error.localizedDescription)). Your existing settings weren't changed."
+                }
+            }
+        }
+
         var restored = false
         for index in bots.indices {
             if case .putBack(let pinned) = examine(bots[index]) {
@@ -364,7 +570,7 @@ public struct BotStore: Sendable {
             }
         }
         if restored { try save(bots) }
-        return bots
+        return LoadResult(bots: bots, migrationWarning: migrationWarning)
     }
 
     /// Writes the list. `edited` is the Bot the person just added or changed in the app: its
@@ -403,7 +609,9 @@ public struct BotStore: Sendable {
     /// Where a Bot's key and Bot Mode sign-in may be sent: the addresses the app itself last saved
     /// for it, kept in the Keychain next to them.
     struct Destinations: Codable, Equatable, Sendable {
-        var gateway: URL
+        /// Nil on pure-backend records (omitted from JSON); kept non-nil on legacy/dual records so
+        /// older app builds still decode the pin intact.
+        var gateway: URL?
         var backend: BackendLink?
 
         init(_ bot: BotConfiguration) {
@@ -518,6 +726,14 @@ public struct BotStore: Sendable {
         try? keychain.removeValue(for: "\(bot.uuidString).access")
         try? keychain.removeValue(for: "\(bot.uuidString).access-session")
         try? keychain.removeValue(for: "\(bot.uuidString).destinations")
+    }
+
+    /// Removes only the legacy API server key (`<id>`) and re-pins `<id>.destinations`,
+    /// preserving address pinning for the Bot's backend credentials.
+    public func clearLegacyAPIKey(for bot: BotConfiguration) throws {
+        try pin(bot)
+        try keychain.removeValue(for: bot.id.uuidString)
+        verified.set(Destinations(bot), for: bot.id)
     }
 
     /// The service token's secret for the access gateway in front of `bot`, read only for the

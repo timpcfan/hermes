@@ -213,7 +213,7 @@ enum MacDebugDriver {
         guard argument.hasPrefix("gateway ") else { return "remove needs gateway <name>" }
         let name = String(argument.dropFirst("gateway ".count))
         guard let bot = app.bots.first(where: { $0.name == name }) else { return "no gateway named that" }
-        guard let host = bot.baseURL.host(), ["127.0.0.1", "localhost", "::1"].contains(host) else {
+        guard let host = bot.primaryURL?.host(), ["127.0.0.1", "localhost", "::1"].contains(host) else {
             return "refused: not a gateway on this Mac"
         }
         do {
@@ -231,7 +231,7 @@ enum MacDebugDriver {
         guard argument.hasPrefix("gateway ") else { return "stopnotifications needs gateway <name>" }
         let name = String(argument.dropFirst("gateway ".count))
         guard let bot = app.bots.first(where: { $0.name == name }) else { return "no gateway named that" }
-        guard let host = bot.baseURL.host(), ["127.0.0.1", "localhost", "::1"].contains(host) else {
+        guard let host = bot.primaryURL?.host(), ["127.0.0.1", "localhost", "::1"].contains(host) else {
             return "refused: not a gateway on this Mac"
         }
         guard let workspace = app.workspaces[bot.id] else { return "no workspace" }

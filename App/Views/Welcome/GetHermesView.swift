@@ -39,10 +39,10 @@ struct GetHermesView: View {
                     WelcomeStepRow(number: 2, title: String(localized: "Come back here"),
                                    detail: String(localized: "Hermes finds the agent running on this Mac. Connect, and you're in."))
                     WelcomeStepRow(number: 3, title: String(localized: "Or use another machine"),
-                                   detail: String(localized: "On a server, use Connect to Another Gateway with its address and API key."))
+                                   detail: String(localized: "On a server, start hermes serve and use Connect to Another Gateway with its backend address."))
                     #else
                     WelcomeStepRow(number: 2, title: String(localized: "Show a pairing code"),
-                                   detail: String(localized: "In Hermes for Mac: Settings → Pair a Device. On a server, use Set Up Manually with its address and API key."))
+                                   detail: String(localized: "In Hermes for Mac: Settings → Pair a Device. On a server, use Set Up Manually with its backend address."))
                     WelcomeStepRow(number: 3, title: String(localized: "Scan it here"),
                                    detail: String(localized: "Your chats, Bots and tasks show up on this \(deviceName)."))
                     #endif

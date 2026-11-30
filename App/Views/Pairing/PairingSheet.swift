@@ -34,7 +34,7 @@ struct PairingSheet: View {
                     if let link = content.link, let matrix = content.matrix {
                         header(instructions: true)
                             .padding(.bottom, 24)
-                        code(matrix)
+                        code(matrix, link: link)
                         details(link, localBackend: content.localBackend)
                             .padding(.top, 22)
                     } else {
@@ -113,7 +113,7 @@ struct PairingSheet: View {
         }
     }
 
-    private func code(_ matrix: QRMatrix) -> some View {
+    private func code(_ matrix: QRMatrix, link: PairingLink) -> some View {
         ZStack {
             Color.white
             PairingCodeView(matrix: matrix)
@@ -137,7 +137,7 @@ struct PairingSheet: View {
                 }
                 .glassButton()
                 .environment(\.colorScheme, .light)
-                .accessibilityHint("The code holds your API key. Show it when you're ready to scan.")
+                .accessibilityHint(codeAccessibilityHint(for: link))
                 .transition(reduceMotion ? .opacity : .scale(scale: 0.85).combined(with: .opacity))
             }
         }
@@ -145,6 +145,16 @@ struct PairingSheet: View {
         .scaleEffect(appeared ? 1 : 0.92)
         .opacity(appeared ? 1 : 0)
         .sensoryFeedback(.impact(weight: .light), trigger: isRevealed)
+    }
+
+    private func codeAccessibilityHint(for link: PairingLink) -> LocalizedStringKey {
+        if link.isBackendOnly {
+            if link.backendToken != nil {
+                return "The code holds your backend address and session token. Show it when you're ready to scan."
+            }
+            return "The code holds your backend address. Show it when you're ready to scan."
+        }
+        return "The code holds your API key. Show it when you're ready to scan."
     }
 
     private func showCode() {
@@ -157,6 +167,20 @@ struct PairingSheet: View {
         focusesCode = true
     }
 
+    private func displayAddress(for link: PairingLink, bot: BotConfiguration) -> String {
+        if link.isBackendOnly, let backend = link.backend {
+            return backend.displayAddress
+        }
+        if let gateway = link.gateway {
+            var text = gateway.host() ?? gateway.absoluteString
+            if let port = gateway.port { text += ":\(port)" }
+            let path = gateway.path(percentEncoded: false)
+            if !path.isEmpty, path != "/" { text += path }
+            return text
+        }
+        return bot.displayAddress
+    }
+
     private func details(_ link: PairingLink, localBackend: BackendLink?) -> some View {
         VStack(spacing: 10) {
             if let bot {
@@ -166,7 +190,7 @@ struct PairingSheet: View {
                         Text(bot.name)
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(Theme.primaryText)
-                        Text(bot.displayAddress)
+                        Text(displayAddress(for: link, bot: bot))
                             .font(.caption)
                             .foregroundStyle(Theme.secondaryText)
                             .lineLimit(1)
@@ -174,23 +198,47 @@ struct PairingSheet: View {
                     }
                 }
             }
-            if link.backend != nil {
-                Label(link.backend?.signIn == .password ? "Bot Mode included · asks for the password" : "Bot Mode included", systemImage: "face.smiling")
-                    .font(.caption)
-                    .foregroundStyle(Theme.secondaryText)
-            } else if let localBackend {
-                Label("Bot Mode stays on this device: its backend (\(localBackend.displayAddress)) is a local address.", systemImage: "face.dashed")
+            if link.isBackendOnly {
+                if link.backend?.signIn == .password {
+                    Label("Backend connection · asks for the password", systemImage: "face.smiling")
+                        .font(.caption)
+                        .foregroundStyle(Theme.secondaryText)
+                } else if link.backendToken != nil {
+                    Label("Backend connection · includes session token", systemImage: "face.smiling")
+                        .font(.caption)
+                        .foregroundStyle(Theme.secondaryText)
+                } else {
+                    Label("Backend connection", systemImage: "face.smiling")
+                        .font(.caption)
+                        .foregroundStyle(Theme.secondaryText)
+                }
+                Text(link.backend?.signIn == .password
+                    ? "Your password isn't in this code. The new device will ask for it when connecting."
+                    : "Anyone who scans this code can connect to your Hermes. Show it only to devices you own.")
                     .font(.caption)
                     .foregroundStyle(Theme.secondaryText)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 4)
+            } else {
+                if link.backend != nil {
+                    Label(link.backend?.signIn == .password ? "Bot Mode included · asks for the password" : "Bot Mode included", systemImage: "face.smiling")
+                        .font(.caption)
+                        .foregroundStyle(Theme.secondaryText)
+                } else if let localBackend {
+                    Label("Bot Mode stays on this device: its backend (\(localBackend.displayAddress)) is a local address.", systemImage: "face.dashed")
+                        .font(.caption)
+                        .foregroundStyle(Theme.secondaryText)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Text("Anyone who scans this code can use your Hermes. Show it only to devices you own.")
+                    .font(.caption)
+                    .foregroundStyle(Theme.secondaryText)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 4)
             }
-            Text("Anyone who scans this code can use your Hermes. Show it only to devices you own.")
-                .font(.caption)
-                .foregroundStyle(Theme.secondaryText)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 4)
         }
     }
 
