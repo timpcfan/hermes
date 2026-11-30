@@ -207,7 +207,11 @@ code field. The Mac reads the pasteboard when asked.
   beside the sidebar collapse button, outside the unified window toolbar. The sidebar footer
   (`SidebarFooter`) is one evenly distributed row of four icon-only buttons — Tasks, Skills, Stats
   and Settings — shown in both Chats and Bots modes (on iPad the icons scale with Dynamic Type up
-  to a cap so all four fit a 240 pt column). `ConnectionStatusLabel`, `ConnectionStatusPlacement`
+  to a cap so all four fit a 240 pt column). Tasks, Skills and Stats each open in a window sheet
+  (`WindowSheet.tasks`, `.skills`, `.monitoring`) without changing the selected chat; every other
+  Tasks/Skills entry (View menu ⇧⌘1/⇧⌘2, Quick Open, skill chips, Setup's Morning Briefing, push
+  notifications, `-HERMES_OPEN`) routes to the same sheet on iPad and Mac, while compact iPhone
+  keeps its navigation stack unchanged. `ConnectionStatusLabel`, `ConnectionStatusPlacement`
   and the `navStatusRow` frames remain only for the compact iOS path.
 - Not built yet: the toolbar shrinking while scrolling (frame `chatReplyMinimized`).
 - iPad and Mac show one `NavigationSplitView` (`MainView` in `RootView`; balanced, sidebar
@@ -285,7 +289,7 @@ Mac is the window's unified toolbar.
 | Mark All as Read | At the end of the Unread list | In `SidebarModeMenu`, and at the end of the Unread list | In `SidebarModeMenu`, and at the end of the Unread list | `inboxFilterMenu` | `SidebarModeMenuContent`; `InboxFilterMenuContent` (compact iOS); `SidebarView.sessionSections` |
 | Search chats | The round button on the Chat tab opens a search page with the sidebar's chips (All, Chats, Bots, Tasks); picking a result opens it and closes the page | The sidebar's search field, the same chips | The source list's field, ⌥⌘F, the same chips | `navSearch`, `macSearch` | `IOSChatList.header`, `IOSSearchPage`; `SearchField`; `SearchResultsSection`, `SearchChips`, `SearchPlaceLine` |
 | Quick Open | ⌘K with a hardware keyboard only | ⌘K | ⌘K palette, File menu | `macSearch` | `HermesCommands` (unchanged) |
-| Tasks, Skills | Settings → Hermes on <bot>, after Apps and Tools, with their counts; push | Icon buttons in the four-icon sidebar footer (both modes), and the same Settings rows with their counts | Icon buttons in the four-icon source list footer (both modes); ⇧⌘1, ⇧⌘2, View menu | `navChats` | `SkillsSettingsRow`, `TasksSettingsRow` (`SettingsView`), `HermesPageSummary`; `SidebarFooter` |
+| Tasks, Skills | Settings → Hermes on <bot>, after Apps and Tools, with their counts; push | Icon buttons in the four-icon sidebar footer (both modes), opening `WindowSheet.tasks` / `.skills` page sheets without leaving the open chat (same for Quick Open, chips, setup, push); Settings rows also keep their counts | Icon buttons in the four-icon source list footer (both modes), ⇧⌘1, ⇧⌘2, View menu, opening `WindowSheet.tasks` / `.skills` sheets without leaving the open chat (same for Quick Open, chips, setup, push) | `navChats` | `WindowSheet.tasks`, `WindowSheet.skills`, `RootView.sheetContent`, `BotWorkspace.pendingPanel`, `SkillsSettingsRow`, `TasksSettingsRow` (`SettingsView`), `HermesPageSummary`; `SidebarFooter` |
 | Projects, Board | Removed in this fork (`docs/projects.md`) | Removed | Removed | – | – |
 | Bots roster, groups, All Bots | The Bots root: All Bots pushes the grid, then the roster | Sidebar rows | Source list rows | `navBots`, `macSidebarBots` | `BotRosterSections` |
 | Pinned chats | Pinned at the top of the inbox; a pinned chat that runs moves to Working with its pin | The same | The same | `navChats` | `InboxSections.partition` |

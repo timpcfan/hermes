@@ -923,7 +923,9 @@ result or a link opens the same chat here as there.
   they say "Loading…" or "Not connected", as Apps and Tools does, or the page's own "Couldn't list
   skills" / "Couldn't load tasks"; nothing polls. The iPad's Settings sidebar shows the same counts.
   The sidebar's old Tasks, Skills and All Bots rows, the gateway switcher and the Chats/Bots switch
-  do not appear in this layout.
+  do not appear in this layout. On iPad (regular width) and Mac, the four-icon `SidebarFooter`
+  buttons for Tasks, Skills and Stats open those screens in window sheets (`WindowSheet.tasks`,
+  `.skills`, `.monitoring`) without changing the open chat; compact iPhone keeps its pushed stack.
 - **The mock**: `backend.py --inbox-gtd --inbox-demo --cross-profile` seeds all four states
   (Working's cycle, the approval that waits, the finished rows, and "Nightly log rotation", whose
   failed turn is unread so its row says Failed), the profiles' faces and projects, and the settled

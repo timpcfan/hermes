@@ -2,8 +2,9 @@
 
 Both are Hermes **cron jobs**: a prompt Hermes runs on a schedule, each run in a chat of its own.
 
-- **Tasks** (Tasks in the sidebar, ⇧⌘1) are the gateway's jobs, read and changed over the API
-  server.
+- **Tasks** (Tasks button in the sidebar footer on iPad and Mac, ⇧⌘1, or Settings → Hermes on <bot> on iPhone) are the gateway's jobs, read and changed over the API
+  server. On iPad (regular width) and Mac, Tasks opens in a sheet (`WindowSheet.tasks`) over the
+  window without changing the selected chat; iPhone keeps it in its navigation stack.
 - **Routines** belong to a Bot: jobs created in the Bot's profile, usually posting their results
   into its Bot Chat. They need Bot Mode and go over the backend's socket.
 
@@ -117,7 +118,7 @@ it was made" for `origin`, else the target's platform name.
 - Delete asks first, from swipe, both menus and VoiceOver's actions; Cancel leaves the task.
 - At the largest accessibility text size the rows drop the icon tile and wrap, the detail's labels
   sit above their values, and Pause and Run Now stack full width.
-- On the Mac, ⌘N opens New Task while Tasks is showing (File → New Task); Return in New Task
+- On the Mac, ⌘N opens New Task while the Tasks sheet is showing (File → New Task); Return in New Task
   creates the task and Escape cancels it.
 - A Bot's Routines → Past runs (mock backend: Research Buddy) lists the digest, the MLX watch and the failed
   reading list newest first, with no empty run and no chevron; tapping the digest expands its whole
@@ -125,30 +126,36 @@ it was made" for `origin`, else the target's platform name.
 
 ## 4. iPad and Mac
 
+On iPad (regular width) and Mac, every entry to Tasks (the sidebar footer button, View → Tasks /
+⇧⌘1, Quick Open, Setup's Morning Briefing card, and a task push notification) opens `TasksView`
+inside a `NavigationStack` sheet (`WindowSheet.tasks`, page-sized on iPad and 800–860 × 560–700 pt
+on Mac) with a Close button, leaving the selected chat untouched underneath. A window restored from
+an older build's `SceneStorage("window.selection")` of `tasks` opens the sheet and clears the stored
+selection.
+
 - **iPad** (regular width, `ipadTasks`): the task list (`Tasks.taskRow` with its status tags)
   beside the selected task's detail: prompt, schedule (runs, next run or Paused, where results
   go, and the model when the task names one), skills, last error, then recent runs
   (`Tasks.runRow`, `runRowFailed`, `runRowRunning`: when, how long, and what it said or why it
   failed). Pause and Run Now float in a bottom glass bar over the scroll-edge fade. + adds a task
-  and sits over the list, after the sidebar button; the … menu deletes the selected one. With the
-  sidebar hidden (portrait), the sidebar button sits top left, as in a chat, and the page's
-  actions top right.
-- The list takes half the room, between 240 and 360 pt, so the detail keeps its share in a narrow
-  window (the iPad with its sidebar beside it). The rows select; they have no chevron.
-- **Mac** (`macTasks`): the list, 340 pt wide (down to 240 pt in a narrow window, so the detail
+  in the sheet's leading toolbar beside Close; the … menu at the trailing end deletes the selected
+  one.
+- The list takes half the room, between 240 and 360 pt, so the detail keeps its share inside the
+  sheet. The rows select; they have no chevron.
+- **Mac** (`macTasks`): the list, 340 pt wide (down to 240 pt in a narrow sheet, so the detail
   keeps its share), beside the detail. Rows select, light up under the
-  pointer, and have no chevron. + (New Task, ⌘N) leads the toolbar, with no tasks too (loading,
+  pointer, and have no chevron. + (New Task, ⌘N) leads the sheet bar, with no tasks too (loading,
   empty or not loaded, `macTasksEmpty`); Pause (or Resume), Run Now
-  (the default button, Return) and the … menu (New Task…, Delete Task) follow it at the trailing
-  end. New Task (`macNewTask`) is a form with its labels on the left, Name, Prompt and Schedule
-  with its presets, Cancel and Create (Return) at the bottom, 460 to 520 pt wide and as tall as
-  what it holds.
+  (the default button, Return), the … menu (New Task…, Delete Task) and Close sit in the bar. New
+  Task (`macNewTask`) opens as a modal sub-sheet over Tasks: a form with its labels on the left,
+  Name, Prompt and Schedule with its presets, Cancel and Create (Return) at the bottom, 460 to
+  520 pt wide and as tall as what it holds.
 - On the Mac the first read draws the split already: skeleton rows in the list, the detail empty
   beside it (`macTasksLoading`).
 - Each row has a menu (right-click, or touch and hold): Run Now, Pause or Resume, Delete. VoiceOver
   offers the same as actions on the row.
-- A run row opens that run's chat. Runs without a chat can't be opened. Runs that said nothing
-  aren't listed (§5).
+- A run row opens that run's chat and dismisses the Tasks sheet. Runs without a chat can't be
+  opened. Runs that said nothing aren't listed (§5).
 - The selected task is restored per window (`SceneStorage("tasks.selected")`).
 - Calls are the same as §1.
 
