@@ -95,38 +95,6 @@ struct InboxFilterButton: View {
     }
 }
 
-/// "Filtered: No Telegram · Unread ✕" at the top of a filtered inbox: what it leaves out, and a
-/// tap back to everything (`docs/inbox.md` §5).
-struct FilteredLine: View {
-    @Bindable var workspace: BotWorkspace
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "line.3.horizontal.decrease.circle.fill")
-                .foregroundStyle(Theme.tertiaryText)
-                .accessibilityHidden(true)
-            Text("Filtered: \(workspace.inboxScope.summary)")
-                .foregroundStyle(Theme.secondaryText)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Spacer(minLength: 4)
-            Button {
-                withAnimation(Theme.snappy) { workspace.inboxScope = .standard }
-            } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .foregroundStyle(Theme.tertiaryText)
-                    .frame(minWidth: 24, minHeight: 24)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Show Everything")
-        }
-        .font(.footnote)
-        .padding(.vertical, 6)
-        .modifier(SidebarRowInsets())
-    }
-}
-
 /// A filter with nothing in it (`caughtUp`), centred in the free space: Unread or Needs You with no
 /// chat in that state, or sources that hold no chat (`docs/inbox.md` §5).
 struct CaughtUpState: View {
