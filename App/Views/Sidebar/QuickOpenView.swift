@@ -426,11 +426,19 @@ struct QuickOpenView: View {
             }
             dismiss()
         case .tasks:
-            workspace.selection = .tasks
-            dismiss()
+            if router?.usesPanelSheets == true {
+                router?.sheet = .tasks
+            } else {
+                workspace.selection = .tasks
+                dismiss()
+            }
         case .skills:
-            workspace.selection = .skills
-            dismiss()
+            if router?.usesPanelSheets == true {
+                router?.sheet = .skills
+            } else {
+                workspace.selection = .skills
+                dismiss()
+            }
         case .pairDevice:
             router?.sheet = .pairing(workspace.id)
         case .settings:

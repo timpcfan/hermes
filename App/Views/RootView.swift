@@ -48,14 +48,14 @@ struct RootView: View {
                         if let session = app.takeLaunchSession() {
                             workspace.openAtLaunch(.session(session))
                         }
-                        // `-HERMES_OPEN tasks|skills|bot:<name>` opens a page (screenshots).
+                        // `-HERMES_OPEN tasks|skills|learned|bot:<name>` opens a page (screenshots).
                         switch UserDefaults.standard.string(forKey: "HERMES_OPEN") {
-                        case "tasks": workspace.selection = .tasks
-                        case "skills": workspace.selection = .skills
+                        case "tasks": workspace.openPanel(.tasks)
+                        case "skills": workspace.openPanel(.skills)
                         case "learned":
                             // With `-HERMES_LEARNED map|tidying|skill:<id>|select:<id>`.
-                            workspace.selection = .skills
                             workspace.showsLearned = true
+                            workspace.openPanel(.skills)
                         case "bots":
                             workspace.sidebarMode = .bots
                             workspace.selection = nil
@@ -287,6 +287,38 @@ struct RootView: View {
                     #else
                     .presentationDetents([.large])
                     #endif
+            }
+        case .tasks:
+            if let workspace = windowWorkspace {
+                NavigationStack {
+                    TasksView(workspace: workspace)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button(role: .close) { router.sheet = nil }
+                            }
+                        }
+                }
+                #if os(macOS)
+                .frame(minWidth: 800, idealWidth: 860, minHeight: 560, idealHeight: 700)
+                #else
+                .presentationSizing(.page)
+                #endif
+            }
+        case .skills:
+            if let workspace = windowWorkspace {
+                NavigationStack {
+                    SkillsView(workspace: workspace)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button(role: .close) { router.sheet = nil }
+                            }
+                        }
+                }
+                #if os(macOS)
+                .frame(minWidth: 840, idealWidth: 900, minHeight: 580, idealHeight: 720)
+                #else
+                .presentationSizing(.page)
+                #endif
             }
         case .monitoring:
             MonitoringView(model: app.monitoring, allowsDismiss: true)
@@ -754,10 +786,83 @@ struct MainView: View {
                 FrameMonitor.shared.mark("selection changed")
                 #endif
             }
+            #if os(iOS)
+            .onChange(of: horizontalSizeClass, initial: true) { _, sizeClass in
+                let usesSheets = sizeClass != .compact
+                router?.usesPanelSheets = usesSheets
+                if usesSheets { promotePanelSelectionIfNeeded() }
+            }
+            #endif
+            .onChange(of: workspace.pendingPanel, initial: true) { _, request in
+                guard let request else { return }
+                workspace.pendingPanel = nil
+                presentPanel(request.panel)
+            }
     }
+
+    private var usesPanelSheets: Bool {
+        #if os(macOS)
+        true
+        #else
+        horizontalSizeClass != .compact
+        #endif
+    }
+
+    private func presentPanel(_ panel: BotWorkspace.PendingPanel) {
+        if usesPanelSheets {
+            #if os(macOS)
+            router?.showsSearchPalette = false
+            #endif
+            switch panel {
+            case .tasks: router?.sheet = .tasks
+            case .skills: router?.sheet = .skills
+            }
+        } else {
+            if panel == .skills, workspace.showsLearned { workspace.sidebarMode = .chats }
+            switch panel {
+            case .tasks: workspace.selection = .tasks
+            case .skills: workspace.selection = .skills
+            }
+        }
+    }
+
+    #if os(iOS)
+    /// An iPad window widened from compact to regular while showing Tasks or Skills promotes it
+    /// to its sheet so the main column stays on a chat.
+    private func promotePanelSelectionIfNeeded() {
+        switch workspace.selection {
+        case .tasks?:
+            workspace.selection = nil
+            storedSelection = nil
+            router?.sheet = .tasks
+        case .skills?:
+            workspace.selection = nil
+            storedSelection = nil
+            router?.sheet = .skills
+        default:
+            break
+        }
+    }
+    #endif
 
     private func reopen(_ stored: String) {
         guard let item = SidebarItem(storedValue: stored), !item.isProjectScreen else { return }
+        if usesPanelSheets {
+            switch item {
+            case .tasks:
+                storedSelection = nil
+                if workspace.selection == .tasks { workspace.selection = nil }
+                router?.sheet = .tasks
+                return
+            case .skills:
+                storedSelection = nil
+                if workspace.selection == .skills { workspace.selection = nil }
+                router?.sheet = .skills
+                return
+            default:
+                break
+            }
+        }
         workspace.openAtLaunch(item, pushed: !(horizontalSizeClass == .compact && storedOnList))
     }
 
