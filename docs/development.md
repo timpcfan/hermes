@@ -1100,19 +1100,14 @@ of the chats window's toolbar items show. Capture with
 tabs' width too narrow, to watch the toolbar check widen it. `-HERMES_LAUNCH_AGENTS_DIR <folder>`
 points Run at Full Priority (Setup → Priority) at a stand-in LaunchAgents folder and only logs its
 `launchctl` calls (`HERMES_LAUNCHCTL …`); the mock's `throttled-here` and `priority-here` states
-use `build/mock-launch-agents`. The main window's bars (the sidebar's footer, the composer) don't
-draw in an off-Space capture, so `-HERMES_GALLERY priority` shows the footer with its priority
-notice (at the sidebar's narrowest and usual widths, and with large text where SwiftUI scales it)
-and the update's result for the connected gateway; `priority:update` updates Hermes first, and
-`priority:update:fix` then runs Run at Full Priority (docs/setup.md §4.17). With `priority-here`,
-`priority:update` shows the app putting the gateway back at full priority by itself, and
-`priority:restart` does the same after Plugins' Restart Gateway (the mock's plist in
-`build/mock-launch-agents` says Interactive again; pointed at another folder, it stays without).
-`priority:states` draws each of the Mac line's states (`macPriorityNotice`, its next start,
-restarting and restored variants, and the connection alone) at the same widths and sizes from
-sample reads, with no Bot Mode. `-appearance light` or `dark` picks the gallery's look,
-`-HERMES_GALLERY_LOOK light+contrast` or `dark+contrast` adds Increase Contrast, and
-`+reducemotion` (`light+reducemotion`) Reduce Motion, which holds the restarting spinner still.
+use `build/mock-launch-agents`. `-HERMES_GALLERY priority` shows the update's result for the
+connected gateway; `priority:update` updates Hermes first, and `priority:update:fix` then runs Run
+at Full Priority (docs/setup.md §4.17). With `priority-here`, `priority:update` shows the app
+putting the gateway back at full priority by itself, and `priority:restart` does the same after
+Plugins' Restart Gateway (the mock's plist in `build/mock-launch-agents` says Interactive again;
+pointed at another folder, it stays without). `-appearance light` or `dark` picks the gallery's
+look, `-HERMES_GALLERY_LOOK light+contrast` or `dark+contrast` adds Increase Contrast, and
+`+reducemotion` (`light+reducemotion`) Reduce Motion.
 
 A Mac window that isn't on screen (the screen locked, another Space, behind other windows) lays
 out differently: AppKit solves its split view's constraints from each column's minimum size, and a

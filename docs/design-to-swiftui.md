@@ -288,7 +288,7 @@ Mac is the window's unified toolbar.
 | Empty, loading, sign-in, offline states | Centered in the root list | The sidebar | The source list | `drawerEmpty`, `drawerNoResults`, `drawerBots*` states | `SidebarState`, `CaughtUpState`, `SearchEmptyState` |
 | Setup states | Settings from the root | Unchanged | Unchanged | `docs/setup.md` | `SetupStatus` (unchanged) |
 | Plugin suggestions | Get Started and Settings → Plugins | Unchanged | Unchanged | `pluginsAsk` | Unchanged |
-| Mac background priority notice | Not on iPhone | Not on iPad | Source list footer | `macPriorityNotice` | `SidebarFooter` |
+| Mac background priority notice | Not on iPhone | Not on iPad | Removed from the sidebar footer; remains in Settings → Setup → Priority and update/restart job results (`docs/setup.md` §4.17) | `macPriorityNotice` (removed from sidebar) | `PriorityResetView`, `PriorityRestoreView` (`PriorityNoticeViews`) |
 | Move between chats | Back, then another row | Sidebar rows; the same keys as the Mac with a keyboard | Chat menu: Jump to Latest, Next and Previous Unread Chat, Mark as Read, Next and Previous Conversation | `macNavMenuChat` | `HermesCommands` (unchanged) |
 
 Where the running app differs from the design files, as the code shows it (to check against the
