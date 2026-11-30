@@ -604,27 +604,13 @@ merged); until it's in, the app puts it back only after its own runs.
   gateway job): "Updating resets Hermes to background priority on <gateway>. The app offers to
   restore it when it's done.", or on this Mac at full priority "…on this Mac. The app puts it back
   when it's done." (`GatewaySetup.updateConfirmation`).
-- **Beside Settings, on the Mac** (`macPriorityNotice`): while the gateway runs throttled (or will
-  from its next start) and Bot Mode is online, one line in the sidebar's footer, above the
-  connection and Settings: the warning glyph, "Background priority" ("Priority drops at next
-  start", `macPriorityNoticeNextStart`), Fix… (ink) and × (Not Now). The words and glyph are
-  `.subheadline` (11 pt on macOS), × is `.caption2.bold()` in a 20 pt square that brightens under
-  the pointer, and all of it grows with the text size. It never wraps: the words truncate and
-  Fix… and × never do, so it can't change the window's layout at any sidebar width or text size.
-  The words' help is the headline, what it means and the cause ("Hermes runs at background
-  priority. When <gateway> is busy, Hermes answers late or not at all. Hermes Agent writes its
-  plist without it on every restart and update; the fix is hermes-agent pull request 72211.");
-  VoiceOver reads the headline, then what it means. Fix…'s help is "Run at Full Priority…" on
-  this Mac, where it asks first (`macPriorityConfirm`), and "Show the steps in Settings → Setup"
-  for another, where it opens them; ×'s is "Not Now". While Run at Full Priority restarts
-  Hermes's services, the line is the `Spinner` (after 0.5 s; still with Reduce Motion) and
-  "Restarting Hermes's services", which VoiceOver announces (`macPriorityNoticeRestarting`).
-  When it worked, the line says "Put Hermes back at full priority, as it was" with a green check
-  for 4 s, then goes (`macPriorityNoticeRestored`); where it truncates, its help is the sentence.
-  Not Now puts it away on this Mac until a read sees the gateway at full priority again, so it
-  comes back only after something resets it, never on a timer. The Mac reads `/app-push host`
-  when Bot Mode connects (at most hourly), so the line doesn't wait for Settings. The iPhone and
-  iPad keep it to Setup and the job results: they can't fix it.
+- **Sidebar footer (removed in this fork):** the Mac sidebar no longer displays the background
+  priority notice line (`macPriorityNotice` / `MacPriorityNotice` / `MacPriorityPutBack` were
+  removed from `SidebarFooter`). Priority status, Run at Full Priority… (on this Mac), and the
+  Terminal steps (for another Mac) remain in Settings → Setup → Priority and on update/restart job
+  results (`PriorityResetView`, `PriorityRestoreView`). The Mac still reads `/app-push host` when
+  Bot Mode connects (at most hourly) so post-update and post-restart restoration has the pre-run
+  state without waiting for Settings.
 
 ### 4.18 Bot-to-Bot replies
 

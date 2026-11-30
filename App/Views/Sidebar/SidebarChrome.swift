@@ -228,10 +228,6 @@ struct SidebarSectionTitle: View {
 /// On iPhone the list's subtitle and its gear say the same.
 struct SidebarFooter: View {
     let workspace: BotWorkspace
-    #if os(macOS) && DEBUG
-    /// The priority gallery draws each of the line's states without Bot Mode.
-    var galleryPriorityLine: MacPriorityLine?
-    #endif
 
     @Environment(WindowRouter.self) private var router: WindowRouter?
     #if os(macOS)
@@ -245,37 +241,13 @@ struct SidebarFooter: View {
     #endif
 
     var body: some View {
-        VStack(spacing: 0) {
-            #if os(macOS)
-            // Hermes at background priority on its Mac: one line above the connection
-            // (`docs/setup.md` §4.17).
-            switch priorityLine {
-            case .notice(let notice, let isRestarting):
-                MacPriorityNotice(setup: workspace.setup, notice: notice, isRestarting: isRestarting)
-            case .restored:
-                MacPriorityPutBack()
-                    .transition(.opacity)
-            case nil:
-                EmptyView()
+        row
+            .overlay(alignment: .top) {
+                Rectangle()
+                    .fill(Theme.hairline)
+                    .frame(height: 0.5)
             }
-            #endif
-            row
-        }
-        .overlay(alignment: .top) {
-            Rectangle()
-                .fill(Theme.hairline)
-                .frame(height: 0.5)
-        }
     }
-
-    #if os(macOS)
-    private var priorityLine: MacPriorityLine? {
-        #if DEBUG
-        if let galleryPriorityLine { return galleryPriorityLine }
-        #endif
-        return MacPriorityLine(workspace.setup)
-    }
-    #endif
 
     @ViewBuilder
     private var row: some View {
