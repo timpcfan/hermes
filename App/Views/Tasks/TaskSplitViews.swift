@@ -222,6 +222,7 @@ struct TaskDetailPane: View {
     /// been where iPad and Mac say where results go and the model (`taskDetail`).
     var isPushed = false
 
+    @Environment(WindowRouter.self) private var router: WindowRouter?
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .footnote) private var skillTile: CGFloat = 28
     @State private var runs: [CronRun]?
@@ -275,6 +276,7 @@ struct TaskDetailPane: View {
             TaskRunsSection(runs: runs, failed: runsFailed, isConnected: workspace.roster?.isConnected == true,
                             total: current.runsCounted, runningSince: current.runningSince) { run in
                 TaskRuns.open(run, of: current, in: workspace)
+                if case .tasks = router?.sheet { router?.sheet = nil }
             }
             if isPushed, model.isAdding(current) {
                 Section {

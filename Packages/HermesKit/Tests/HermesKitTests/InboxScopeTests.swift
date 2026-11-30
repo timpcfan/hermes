@@ -100,4 +100,48 @@ struct InboxScopeTests {
         narrowed.needsYouOnly = true
         #expect(narrowed.sourceChanges == [.unread, .needsYou])
     }
+
+    @Test func sourceLabelPartsNameWhatNarrowsTheList() {
+        #expect(InboxScope.standard.sourceLabelParts == [.all])
+
+        // Profile and empty chats don't affect the Sources pill's words.
+        var unrelated = InboxScope.standard
+        unrelated.profile = "scout"
+        unrelated.hidesEmpty = false
+        #expect(unrelated.sourceLabelParts == [.all])
+
+        // Turning Scheduled on keeps all non-standard groups shown.
+        var withScheduled = InboxScope.standard
+        withScheduled.set(.scheduled, shown: true)
+        #expect(withScheduled.sourceLabelParts == [.all])
+
+        // Dropping one source off the standard names it rather than counting the rest.
+        var noTelegram = InboxScope.standard
+        noTelegram.set(.telegram, shown: false)
+        #expect(noTelegram.sourceLabelParts == [.except(.telegram)])
+
+        // Dropping two sources counts the remaining visible ones, Scheduled included when shown.
+        var twoHidden = InboxScope.standard
+        twoHidden.set(.telegram, shown: false)
+        twoHidden.set(.discord, shown: false)
+        #expect(twoHidden.sourceLabelParts == [.count(InboxSourceGroup.allCases.count - 3)])
+        twoHidden.set(.scheduled, shown: true)
+        #expect(twoHidden.sourceLabelParts == [.count(InboxSourceGroup.allCases.count - 2)])
+
+        // Unread and Needs You lead, replacing "All sources" when no source is dropped.
+        var unreadOnly = InboxScope.standard
+        unreadOnly.unreadOnly = true
+        #expect(unreadOnly.sourceLabelParts == [.unread])
+
+        unreadOnly.needsYouOnly = true
+        #expect(unreadOnly.sourceLabelParts == [.unread, .needsYou])
+
+        unreadOnly.set(.telegram, shown: false)
+        #expect(unreadOnly.sourceLabelParts == [.unread, .needsYou, .except(.telegram)])
+
+        // Hiding every source still reports zero cleanly.
+        var noneShown = InboxScope.standard
+        noneShown.hiddenSources = Set(InboxSourceGroup.allCases)
+        #expect(noneShown.sourceLabelParts == [.count(0)])
+    }
 }

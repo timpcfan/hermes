@@ -348,6 +348,24 @@ final class BotWorkspace: Identifiable {
     var pendingLearnedRoute: LearnedRoute?
     /// Skills opens filtered to this skill (Show Skill on a skill chip).
     var pendingSkillQuery: String?
+    /// Tasks or Skills requested from model code, a notification, a chip or setup.
+    enum PendingPanel: Equatable {
+        case tasks
+        case skills
+    }
+
+    struct PanelRequest: Equatable {
+        var panel: PendingPanel
+        var id = UUID()
+    }
+
+    /// Consumed by `MainView`: opens a sheet on iPad and Mac without changing the selected chat,
+    /// or selects the destination in the compact iPhone tab stack.
+    var pendingPanel: PanelRequest?
+
+    func openPanel(_ panel: PendingPanel) {
+        pendingPanel = PanelRequest(panel: panel)
+    }
     /// A gateway file opened from its pill.
     var openedFile: GatewayFile?
     /// Bot Mode, when this gateway has a Hermes backend linked.
@@ -391,11 +409,10 @@ final class BotWorkspace: Identifiable {
     /// Opens What Hermes Learned (a notification after a tidy): Skills → Learned, on `route`, for
     /// a Bot's skills when it names one.
     func openLearned(_ route: LearnedRoute?, bot: String?) {
-        sidebarMode = .chats
-        selection = .skills
         showsLearned = true
         learnedScope = bot.map { .bot($0) } ?? .hermes
         pendingLearnedRoute = route
+        openPanel(.skills)
     }
 
     /// The Skills page's list, kept while the app runs so Skills opens on it at once.

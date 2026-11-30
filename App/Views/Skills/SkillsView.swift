@@ -42,7 +42,10 @@ struct SkillsView: View {
         Group {
             #if os(macOS)
             if workspace.showsLearned {
-                LearnedHost(workspace: workspace, scope: workspace.learnedScope, embedded: true) { workspace.showsLearned = false }
+                LearnedHost(workspace: workspace, scope: workspace.learnedScope, embedded: true) {
+                    workspace.showsLearned = false
+                    if case .skills = router?.sheet { router?.sheet = nil }
+                }
                     .id(workspace.learnedScope)
                     .id(workspace.id)
             } else {
@@ -76,7 +79,10 @@ struct SkillsView: View {
         }
         #if os(iOS)
         .navigationDestination(isPresented: Binding(get: { workspace.showsLearned }, set: { workspace.showsLearned = $0 })) {
-            LearnedHost(workspace: workspace, scope: workspace.learnedScope) { workspace.showsLearned = false }
+            LearnedHost(workspace: workspace, scope: workspace.learnedScope) {
+                workspace.showsLearned = false
+                if case .skills = router?.sheet { router?.sheet = nil }
+            }
                 .id(workspace.learnedScope)
         }
         #endif
@@ -179,7 +185,10 @@ struct SkillsView: View {
                         .accessibilityAddTraits(.isHeader)
                     LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
                         ForEach(group.skills) { skill in
-                            SkillCard(skill: skill) { workspace.use(skill) }
+                            SkillCard(skill: skill) {
+                                workspace.use(skill)
+                                if case .skills = router?.sheet { router?.sheet = nil }
+                            }
                         }
                     }
                 }

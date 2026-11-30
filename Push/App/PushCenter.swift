@@ -930,7 +930,7 @@ final class PushCenter {
             workspace.sidebarMode = .bots
             workspace.selection = .group(room)
         case .tasks?:
-            workspace.selection = .tasks
+            workspace.openPanel(.tasks)
         case .bot(let profile)?:
             workspace.sidebarMode = .bots
             workspace.selection = .bot(profile)

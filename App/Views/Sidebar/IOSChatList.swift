@@ -102,8 +102,8 @@ struct IOSChatList: View {
                 .accessibilityIdentifier("chat.search")
             }
             HStack(spacing: 8) {
-                profileFilter
-                sourceFilter
+                ProfileScopeFilter(workspace: workspace)
+                SourceScopeFilter(workspace: workspace)
                 Spacer(minLength: 0)
             }
         }
@@ -111,109 +111,6 @@ struct IOSChatList: View {
         .padding(.top, 2)
         .padding(.bottom, 8)
         .background(Theme.canvas)
-    }
-
-    /// One profile at a time (`InboxScope.profile`): All Profiles, or any profile Hermes lists, one
-    /// without chats included. Picked, the filter turns blue. It stays visible without Bot Mode,
-    /// where All and the gateway's profile are the only choices and the filter changes nothing.
-    private var profileFilter: some View {
-        let picked = workspace.inboxScope.profile
-        let profiles = profileChoices
-        return Menu {
-            Picker("Profile", selection: Binding(get: { workspace.inboxScope.profile },
-                                                 set: { workspace.inboxScope.profile = $0 })) {
-                Text("All Profiles").tag(nil as String?)
-                ForEach(profiles, id: \.self) { name in
-                    Text(name).tag(Optional(name))
-                }
-            }
-            .pickerStyle(.inline)
-        } label: {
-            filterLabel(picked ?? String(localized: "All Profiles"))
-        }
-        .filterMenu(isActive: picked != nil)
-        .accessibilityLabel("Profile")
-        .accessibilityValue(picked ?? String(localized: "All Profiles"))
-        .accessibilityIdentifier("chat.profileFilter")
-    }
-
-    /// The profiles the filter offers: Hermes' whole list once the roster has it, else the
-    /// profiles the chats come from (`ProfileRows.filterChoices`). The chats are read only without
-    /// Hermes' list, so a refresh of the list doesn't redraw the header.
-    private var profileChoices: [String] {
-        let listed = workspace.roster.flatMap { $0.hasLoaded ? $0.profiles.map(\.name) : nil }
-        return ProfileRows.filterChoices(listed: listed, rows: listed == nil ? workspace.allSessions : [],
-                                         home: workspace.bot.profileName, picked: workspace.inboxScope.profile)
-    }
-
-    /// The source groups the list holds (`InboxScope.hiddenSources`), and Unread and Needs You,
-    /// which narrow Main. Any of them changed, the filter turns blue: the list says it is narrowed
-    /// without a line above it.
-    private var sourceFilter: some View {
-        let scope = workspace.inboxScope
-        return Menu {
-            Section {
-                ForEach(InboxSourceGroup.allCases, id: \.self) { group in
-                    Toggle(isOn: Binding {
-                        workspace.inboxScope.shows(group)
-                    } set: { shown in
-                        workspace.inboxScope.set(group, shown: shown)
-                    }) {
-                        Label(group.title, systemImage: group.symbol)
-                    }
-                }
-            }
-            Section("Only") {
-                Toggle("Unread", isOn: $workspace.inboxScope.unreadOnly)
-                Toggle("Needs You", isOn: $workspace.inboxScope.needsYouOnly)
-            }
-            if !scope.isStandard {
-                Section {
-                    Button("Show Everything", systemImage: "line.3.horizontal.decrease.circle") {
-                        workspace.inboxScope = .standard
-                    }
-                }
-            }
-        } label: {
-            filterLabel(sourceWords.joined(separator: " · "))
-        }
-        .filterMenu(isActive: !scope.sourceChanges.isEmpty)
-        .accessibilityLabel("Sources")
-        .accessibilityValue(sourceWords.joined(separator: ", "))
-        .accessibilityIdentifier("chat.sourceFilter")
-    }
-
-    /// A filter's current choice and the chevron that says it opens a menu.
-    private func filterLabel(_ text: String) -> some View {
-        HStack(spacing: 4) {
-            Text(text)
-                .lineLimit(1)
-            Image(systemName: "chevron.down")
-                .imageScale(.small)
-                .accessibilityHidden(true)
-        }
-    }
-
-    /// What the Sources filter says: Unread and Needs You while either narrows Main, then which
-    /// sources it holds ("No Telegram", "5 sources"), or "All sources" when nothing else needs
-    /// saying. The state shows in its words as well as its blue.
-    private var sourceWords: [String] {
-        let scope = workspace.inboxScope
-        var words: [String] = []
-        if scope.unreadOnly { words.append(String(localized: "Unread")) }
-        if scope.needsYouOnly { words.append(String(localized: "Needs You")) }
-        // Named against the standard, which already leaves Scheduled out: hiding Telegram reads
-        // "No Telegram", not "5 sources".
-        let hidden = scope.hiddenSources
-        let dropped = hidden.subtracting(InboxScope.standard.hiddenSources)
-        if dropped.isEmpty {
-            if words.isEmpty { words.append(String(localized: "All sources")) }
-        } else if dropped.count == 1, let only = dropped.first {
-            words.append(String(localized: "No \(only.title)"))
-        } else {
-            words.append(String(localized: "\(InboxSourceGroup.allCases.count - hidden.count) sources"))
-        }
-        return words
     }
 
     // MARK: Sessions
@@ -531,19 +428,6 @@ struct IOSChatList: View {
     private func hasChats(in profile: String) -> Bool {
         let home = workspace.bot.profileName
         return workspace.allSessions.contains { ProfileRows.profileName(of: $0, home: home) == profile }
-    }
-}
-
-extension View {
-    /// The two filters under the title: the system's bordered capsule, in the quiet colour, or
-    /// tinted blue while it narrows the list (`docs/inbox.md` §10).
-    fileprivate func filterMenu(isActive: Bool) -> some View {
-        menuStyle(.button)
-            .menuIndicator(.hidden)
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.capsule)
-            .controlSize(.small)
-            .tint(isActive ? Theme.link : Theme.secondaryText)
     }
 }
 

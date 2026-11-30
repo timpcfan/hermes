@@ -32,8 +32,15 @@ struct SidebarOverChat: View {
 
     private var panel: some View {
         VStack(spacing: 0) {
+            // Keep `topRow` above `SidebarView`'s soft top scroll-edge effect so the mode and
+            // collapse buttons stay crisp rather than sitting behind the list's edge blur.
             topRow
+                .zIndex(1)
+            // `SidebarOverChat` sits in `NarrowWindow`'s overlay, outside `content`'s
+            // `.environment(\.windowIsNarrow, ...)`, so mark it narrow explicitly to suppress
+            // `SidebarView.macTopBar` and keep `topRow` as the single mode/collapse bar.
             SidebarView(workspace: workspace)
+                .environment(\.windowIsNarrow, true)
         }
         .frame(width: 240)
         .frame(maxHeight: .infinity)
@@ -50,15 +57,7 @@ struct SidebarOverChat: View {
     private var topRow: some View {
         HStack(spacing: 4) {
             Spacer(minLength: 0)
-            if workspace.sidebarMode == .chats || workspace.roster == nil {
-                InboxFilterButton(workspace: workspace)
-                    .labelStyle(.iconOnly)
-                    .menuStyle(.button)
-                    .menuIndicator(.hidden)
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(Theme.secondaryText)
-                    .frame(width: 28, height: 28)
-            }
+            SidebarModeMenu(workspace: workspace)
             Button(action: close) {
                 Image(systemName: "sidebar.left")
                     .font(.system(size: 15))
