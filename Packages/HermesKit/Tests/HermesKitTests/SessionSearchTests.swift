@@ -62,6 +62,22 @@ struct SessionSearchTests {
         #expect(SessionSearch.titleMatches("release DRAFT", in: [a, b]).map(\.id) == ["b"])
         #expect(SessionSearch.titleMatches("  ", in: [a, b]).isEmpty)
     }
+
+    @Test func aPlainCJKSnippetMarksTheWordsTypedIn() {
+        // Hermes' substring route (a one- or two-character word) sends the excerpt without markers.
+        let plain = SessionSearchResult(sessionID: "s", snippet: "背景：2026-10-26 晚与刘博（技术负责人，17 级）评审 v0.3，刘博原话是「如果……")
+        let runs = plain.runs(for: "刘博")
+        #expect(runs.filter(\.isMatch).map(\.text) == ["刘博", "刘博"])
+        #expect(runs.map(\.text).joined() == plain.snippet && !plain.snippetIsMarked)
+        // Hermes' own marks win when it sent them.
+        let marked = SessionSearchResult(sessionID: "s", snippet: "…the socket now >>>reconnect<<<s")
+        #expect(marked.snippetIsMarked && marked.runs(for: "刘博").filter(\.isMatch).map(\.text) == ["reconnect"])
+        // Nothing of the query in the excerpt: nothing marked, markers never shown.
+        #expect(plain.runs(for: "无此词").allSatisfy { !$0.isMatch })
+        #expect(SessionSearchResult(sessionID: "s", snippet: "x").runs(for: "").map(\.text) == ["x"])
+        // Every typed word is marked once, however often it repeats.
+        #expect(plain.runs(for: "\"评审\" v0.3").filter(\.isMatch).map(\.text) == ["评审", "v0.3"])
+    }
 }
 
 @Suite("Search landing")
@@ -87,6 +103,24 @@ struct SearchLandingTests {
         #expect(SearchFocus(result: result).phrase == "Step 38: check")
         let inWord = SessionSearchResult(sessionID: "s", snippet: "…we re>>>connect<<<ed twice")
         #expect(SearchFocus(result: inWord).phrase == "we reconnected twice")
+    }
+
+    @Test func aPlainSnippetLandsOnTheWordsTypedIn() {
+        // Two-character CJK words come back without markers: the words typed in are the anchor, and
+        // no phrase is taken from an excerpt that may be tool output (it would send the app through
+        // older pages for nothing).
+        let result = SessionSearchResult(sessionID: "s", snippet: "背景：2026-10-26 晚与刘博（技术负责人，17 级）评审 v0.3")
+        let focus = SearchFocus(result: result, query: "刘博")
+        #expect(focus.words == ["刘博"] && focus.phrase.isEmpty)
+        let items: [TranscriptItem] = [
+            .user(UserEntry(id: "u1", text: "先跟刘博说一声")),
+            .assistant(AssistantTurn(id: "t1", answer: "好的")),
+            .user(UserEntry(id: "u2", text: "继续")),
+        ]
+        #expect(focus.match(in: items)?.id == "u1")
+        // A marked snippet keeps its phrase, which tells its message from later ones with the words.
+        let marked = SessionSearchResult(sessionID: "s", snippet: "…the socket now >>>reconnect<<<s with backoff")
+        #expect(SearchFocus(result: marked, query: "reconn").phrase == "socket now reconnects with backoff")
     }
 
     @Test func aMatchIsTheResultsMessageNotOneWithItsWords() {

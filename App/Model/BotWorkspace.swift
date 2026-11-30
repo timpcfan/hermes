@@ -910,7 +910,7 @@ final class BotWorkspace: Identifiable {
     func open(_ hit: ChatSearch.Hit) {
         let result = hit.result
         LoadTrace.mark(result.lineageRoot ?? result.sessionID, "search result opened")
-        let focus = SearchFocus(result: result)
+        let focus = SearchFocus(result: result, query: search.shownQuery)
         if let botName = hit.botName, let roster, roster.bot(named: botName) != nil {
             sidebarMode = .bots
             pick(.bot(botName))

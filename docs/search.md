@@ -29,7 +29,7 @@ source: `hermes_cli/web_routers/sessions.py`.
 | Param | Use |
 |---|---|
 | `q` | The typed text, trimmed. Never sent empty. Each word is prefix-matched ("reconn" finds "reconnect"); quoted phrases match exactly |
-| `limit` | Hermes defaults to 20 and allows at most 100. The app asks for 40 (All, Chats, Tasks) and 10 per Bot |
+| `limit` | Hermes defaults to 20 and allows at most 100. The app asks for 100 (All, Chats, Tasks) and 10 per Bot: Hermes over-fetches five messages per result before folding them, so 40 looked only as far back as the newest 200 matches — a chat that says a common word dozens of times fills that window alone and older chats never appear (`ChatSearch.resultLimit`) |
 | `profile` | Whose chats: the gateway's own profile (from a `/p/<profile>` address) or none for the active one; a Bot's name for that Bot's chats |
 | `sources` / `exclude_sources` | Comma-separated sources (`cron`, `telegram`, `cli`…). Tasks uses `sources=cron`; All, Chats and each Bot's search use `exclude_sources=cron`. Hermes stores scheduled task runs with source `cron` (`SessionSearch.taskSource`), and they show only under Tasks ([inbox.md](inbox.md) §5) |
 
@@ -47,9 +47,14 @@ is one row; branches stay separate rows. Each result (`SessionSearchResult`):
   marker, even unbalanced ones (`SnippetRun.parse`). Markers never show. Hermes indexes the stored
   row, so a message sent with a photo can match on its photo's path or the notes Hermes added for
   the model, and its snippet shows them; the app can't tell them from the person's words in an
-  excerpt, so it leaves snippets as they are.
-- `role`: who wrote the matched message (`user`, `assistant`); empty for ID and title matches.
-  When it's `assistant` the snippet starts with "Hermes:" or the Bot's name.
+  excerpt, so it leaves snippets as they are. Hermes marks the words on its FTS and trigram routes;
+  a one- or two-character CJK word goes through a substring scan whose excerpt arrives without
+  markers, and the app then marks the words typed in itself (`SessionSearchResult.runs(for:)`), so
+  they're highlighted and opening the result still finds its message.
+- `role`: who wrote the matched message (`user`, `assistant`, `tool`); empty for ID and title
+  matches. When it's `assistant` the snippet starts with "Hermes:" or the Bot's name. A `tool` hit
+  is tool output — a file a tool wrote, a command's log — which the chat never draws, so its snippet
+  starts with "Tool output:".
 - `source`, `model`, `session_started`, `last_active`, `message_count`, `archived`, `profile`.
   `last_active` comes from the chat's session row on every result Hermes finds a row for (else it
   is the start): the newer of the turn heartbeat and the newest stored row, so a heartbeat or a
@@ -76,7 +81,8 @@ is one row; branches stay separate rows. Each result (`SessionSearchResult`):
 
 - **Count line:** "4 chats mention “reconnect”". A failed search shows the error there instead.
 - **Row** (`searchResultRow`): title (else the preview, else "Untitled chat") and time, the
-  highlighted snippet, then where it lives: the Bot's face and name, "Task run · *task name*", or
+  highlighted snippet (tool output says "Tool output:" first: it matched there, though the chat
+  never draws it), then where it lives: the Bot's face and name, "Task run · *task name*", or
   "Settled" for a settled (archived) chat, whose title is a shade quieter (`docs/inbox.md` §2a).
   While searching, the inbox's regions give way to these flat results, settled chats included.
 - **The time** (`ChatSearch.time(of:)`, `SessionSearchResult.time(row:)`) is the one the chat's
@@ -90,7 +96,8 @@ is one row; branches stay separate rows. Each result (`SessionSearchResult`):
 - **Opening a settled result** leaves it settled: it shows in the inbox's Settled region while
   it's open, never in Main (`docs/inbox.md` §5 Settle).
 - **Opening a result** opens the chat (a Bot's result opens that Bot's chat) and lands on the first
-  message that has the snippet's phrase (all its matched words without one). If the message isn't
+  message that has the snippet's phrase (all its matched words without one; for a plain CJK excerpt,
+  the words typed in). If the message isn't
   loaded yet, the app loads up to five older pages to find it, and only then settles for a message
   with all the words, else any of them: a chat's latest rows often have the words but aren't the
   result. It scrolls the message to the middle and flashes it once (`surface` → `canvas`, fading
@@ -137,6 +144,9 @@ chat; `-HERMES_SEARCH` and `-HERMES_PALETTE` type for you):
 - Typing "reconn" finds chats that say "reconnect" in any message, not only in titles.
 - One row per chat even after the chat was compressed.
 - The highlight matches the `>>>` and `<<<` markers, and the markers never show.
+- A two-character CJK word (the gateway's substring route, no markers in its snippet) is still
+  highlighted in the row, and opening the result lands on the message with it; a hit inside tool
+  output says "Tool output:" first, since the chat doesn't draw that output.
 - Opening a result lands on the message and flashes it, also when it's older than the first page.
 - Tasks lists only task runs; Bots shows faces; Search All clears a chip.
 - "zsh" finds zsh startup time (dotfiles) by its title, at its last message 32 days ago, not the
