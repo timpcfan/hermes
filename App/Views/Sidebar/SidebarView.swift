@@ -105,10 +105,16 @@ struct SidebarView: View {
                 stateView
                     .padding(.top, isSearching ? 0 : navigationHeight)
             }
-            .toolbar { toolbar }
             #if os(iOS)
+            .toolbar { toolbar }
             .modifier(CompactListChrome(workspace: workspace, isCompact: isCompact, statusPlacement: statusPlacement, prompt: searchPrompt, searchFocused: $searchFocused))
             .onChange(of: router?.sidebarSearchFocus) { if isCompact { searchFocused = true } }
+            #else
+            .overlay(alignment: .topTrailing) {
+                if !windowIsNarrow {
+                    macTopBar
+                }
+            }
             #endif
             // The chats search follows the field; Bots mode filters the roster itself.
             .onChange(of: workspace.searchText, initial: true) {
@@ -216,9 +222,9 @@ struct SidebarView: View {
 
     // MARK: Toolbar
 
+    #if os(iOS)
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        #if os(iOS)
         if isCompact {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Settings", systemImage: "gearshape") { router?.sheet = .settings }
@@ -228,17 +234,9 @@ struct SidebarView: View {
             }
             DefaultToolbarItem(kind: .search, placement: .bottomBar)
             ToolbarItem(placement: .bottomBar) { compose }
-        } else if botRoster == nil {
-            ToolbarItem(placement: .topBarTrailing) { InboxFilterButton(workspace: workspace) }
         }
-        #else
-        // In a narrow window the filter sits in the top row of the sidebar over the chat; in the
-        // toolbar it would only wait in the » overflow while the sidebar is put away. Bots mode
-        // hides the item rather than removing it, so a switch doesn't build the toolbar again.
-        ToolbarItem(placement: .automatic) { InboxFilterButton(workspace: workspace) }
-            .hidden(botRoster != nil || windowIsNarrow)
-        #endif
     }
+    #endif
 
     /// iPhone's compose: a new chat, or in Bots mode a new Bot or group chat.
     @ViewBuilder
@@ -263,9 +261,43 @@ struct SidebarView: View {
 
     // MARK: Header
 
+    #if os(macOS)
+    /// Top-right controls in the Mac sidebar's titlebar band, aligned with the window's traffic
+    /// lights: the Chats / Bots mode menu beside the sidebar collapse button (`docs/inbox.md` §5).
+    /// Omitted while narrow, where `SidebarOverChat.topRow` draws the same pair.
+    private var macTopBar: some View {
+        HStack(spacing: 4) {
+            SidebarModeMenu(workspace: workspace)
+            Button {
+                router?.toggleSidebar()
+            } label: {
+                Image(systemName: "sidebar.left")
+                    .font(.system(size: 15))
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(Theme.secondaryText)
+            .accessibilityLabel("Hide Sidebar")
+            .help("Hide Sidebar (⌃⌘S)")
+        }
+        .padding(.trailing, 10)
+        .frame(height: 36)
+        .padding(.top, 4)
+        .ignoresSafeArea(.container, edges: .top)
+    }
+    #endif
+
     private var header: some View {
         VStack(alignment: .leading, spacing: 10) {
+            #if os(iOS)
+            HStack(spacing: 8) {
+                gatewayStatus
+                SidebarModeMenu(workspace: workspace)
+            }
+            #else
             gatewayStatus
+            #endif
             SearchField(text: $workspace.searchText, prompt: searchPrompt, focusRequest: router?.sidebarSearchFocus ?? 0)
             if botRoster == nil {
                 scopeFilters

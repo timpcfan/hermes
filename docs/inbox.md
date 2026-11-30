@@ -475,26 +475,44 @@ The design also gives ⌥⌘↓ to "next mention"; in group chats the mention pi
 
 ## 5. Lists: filters, menus, swipes, counts
 
-- **Filter** (Chats mode, this fork): one filter button (`InboxFilterButton`) with a menu
-  (`InboxFilterMenuContent`), kept per gateway on the device (`InboxScope`, `inboxScope.<gateway>`):
+- **Filter and mode menu** (this fork): kept per gateway on the device (`InboxScope`,
+  `inboxScope.<gateway>`):
   - **Sources**, by the session's `source` (`InboxSourceGroup`): This App (no source,
     `api_server`, `desktop`, `hermes_app`), Telegram, Discord, Terminal (`cli`, `tui`), Editor
     (`acp`), Scheduled (`cron`) and Other Platforms (the rest: `kanban`, Slack…). All on but
     Scheduled: scheduled runs aren't chats (`ScheduledRuns`); runs with output show when
     Scheduled is on, and with their task in Tasks ([tasks.md](tasks.md) §5).
-  - **Only Unread n, Only Needs You n**: they narrow Main only; Pinned, Working and Settled stay.
+  - **Only Unread, Only Needs You**: they narrow Main only; Pinned, Working and Settled stay.
     Both on shows either.
   - **Hide Empty Chats**, on by default: a chat with no messages (opened, never used) stays out,
     unless it's pinned or a turn runs in it (a new chat has none stored until its first lands).
   - Mark All as Read, and Show Everything when anything differs from the standard filter.
 
-  On iPhone the Profile and Sources pills sit under the Chat tab's title (§10); on iPad and the
-  Mac (`SidebarView.header`) the same shared `ProfileScopeFilter` and `SourceScopeFilter` pills
-  sit under the search field in Chats mode (hidden in Bots mode). A filter that narrows the list
-  tints its pill blue (`Theme.link`), with no "Filtered: …" line above the rows (`FilteredLine`
-  removed); "Show Everything" lives in the Sources menu while anything differs from the standard.
-  On iPad and the Mac the toolbar filter button and View ▸ Filter remain until the top-right
-  switcher menu replaces the toolbar button. Older pages load while the end of the list is on screen, unless
+  On iPhone the Profile and Sources pills sit under the Chat tab's title (§10), while compact
+  split-view layouts keep `InboxFilterButton` / `InboxFilterMenuContent` in the bottom bar. On
+  iPad and the Mac (`SidebarView.header`) the same shared `ProfileScopeFilter` and
+  `SourceScopeFilter` pills sit under the search field in Chats mode (hidden in Bots mode). A
+  filter that narrows the list tints its pill blue (`Theme.link`), with no "Filtered: …" line
+  above the rows (`FilteredLine` removed); "Show Everything" lives in the Sources menu while
+  anything differs from the standard.
+
+  On iPad and the Mac the old toolbar filter button and `View ▸ Filter` command are replaced by
+  `SidebarModeMenu` (`arrow.left.arrow.right`, `sidebar.modeMenu`), **always shown in both Chats
+  and Bots modes**:
+  - **Mac wide window:** top-right of the sidebar's titlebar band (`SidebarView.macTopBar`),
+    aligned with the window's traffic lights beside the sidebar collapse button (with the system
+    `.sidebarToggle` removed and `NarrowWindow` showing Show Sidebar in the toolbar whenever the
+    sidebar is hidden).
+  - **Mac narrow overlay:** top-right of `SidebarOverChat.topRow` beside its collapse button.
+  - **iPad (non-compact):** trailing end of the top row of `SidebarView.header` beside the
+    connection status.
+  - **Menu contents (`SidebarModeMenuContent`):** Chats and Bots mode items (checked for the
+    active mode; the other mode shows its unread count when non-zero; without Bot Mode, Bots is
+    disabled with "Needs Bot Mode"), followed by a divider, `Hide Empty Chats`
+    (`inboxScope.hidesEmpty`) and `Mark All as Read` (disabled when no listed chat is unread).
+    Unread counts are read only inside the menu view so the sidebar body doesn't observe them.
+
+  Older pages load while the end of the list is on screen, unless
   Unread or Needs You narrows it. Settled isn't narrowed by them: its count is Hermes' (the
   Profile filter does hold it, §9). Search finds every
   chat whatever the filter, scheduled runs only under its Tasks filter ([search.md](search.md) §1).
@@ -516,12 +534,13 @@ The design also gives ⌥⌘↓ to "next mention"; in group chats the mention pi
   second or more. Each list finds its `NSScrollView` through a `KeptListAnchor` inside the list:
   on `All Bots` in Bots mode, and in Chats mode on the first visible chat row (falling back to the
   Working or Settled header, or an empty-list anchor row when the list has no rows yet). While Bots shows, the chats list keeps what it showed before the switch, with
-  no search results in it (entering Bots clears the search). Bots mode hides the toolbar's filter
-  button instead of taking it out, so a switch doesn't build the toolbar again. iPhone and iPad
+  no search results in it (entering Bots clears the search). The top-right `SidebarModeMenu` stays
+  visible in both modes, so switching doesn't touch the window toolbar. iPhone and iPad
   keep one list for every mode. The lists use overlay scrollers: they float over the rows and
   take no width, and `KeptListScroll` keeps that style even when the system asks for legacy
   scrollers.
-- **Mark All as Read** at the end of the Unread list and in the filter menu: every badge clears at
+- **Mark All as Read** at the end of the Unread list and in `SidebarModeMenu` (compact iOS: the
+  filter menu): every badge clears at
   once, and the gateway hears of them 4 calls at a time. A mark this device set holds over the
   gateway's until its call is back and 10 s more (or the gateway agrees), so a busy Mac's list
   read meanwhile doesn't bring a badge back.

@@ -300,6 +300,7 @@
 		CCD321BE251D78E5B059A8C4 /* CheckpointParts.swift in Sources */ = {isa = PBXBuildFile; fileRef = EDBB658DBE0F6CCA6754823A /* CheckpointParts.swift */; };
 		CCD91EC4B3194FDAA5D3B539 /* TalkControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = A098A4F67CC9E04D4C5C020D /* TalkControl.swift */; };
 		CCDCC63080B55001CEF70EA7 /* LaunchAppearanceUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 853B2C74C57A90FAAC0F230A /* LaunchAppearanceUITests.swift */; };
+		CDA9AEBC5DD4B818D31E1564 /* SidebarModeMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 818D84373C30B62E0ADF3630 /* SidebarModeMenu.swift */; };
 		CDF879DCCA703B317CB97A91 /* WidgetParts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53191845B72BC623978DE9BC /* WidgetParts.swift */; };
 		CFB7B3EC2F5545DD1F0A7FB5 /* HermesWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEE123807FB792EEE6DB6EBF /* HermesWidgets.swift */; };
 		D02D16FC17FDFF26E9E9EDF2 /* BotEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 909DF8FB8ED51CE235B0C2CD /* BotEditorView.swift */; };
@@ -579,6 +580,7 @@
 		7E0BDA8AE672244126A2D971 /* GatewaySwitcherUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GatewaySwitcherUITests.swift; sourceTree = "<group>"; };
 		7F281FE5600EDDA0A9346D0D /* ProcessesUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessesUITests.swift; sourceTree = "<group>"; };
 		800A1DDDF79BE426877E7DB1 /* FileModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileModels.swift; sourceTree = "<group>"; };
+		818D84373C30B62E0ADF3630 /* SidebarModeMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarModeMenu.swift; sourceTree = "<group>"; };
 		824EEF0292B194C418188B32 /* GroupChats.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroupChats.swift; sourceTree = "<group>"; };
 		82CC3748A7915100752F739A /* PasswordsModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasswordsModel.swift; sourceTree = "<group>"; };
 		832AE24D1F65FAF1CD8E69DF /* ChatSearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatSearch.swift; sourceTree = "<group>"; };
@@ -1466,6 +1468,7 @@
 				F6B61D02F84843BBCFF53EE5 /* InboxRows.swift */,
 				113E82B8D2766044AF099FF0 /* InboxScopeFilters.swift */,
 				FAD97F889B29650CE96E774A /* InboxSidebar.swift */,
+				818D84373C30B62E0ADF3630 /* SidebarModeMenu.swift */,
 			);
 			path = Inbox;
 			sourceTree = "<group>";
@@ -2099,6 +2102,7 @@
 				CA4A498E7CA4364CCCDA4EE7 /* Shaders.metal in Sources */,
 				945740364305E8B49CE9AF22 /* SidebarChatRow.swift in Sources */,
 				201AF65BA7D28F4AD433BF12 /* SidebarChrome.swift in Sources */,
+				CDA9AEBC5DD4B818D31E1564 /* SidebarModeMenu.swift in Sources */,
 				57CDC820425F29E6ECBEB8B4 /* SidebarModeSwitcher.swift in Sources */,
 				8A6743F902B872D50A4D42EE /* SidebarOverChat.swift in Sources */,
 				E9BCC14B6F50E69A0C26043A /* SidebarView.swift in Sources */,

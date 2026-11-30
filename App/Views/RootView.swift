@@ -773,15 +773,12 @@ struct MainView: View {
                 #endif
                 .navigationSplitViewColumnWidth(min: 240, ideal: 290, max: 380)
                 #if os(macOS)
-                // Below the cutoff the window's own sidebar button would dock the sidebar and
-                // squeeze the chat; `NarrowWindow`'s button brings it over the chat instead. The
-                // system button is removed from the sidebar column: from around it, it stays. Only
-                // while narrow, and from a view behind the list: on the column itself, even
-                // removing nothing, it sent the sidebar's Filter into the toolbar's » overflow.
+                // Both wide and narrow Mac windows draw their own sidebar toggle inside the
+                // sidebar's top-right corner beside `SidebarModeMenu`, and `NarrowWindow` shows a
+                // Show Sidebar button in the toolbar whenever the sidebar is hidden. Removing the
+                // system toggle from behind the list keeps it out of the window toolbar.
                 .background {
-                    if router?.layout.isNarrow == true {
-                        Color.clear.toolbar(removing: .sidebarToggle)
-                    }
+                    Color.clear.toolbar(removing: .sidebarToggle)
                 }
                 #endif
         } detail: {
@@ -896,7 +893,7 @@ private struct NarrowWindow: ViewModifier {
             .environment(\.panelOverChat, over)
             .toolbar(removing: over ? .title : nil)
             .toolbar {
-                if layout.isNarrow {
+                if !layout.showsSidebar {
                     ToolbarItem(placement: .navigation) {
                         Button {
                             router?.toggleSidebar()
@@ -907,7 +904,6 @@ private struct NarrowWindow: ViewModifier {
                         .help("Show Sidebar (⌃⌘S)")
                         .accessibilityFocused($voiceOverOnButton)
                     }
-                    .hidden(over)
                 }
             }
             .overlay {

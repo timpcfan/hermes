@@ -3,9 +3,9 @@ import SwiftUI
 
 // MARK: - Filters
 
-/// The inbox's filter menu (`docs/inbox.md` §5): the sources it holds, the states that narrow
-/// Main, Hide Empty Chats, then Mark All as Read and Show Everything. The sidebar's filter button,
-/// iPhone's bottom bar and the Mac's View ▸ Filter menu all show it. Kept per gateway.
+/// The compact iPhone bottom bar's filter menu (`docs/inbox.md` §5): the sources it holds, the
+/// states that narrow Main, Hide Empty Chats, then Mark All as Read and Show Everything. Kept per
+/// gateway.
 struct InboxFilterMenuContent: View {
     @Bindable var workspace: BotWorkspace
 
