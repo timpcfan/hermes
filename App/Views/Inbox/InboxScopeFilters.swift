@@ -21,7 +21,7 @@ struct ProfileScopeFilter: View {
             }
             .pickerStyle(.inline)
         } label: {
-            ScopeFilterLabel(picked ?? String(localized: "All Profiles"))
+            ScopeFilterLabel(picked ?? String(localized: "All Profiles"), isActive: picked != nil)
         }
         .filterMenu(isActive: picked != nil)
         .accessibilityLabel("Profile")
@@ -72,7 +72,7 @@ struct SourceScopeFilter: View {
                 }
             }
         } label: {
-            ScopeFilterLabel(words.joined(separator: " · "))
+            ScopeFilterLabel(words.joined(separator: " · "), isActive: !scope.sourceChanges.isEmpty)
         }
         .filterMenu(isActive: !scope.sourceChanges.isEmpty)
         .accessibilityLabel("Sources")
@@ -84,9 +84,15 @@ struct SourceScopeFilter: View {
 /// A filter's current choice and the chevron that says it opens a menu.
 private struct ScopeFilterLabel: View {
     let text: String
+    #if os(macOS)
+    let isActive: Bool
+    #endif
 
-    init(_ text: String) {
+    init(_ text: String, isActive: Bool = false) {
         self.text = text
+        #if os(macOS)
+        self.isActive = isActive
+        #endif
     }
 
     var body: some View {
@@ -97,6 +103,14 @@ private struct ScopeFilterLabel: View {
                 .imageScale(.small)
                 .accessibilityHidden(true)
         }
+        #if os(macOS)
+        .font(.system(size: 12, weight: .medium))
+        .foregroundStyle(isActive ? Theme.link : Theme.secondaryText)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .background(isActive ? Theme.infoTint : Theme.controlFill, in: Capsule())
+        .contentShape(Capsule())
+        #endif
     }
 }
 
@@ -104,11 +118,19 @@ extension View {
     /// The two scope filters: the system's bordered capsule, in the quiet colour, or tinted blue
     /// while it narrows the list (`docs/inbox.md` §10).
     fileprivate func filterMenu(isActive: Bool) -> some View {
+        #if os(macOS)
+        // AppKit's bordered menu button ignores `.tint`, so macOS draws the capsule fill and blue
+        // active tint directly on `ScopeFilterLabel`.
+        menuStyle(.button)
+            .menuIndicator(.hidden)
+            .buttonStyle(.plain)
+        #else
         menuStyle(.button)
             .menuIndicator(.hidden)
             .buttonStyle(.bordered)
             .buttonBorderShape(.capsule)
             .controlSize(.small)
             .tint(isActive ? Theme.link : Theme.secondaryText)
+        #endif
     }
 }
