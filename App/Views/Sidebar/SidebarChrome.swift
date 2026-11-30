@@ -224,98 +224,112 @@ struct SidebarSectionTitle: View {
     }
 }
 
-/// The bottom of the sidebar (iPad, Mac): how the gateway (or Bot Mode) is doing, and Settings.
-/// On iPhone the list's subtitle and its gear say the same.
+/// The bottom of the sidebar (iPad, Mac): four icon-only buttons for Tasks, Skills, Stats and
+/// Settings, shown in both Chats and Bots modes (`docs/design-to-swiftui.md` §6).
 struct SidebarFooter: View {
     let workspace: BotWorkspace
 
     @Environment(WindowRouter.self) private var router: WindowRouter?
     #if os(macOS)
     @Environment(\.openSettings) private var openSettings
-    #else
-    // Settings' gear grows with the status line beside it, up to 1.5 times.
-    @ScaledMetric(relativeTo: .footnote) private var scaledGear: CGFloat = 15
-    private var gearSize: CGFloat { min(scaledGear, 22) }
-    private var gearSide: CGFloat { gearSize + 7 }
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     #endif
 
     var body: some View {
-        row
-            .overlay(alignment: .top) {
-                Rectangle()
-                    .fill(Theme.hairline)
-                    .frame(height: 0.5)
+        HStack(spacing: 4) {
+            SidebarFooterButton(
+                label: String(localized: "Tasks"),
+                symbol: "calendar.badge.clock",
+                shortcut: "⇧⌘1",
+                isSelected: workspace.selection == .tasks,
+                identifier: "sidebar.footer.tasks"
+            ) {
+                workspace.pick(.tasks)
             }
-    }
-
-    @ViewBuilder
-    private var row: some View {
-        #if os(macOS)
-        HStack(spacing: 10) {
-            ConnectionStatusLabel(workspace: workspace)
-            Spacer(minLength: 8)
-            settingsButton
-        }
-        .modifier(SidebarFooterPadding())
-        #else
-        if dynamicTypeSize.isAccessibilitySize {
-            // Beside the gear, "Connected" no longer fits a line: the status takes the full width
-            // and the gear sits under it (`docs/inbox.md` §6).
-            VStack(alignment: .leading, spacing: 8) {
-                ConnectionStatusLabel(workspace: workspace)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                settingsButton
+            SidebarFooterButton(
+                label: String(localized: "Skills"),
+                symbol: "book.closed",
+                shortcut: "⇧⌘2",
+                isSelected: workspace.selection == .skills,
+                identifier: "sidebar.footer.skills"
+            ) {
+                workspace.pick(.skills)
             }
-            .modifier(SidebarFooterPadding())
-        } else {
-            HStack(spacing: 10) {
-                ConnectionStatusLabel(workspace: workspace)
-                Spacer(minLength: 8)
-                settingsButton
+            SidebarFooterButton(
+                label: statsString("Stats"),
+                symbol: "chart.bar.xaxis",
+                identifier: "sidebar.footer.stats"
+            ) {
+                router?.sheet = .monitoring
             }
-            .modifier(SidebarFooterPadding())
-        }
-        #endif
-    }
-
-    private var settingsButton: some View {
-        Button {
-            #if os(macOS)
-            openSettings()
-            #else
-            router?.sheet = .settings
-            #endif
-        } label: {
-            Image(systemName: "gearshape")
+            SidebarFooterButton(
+                label: String(localized: "Settings"),
+                symbol: "gearshape",
+                shortcut: settingsShortcut,
+                identifier: "sidebar.footer.settings"
+            ) {
                 #if os(macOS)
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(Theme.primaryText)
-                .frame(width: 20, height: 20)
+                openSettings()
                 #else
-                .font(.system(size: gearSize, weight: .medium))
-                .foregroundStyle(Theme.primaryText)
-                .frame(width: gearSide, height: gearSide)
+                router?.sheet = .settings
                 #endif
+            }
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(Theme.hairline)
+                .frame(height: 0.5)
+        }
+    }
+
+    private var settingsShortcut: String? {
         #if os(macOS)
-        .buttonStyle(.plain)
-        .foregroundStyle(Theme.secondaryText)
+        "⌘,"
         #else
-        .glassButton()
-        .buttonBorderShape(.circle)
+        nil
         #endif
-        .accessibilityLabel("Settings")
-        .help("Settings")
     }
 }
 
-private struct SidebarFooterPadding: ViewModifier {
-    func body(content: Content) -> some View {
-        content
-            .padding(.leading, 18)
-            .padding(.trailing, 12)
-            .padding(.vertical, 10)
+/// One icon-only button in `SidebarFooter`. On iPad its glyph scales with Dynamic Type up to a cap
+/// so all four buttons stay evenly distributed inside a 240 pt sidebar at accessibility sizes.
+private struct SidebarFooterButton: View {
+    let label: String
+    let symbol: String
+    var shortcut: String?
+    var isSelected = false
+    let identifier: String
+    let action: () -> Void
+
+    @State private var isHovered = false
+    #if os(macOS)
+    private let iconSize: CGFloat = 15
+    private let buttonHeight: CGFloat = 28
+    #else
+    @ScaledMetric(relativeTo: .body) private var scaledIcon: CGFloat = 17
+    private var iconSize: CGFloat { min(scaledIcon, 24) }
+    private var buttonHeight: CGFloat { max(36, iconSize + 14) }
+    #endif
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: iconSize, weight: .medium))
+                .foregroundStyle(isSelected || isHovered ? Theme.primaryText : Theme.secondaryText)
+                .frame(maxWidth: .infinity, minHeight: buttonHeight)
+                .background(
+                    RoundedRectangle(cornerRadius: SidebarMetrics.rowRadius, style: .continuous)
+                        .fill(isSelected ? Theme.rowSelected : isHovered ? Theme.rowHover : .clear)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .accessibilityLabel(Text(verbatim: label))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityIdentifier(identifier)
+        .help(Text(verbatim: shortcut.map { "\(label) (\($0))" } ?? label))
     }
 }
 
