@@ -30,7 +30,13 @@ final class BotRoster {
         var isFailed: Bool {
             if case .failed = self { true } else { false }
         }
+
+        var isSignInRequired: Bool {
+            if case .signInRequired = self { true } else { false }
+        }
     }
+
+    var isSignInRequired: Bool { state.isSignInRequired }
 
     private(set) var link: BackendLink
     /// Why Bot Mode stopped trying, when it did: the backend refused its sign-in, or the address
@@ -42,6 +48,7 @@ final class BotRoster {
             guard state != oldValue else { return }
             ConnectionLog.logger.notice("bots: \(String(describing: self.state), privacy: .public)")
             if state.isOnline { resumeConnectedWaiters() }
+            workspace?.rosterStateChanged(state)
         }
     }
     /// Every Bot as `profiles.list` reports it.
@@ -288,7 +295,7 @@ final class BotRoster {
     }
 
     private static func makeClient(botID: UUID, link: BackendLink, credential: BackendCredential?, store: BotStore) -> BackendClient {
-        BackendClient(baseURL: link.url, credential: credential) { credential in
+        BackendClient(baseURL: link.url, credential: credential, signInMode: link.signIn) { credential in
             // The gate refreshes cookies on use; keep the newest pair.
             try? store.setBackendCredential(credential, for: botID)
         }
@@ -583,7 +590,7 @@ final class BotRoster {
                 workspace?.widgets.socketConnected()
             }
             // Bot Mode runs on the gateway's machine: back for one, likely back for the other.
-            if let workspace, workspace.connection.isFailed {
+            if let workspace, workspace.bot.backend == nil, workspace.connection.isFailed {
                 Task { await workspace.connect(quietly: true) }
             }
         } catch is CancellationError {
@@ -897,12 +904,15 @@ final class BotRoster {
     }
 
     /// Connect again now. Also lifts a `stop`: this is Check Again, Retry and a new sign-in.
-    func reconnectNow() async {
+    func reconnectNow(refreshCredential: Bool = false) async {
         if stop != nil {
             stop = nil
             await client.allowRequests()
         }
         disconnect()
+        if refreshCredential {
+            client = Self.makeClient(botID: botID, link: link, credential: savedCredential(), store: store)
+        }
         reconnectAttempts = 0
         startConnect()
         await connectTask?.value

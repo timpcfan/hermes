@@ -276,7 +276,7 @@ final class SetupModel {
             let bots = roster.visibleBots.filter { !$0.isDefault }
             if !bots.isEmpty { points.append(.bots(count: bots.count, lead: bots.first?.title)) }
         }
-        if let client = workspace.client, let jobs = try? await client.jobs(), jobs.isEmpty {
+        if let jobs = try? await workspace.tasksSource.jobs(), jobs.isEmpty {
             points.append(.briefing)
         }
         points.append(.question(gateway: gatewayName))

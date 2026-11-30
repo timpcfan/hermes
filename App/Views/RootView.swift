@@ -243,6 +243,18 @@ struct RootView: View {
             .frame(width: 520)
             .frame(minHeight: 420, idealHeight: 560)
             #endif
+        case .addGatewayPrefilled(let name, let backendURL, let signIn):
+            NavigationStack {
+                BotEditorView(
+                    mode: .add,
+                    prefill: .init(name: name, backendURL: backendURL, signIn: signIn),
+                    onAdded: pairAfterAdding
+                ) { router.sheet = nil }
+            }
+            #if os(macOS)
+            .frame(width: 520)
+            .frame(minHeight: 420, idealHeight: 560)
+            #endif
         case .editGateway(let bot):
             NavigationStack {
                 BotEditorView(mode: .edit(bot)) { router.sheet = nil }

@@ -231,7 +231,8 @@ final class UnreadStore {
             guard mark.isUnread(lastActive: lastActive) else { return nil }
             let cached = cache.counts[key]
             let fresh = cached.map { $0.since == read.timeIntervalSince1970 && $0.lastActive >= lastActive.timeIntervalSince1970 } ?? false
-            if !fresh, !isRunning(key) { scheduleCount(key) { [weak self] in try await self?.countChat(session, since: read) } }
+            let profileName = workspace?.backendProfile ?? "default"
+            if !fresh, !isRunning(key) { scheduleCount(key) { [weak self] in try await self?.countChat(session, profile: profileName, since: read) } }
             // Until it's counted again, the last count stands (no flicker as replies land).
             guard let value = cached?.value, value > 0 else { return nil }
             return .count(value)
@@ -257,20 +258,51 @@ final class UnreadStore {
         return .count(value)
     }
 
-    private func countChat(_ session: HermesSession, since: Date) async throws -> Cache.Count? {
+    private func countChat(_ session: HermesSession, profile name: String, since: Date) async throws -> Cache.Count? {
         guard let active = session.lastActive else { return nil }
-        let messages: [SessionMessage]
-        if let profile = session.keyProfile, let backend = workspace?.roster?.boardClient {
-            // Another profile's chat: its rows come from its profile's dashboard (`docs/inbox.md` §9).
-            messages = try await backend.transcript(storedSessionID: session.id, profile: profile, limit: 100).messages
-        } else {
-            guard let client = workspace?.client else { return nil }
-            messages = try await client.transcript(sessionID: session.id, limit: 100).messages
-        }
-        let tally = await Self.tally(messages, hidesSilence: false, after: since)
+        let transcript = try await fetchTranscript(for: session, profile: name, limit: 100)
+        let tally = await Self.tally(transcript.messages, hidesSilence: false, after: since)
         workspace?.activity.lastTurn(of: session.stableID, failed: tally.failedTurn)
         noteLastLine(session.stableID, tally.lastLine, asOf: active)
         return Cache.Count(value: tally.count, lastActive: active.timeIntervalSince1970, since: since.timeIntervalSince1970)
+    }
+
+    private func fetchTranscript(for session: HermesSession, profile name: String, limit: Int) async throws -> SessionTranscript {
+        guard let workspace else { throw CancellationError() }
+        if let keyProfile = session.keyProfile {
+            // Another profile's chat: its rows come from its profile's dashboard (`docs/inbox.md` §9).
+            guard let backend = workspace.roster?.boardClient ?? workspace.roster?.backendClient else {
+                throw BackendCapabilities.Failure.needsSignIn(domain: .sessions)
+            }
+            return try await backend.transcript(storedSessionID: session.id, profile: keyProfile, limit: limit)
+        }
+        switch workspace.route(.sessions) {
+        case .backend:
+            guard let roster = workspace.roster else { throw BackendCapabilities.Failure.needsSignIn(domain: .sessions) }
+            do {
+                let transcript = try await roster.transcript(storedSessionID: session.id, profile: name, limit: limit)
+                workspace.recordBackendSuccess(for: .sessions)
+                return transcript
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                if case .legacy = workspace.recordBackendFailure(error, for: .sessions),
+                   workspace.hasLegacyAPIKey, let client = workspace.client {
+                    return try await client.transcript(sessionID: session.id, limit: limit)
+                }
+                throw error
+            }
+        case .legacy:
+            guard let client = workspace.client else { throw HermesError.missingAPIKey }
+            return try await client.transcript(sessionID: session.id, limit: limit)
+        case .missing:
+            throw BackendCapabilities.Failure.backendUpgradeRequired(
+                domain: .sessions,
+                detail: workspace.missingDetail(for: .sessions)
+            )
+        case .needsSignIn:
+            throw BackendCapabilities.Failure.needsSignIn(domain: .sessions)
+        }
     }
 
     /// A chat whose turn is still running: only replies that end a turn count, so it's counted
@@ -380,10 +412,11 @@ final class UnreadStore {
                 needsBotLine(bot)
             }
         }
+        let profileName = workspace.backendProfile ?? "default"
         for session in workspace.sessions.prefix(Self.linesReadAhead) {
             let key = session.stableID
             guard !isRunning(key), book.isStale(key, activity: session.lastActive) else { continue }
-            needsLastLine(session)
+            needsLastLine(session, profile: profileName)
         }
     }
 
@@ -396,20 +429,25 @@ final class UnreadStore {
 
     /// A row came on screen without its last message, or its chat moved on: the chat's newest few
     /// rows, once per activity, a few at a time.
-    func needsLastLine(_ session: HermesSession) {
+    func needsLastLine(_ session: HermesSession, profile: String? = nil) {
         // A waiting chat's row says what it waits for; Hermes may not have the chat yet.
-        guard workspace?.waitingChat(forKey: session.stableID) == nil else { return }
-        if let profile = session.keyProfile {
-            guard let backend = workspace?.roster?.boardClient else { return }
-            readLine(session.stableID, activity: session.lastActive) {
-                let transcript = try await backend.transcript(storedSessionID: session.id, profile: profile, limit: 8)
-                return LastLine.of(TranscriptBuilder.build(transcript.messages))
+        guard let workspace, workspace.waitingChat(forKey: session.stableID) == nil else { return }
+        if session.keyProfile != nil {
+            guard workspace.roster?.boardClient != nil || workspace.roster?.backendClient != nil else { return }
+        } else {
+            switch workspace.route(.sessions) {
+            case .backend:
+                guard workspace.roster != nil else { return }
+            case .legacy:
+                guard workspace.client != nil else { return }
+            case .missing, .needsSignIn:
+                return
             }
-            return
         }
-        guard let client = workspace?.client else { return }
-        readLine(session.stableID, activity: session.lastActive) {
-            let transcript = try await client.transcript(sessionID: session.id, limit: 8)
+        let name = profile ?? workspace.backendProfile ?? "default"
+        readLine(session.stableID, activity: session.lastActive) { [weak self] in
+            guard let self else { throw CancellationError() }
+            let transcript = try await self.fetchTranscript(for: session, profile: name, limit: 8)
             return LastLine.of(TranscriptBuilder.build(transcript.messages))
         }
     }
@@ -664,8 +702,9 @@ final class UnreadStore {
         }
     }
 
-    /// The gateway's API server takes `unread` (Hermes 0.22); an older one refuses the field and
-    /// the dashboard takes it instead.
+    /// Writes Hermes' read mark (`docs/inbox.md` §1), routing through the `.sessions` domain:
+    /// backend-first when signed in (dual-configured records fall back once on unrouted 404;
+    /// 401 never falls back to legacy).
     /// - Parameter counted: `markAllRead` has counted it in `sending` already.
     private func setUnread(_ unread: Bool, session: HermesSession, counted: Bool = false) async {
         let key = session.stableID
@@ -678,15 +717,15 @@ final class UnreadStore {
         }
         guard let workspace else { return }
         let through = session.lastActive ?? .now
-        if let profile = session.keyProfile {
+        if let keyProfile = session.keyProfile {
             // Another profile's chat: only its profile's dashboard keeps its mark
             // (`docs/inbox.md` §9); the gateway's API server knows its own profile alone.
             do {
-                guard let backend = workspace.roster?.boardClient else { return }
+                guard let backend = workspace.roster?.boardClient ?? workspace.roster?.backendClient else { return }
                 if unread {
-                    try await backend.markUnread(storedSessionID: session.id, profile: profile)
+                    try await backend.markUnread(storedSessionID: session.id, profile: keyProfile)
                 } else {
-                    try await backend.markRead(storedSessionID: session.id, profile: profile)
+                    try await backend.markRead(storedSessionID: session.id, profile: keyProfile)
                     readSent(key, through: through)
                 }
             } catch {
@@ -695,23 +734,68 @@ final class UnreadStore {
             }
             return
         }
-        do {
-            guard let client = workspace.client else { return }
-            _ = try await client.setSessionFlags(id: session.id, unread: unread)
-            if !unread { readSent(key, through: through) }
-        } catch HermesError.server(status: 400, _, _) {
-            guard let backend = workspace.roster?.boardClient else { return }
+        let profile = workspace.backendProfile
+        func sendLegacy(_ client: HermesClient) async throws {
             do {
-                if unread {
-                    try await backend.markUnread(storedSessionID: session.id, profile: workspace.bot.profileName)
-                } else {
-                    try await backend.markRead(storedSessionID: session.id, profile: workspace.bot.profileName)
-                    readSent(key, through: through)
+                _ = try await client.setSessionFlags(id: session.id, unread: unread)
+            } catch HermesError.server(status: 400, _, _) {
+                guard let backend = workspace.roster?.backendClient else {
+                    throw HermesError.server(status: 400, code: nil, message: nil)
                 }
-            } catch {
-                ConnectionLog.logger.notice("inbox: couldn't share a read mark: \(String(describing: type(of: error)), privacy: .public)")
-                if !unread { readFailed(key, through: through) }
+                if unread {
+                    try await backend.markUnread(storedSessionID: session.id, profile: profile)
+                } else {
+                    try await backend.markRead(storedSessionID: session.id, profile: profile)
+                }
             }
+        }
+        do {
+            switch workspace.route(.sessions) {
+            case .backend:
+                guard let backend = workspace.roster?.backendClient else {
+                    throw BackendCapabilities.Failure.needsSignIn(domain: .sessions)
+                }
+                do {
+                    if unread {
+                        try await backend.markUnread(storedSessionID: session.id, profile: profile)
+                    } else {
+                        try await backend.markRead(storedSessionID: session.id, profile: profile)
+                    }
+                    workspace.recordBackendSuccess(for: .sessions)
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    switch workspace.recordBackendFailure(error, for: .sessions) {
+                    case .legacy where workspace.hasLegacyAPIKey:
+                        guard let client = workspace.client else { throw error }
+                        try await sendLegacy(client)
+                    case .missing:
+                        throw BackendCapabilities.Failure.backendUpgradeRequired(
+                            domain: .sessions,
+                            detail: workspace.missingDetail(for: .sessions)
+                        )
+                    case .needsSignIn:
+                        throw BackendCapabilities.Failure.needsSignIn(domain: .sessions)
+                    case .backend, .legacy:
+                        throw error
+                    }
+                }
+            case .legacy:
+                guard let client = workspace.client else { return }
+                try await sendLegacy(client)
+            case .missing:
+                throw BackendCapabilities.Failure.backendUpgradeRequired(
+                    domain: .sessions,
+                    detail: workspace.missingDetail(for: .sessions)
+                )
+            case .needsSignIn:
+                if workspace.roster != nil {
+                    throw BackendCapabilities.Failure.needsSignIn(domain: .sessions)
+                }
+                return
+            }
+            if !unread { readSent(key, through: through) }
+        } catch is CancellationError {
         } catch {
             ConnectionLog.logger.notice("inbox: couldn't share a read mark: \(String(describing: type(of: error)), privacy: .public)")
             if !unread { readFailed(key, through: through) }

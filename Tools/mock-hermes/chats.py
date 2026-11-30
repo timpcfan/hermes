@@ -120,8 +120,6 @@ def install(backend_globals, gateway_module):
     methods["session.resume"] = resume
     methods["prompt.submit"] = submit
     methods["config.set"] = config_set
-    methods["file.attach"] = file_attach
-    methods["pdf.attach"] = pdf_attach
     methods["prompt.btw"] = prompt_btw
     methods["session.steer"] = session_steer
     methods["commands.catalog"] = commands_catalog

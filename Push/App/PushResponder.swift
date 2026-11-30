@@ -131,8 +131,8 @@ enum PushResponder {
         let (workspace, apiKey) = try gateway(for: notice, center: center)
         if notice.answer?.via == "run", let runID = notice.answer?.runID {
             // An API server run: its approval queue lives in the gateway process.
-            guard let apiKey else { throw Failure.unknownGateway }
-            let client = HermesClient(baseURL: workspace.bot.baseURL, apiKey: apiKey)
+            guard let apiKey, let baseURL = workspace.bot.baseURL else { throw Failure.unknownGateway }
+            let client = HermesClient(baseURL: baseURL, apiKey: apiKey)
             let answer = RunPromptAnswer(kind: .approval, requestID: requestID, value: choice.rawValue, generation: nil)
             if try await client.answer(answer, runID: runID) == .notPending { throw Failure.expired }
             return
@@ -157,8 +157,8 @@ enum PushResponder {
         let (workspace, apiKey) = try gateway(for: notice, center: center)
         let approval: ApprovalRequest?
         if notice.answer?.via == "run", let runID = notice.answer?.runID {
-            guard let apiKey else { throw Failure.unknownGateway }
-            approval = try await HermesClient(baseURL: workspace.bot.baseURL, apiKey: apiKey).runStatus(runID: runID).approval
+            guard let apiKey, let baseURL = workspace.bot.baseURL else { throw Failure.unknownGateway }
+            approval = try await HermesClient(baseURL: baseURL, apiKey: apiKey).runStatus(runID: runID).approval
         } else {
             let session = notice.answer?.sessionID ?? notice.chatID ?? ""
             let snapshot = try await withSocket(workspace) { request in
@@ -242,24 +242,30 @@ enum PushResponder {
         }
         guard let chat = notice.chatID else { throw Failure.unknownGateway }
         // A Bot's own chat, or another profile's chat when the list holds them all: its session
-        // lives in that profile, on the backend, so the reply resumes and submits there.
-        let backendProfile: String? = switch center.routing(in: workspace).destination(for: notice) {
+        // lives in that profile, on the backend. When a backend is configured or online, normal
+        // chats also resume and submit over the backend socket (backend-first), falling back to
+        // legacy `/v1/runs` only on API-server-only gateways without a backend.
+        let routedProfile: String? = switch center.routing(in: workspace).destination(for: notice) {
         case .bot(let profile)?: profile
         case .chat(let key)?: ProfileRowKey.parse(key).profile
         default: nil
         }
-        if let profile = backendProfile {
+        let useBackend = routedProfile != nil || notice.profile != nil || workspace.bot.backend != nil || workspace.roster?.state.isOnline == true
+        if useBackend {
+            let profile = routedProfile ?? notice.profile ?? workspace.bot.profile
             _ = try await withSocket(workspace) { request in
-                let resumed = try await request("session.resume", [
-                    "session_id": .string(chat), "profile": .string(profile), "omit_messages": .bool(true),
-                ])
+                var resume: [String: JSONValue] = ["session_id": .string(chat), "omit_messages": .bool(true)]
+                if let profile = profile?.trimmingCharacters(in: .whitespacesAndNewlines), !profile.isEmpty {
+                    resume["profile"] = .string(profile)
+                }
+                let resumed = try await request("session.resume", resume)
                 guard let runtime = resumed["session_id"]?.stringValue else { throw Failure.expired }
                 return try await request("prompt.submit", ["session_id": .string(runtime), "text": .string(text)])
             }
             return
         }
-        guard let apiKey else { throw Failure.unknownGateway }
-        let client = HermesClient(baseURL: workspace.bot.baseURL, apiKey: apiKey)
+        guard let apiKey, let baseURL = workspace.bot.baseURL else { throw Failure.unknownGateway }
+        let client = HermesClient(baseURL: baseURL, apiKey: apiKey)
         _ = try await client.startRun(
             sessionID: chat, input: text, model: nil, reasoningEffort: nil, idempotencyKey: UUID().uuidString
         )
@@ -281,8 +287,7 @@ enum PushResponder {
     /// The gateway's backend socket: the live one if it's up, else a fresh one just for this.
     @MainActor
     static func withSocket(_ workspace: BotWorkspace, _ body: (Request) async throws -> JSONValue) async throws -> JSONValue {
-        guard let roster = workspace.roster else { throw Failure.noBackend }
-        if roster.state.isOnline {
+        if let roster = workspace.roster, roster.state.isOnline {
             return try await body { method, params in try await roster.request(method, params, timeout: .seconds(20)) }
         }
         let socket = try await makeSocket(workspace)
@@ -295,7 +300,11 @@ enum PushResponder {
     @MainActor
     private static func makeSocket(_ workspace: BotWorkspace) async throws -> GatewaySocket {
         guard let link = workspace.bot.backend else { throw Failure.noBackend }
-        let client = BackendClient(baseURL: link.url, credential: PushCenter.shared.model?.backendCredential(for: workspace.bot))
+        let client = BackendClient(
+            baseURL: link.url,
+            credential: PushCenter.shared.model?.backendCredential(for: workspace.bot),
+            signInMode: link.signIn
+        )
         do {
             let socket = GatewaySocket(url: try await client.gatewaySocketURL())
             try await socket.connect()

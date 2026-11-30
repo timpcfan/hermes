@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// How the app authenticates to a `hermes serve` backend.
 public enum BackendCredential: Sendable, Equatable, Codable {
@@ -16,6 +17,7 @@ public struct BackendStatus: Sendable, Equatable {
     public var authProviders: [String]
     public var installID: String?
     public var gatewayRunning: Bool?
+    public var gatewayPID: Int?
     /// Hermes is rebuilding its search index (`fts_rebuild`, present only while it does).
     public var searchIndexRebuilding = false
 
@@ -31,7 +33,21 @@ public struct BackendStatus: Sendable, Equatable {
         }
         installID = json["install_id"]?.stringValue
         gatewayRunning = json["gateway_running"]?.boolValue
+        gatewayPID = Self.parseGatewayPID(json["gateway_pid"])
         if case .object? = json["fts_rebuild"] { searchIndexRebuilding = true }
+    }
+
+    private static func parseGatewayPID(_ value: JSONValue?) -> Int? {
+        switch value {
+        case .number(let number):
+            guard number.isFinite, number.rounded() == number, let pid = Int(checking: number), pid > 0 else { return nil }
+            return pid
+        case .string(let text):
+            guard let pid = Int(text.trimmingCharacters(in: .whitespacesAndNewlines)), pid > 0 else { return nil }
+            return pid
+        default:
+            return nil
+        }
     }
 }
 
@@ -64,6 +80,16 @@ public actor BackendClient {
         }
 
         static let busyStatuses: Set<Int> = [502, 503, 504]
+
+        /// Alias for `signInRequired` (401 after single-flight auth recovery retries are exhausted).
+        public static var unauthorized: Failure { .signInRequired }
+
+        /// True when this 404 says the route itself does not exist on the backend (an older or
+        /// headless `hermes serve`), rather than a missing session, profile or job.
+        public var isUnroutedPath: Bool {
+            if case .http(404, let detail?) = self { return BackendClient.isUnroutedPath(detail) }
+            return false
+        }
     }
 
     /// The backend is there but too slow to answer in time: a proxy's 502, 503 or 504, a request
@@ -86,22 +112,23 @@ public actor BackendClient {
     }
 
     public nonisolated let baseURL: URL
+    public nonisolated let signInMode: BackendLink.SignIn
     public private(set) var credential: BackendCredential?
     /// The backend refused this credential. Until the credential changes or `allowRequests()`,
     /// signed-in requests fail here without reaching the backend: a refused sign-in never turns
     /// into a request every few seconds (`docs/setup.md` §4.1).
     public private(set) var isRefused = false
     private let session: URLSession
+    private let authCoordinator: BackendAuthCoordinator
     private let onCredentialChange: (@Sendable (BackendCredential) -> Void)?
+    private static let authLogger = Logger(subsystem: "co.caffeinatedcode.hermes", category: "backend-auth")
 
     public init(
         baseURL: URL,
         credential: BackendCredential?,
+        signInMode: BackendLink.SignIn? = nil,
         onCredentialChange: (@Sendable (BackendCredential) -> Void)? = nil
     ) {
-        self.baseURL = baseURL
-        self.credential = credential
-        self.onCredentialChange = onCredentialChange
         let configuration = URLSessionConfiguration.ephemeral
         // Bot Mode on a busy Mac answers late, not never.
         configuration.timeoutIntervalForRequest = 60
@@ -110,7 +137,70 @@ public actor BackendClient {
         configuration.httpCookieAcceptPolicy = .never
         configuration.urlCache = nil
         // The session token and cookie only ever go to Bot Mode: redirects elsewhere aren't followed.
-        session = URLSession(configuration: configuration, delegate: SameOriginRedirects.shared, delegateQueue: nil)
+        let session = URLSession(configuration: configuration, delegate: SameOriginRedirects.shared, delegateQueue: nil)
+        self.init(
+            baseURL: baseURL,
+            credential: credential,
+            session: session,
+            signInMode: signInMode,
+            onCredentialChange: onCredentialChange
+        )
+    }
+
+    init(
+        baseURL: URL,
+        credential: BackendCredential?,
+        session: URLSession,
+        signInMode: BackendLink.SignIn? = nil,
+        authCoordinator: BackendAuthCoordinator = BackendAuthCoordinator(),
+        onCredentialChange: (@Sendable (BackendCredential) -> Void)? = nil
+    ) {
+        self.baseURL = baseURL
+        self.signInMode = signInMode ?? Self.inferredSignInMode(baseURL: baseURL, credential: credential)
+        self.credential = credential
+        self.authCoordinator = authCoordinator
+        self.onCredentialChange = onCredentialChange
+        self.session = session
+    }
+
+    private static func inferredSignInMode(baseURL: URL, credential: BackendCredential?) -> BackendLink.SignIn {
+        if case .cookies? = credential { return .password }
+        return isLoopbackURL(baseURL) ? .automatic : .token
+    }
+
+    /// True only for loopback addresses (`localhost`, `127.0.0.0/8`, `::1`, `::ffff:127.0.0.0/8`).
+    public static func isLoopbackURL(_ url: URL) -> Bool {
+        let host = (url.host() ?? "").lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        if host == "localhost" || host == "::1" { return true }
+        switch HostAddresses.literal(host) {
+        case .v4(let octets)?:
+            return octets.first == 127
+        case .v6(let bytes)?:
+            guard bytes.count == 16 else { return false }
+            if bytes[0..<15].allSatisfy({ $0 == 0 }) && bytes[15] == 1 { return true }
+            if bytes[0..<10].allSatisfy({ $0 == 0 }) && bytes[10] == 0xff && bytes[11] == 0xff && bytes[12] == 127 { return true }
+            return false
+        case nil:
+            return false
+        }
+    }
+
+    private var canAutoDiscoverLoopbackToken: Bool {
+        signInMode == .automatic && Self.isLoopbackURL(baseURL)
+    }
+
+    /// Resets consecutive `signIn` backoff failures (e.g. after the user edits credentials).
+    public func resetSignInBackoff() async {
+        await authCoordinator.resetSignInBackoff()
+    }
+
+    /// Internal diagnostics for auth state machine unit tests (counts only, never secrets).
+    func authDiagnostics() async -> (cookieRefreshes: Int, loopbackRefreshes: Int, consecutiveSignInFailures: Int) {
+        await (
+            authCoordinator.cookieRefreshCount,
+            authCoordinator.loopbackRefreshCount,
+            authCoordinator.consecutiveSignInFailures
+        )
     }
 
     deinit {
@@ -201,13 +291,25 @@ public actor BackendClient {
     }
 
     /// Username/password sign-in (the `basic` dashboard auth provider).
+    ///
+    /// Applies exponential backoff (0.5 s / 1 s / 2 s, max 3 backed-off retries) across consecutive
+    /// failures without ever caching the password plaintext.
     public func signIn(username: String, password: String, provider: String = "basic") async throws {
+        try await authCoordinator.waitBeforeSignIn()
         let body: JSONValue = .object([
             "provider": .string(provider), "username": .string(username), "password": .string(password), "next": .string(""),
         ])
-        let (_, response) = try await send(path: "auth/password-login", method: "POST", body: body, authenticated: false, captureCookies: true)
-        guard case .cookies(let cookies)? = credential, cookies.keys.contains(where: { $0.hasSuffix("hermes_session_at") }) else {
-            throw Failure.http(response.statusCode, "Signed in, but the backend didn't start a session.")
+        do {
+            let (_, response) = try await send(path: "auth/password-login", method: "POST", body: body, authenticated: false, captureCookies: true)
+            guard case .cookies(let cookies)? = credential, cookies.keys.contains(where: { $0.hasSuffix("hermes_session_at") }) else {
+                throw Failure.http(response.statusCode, "Signed in, but the backend didn't start a session.")
+            }
+            await authCoordinator.recordSignInSuccess()
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            await authCoordinator.recordSignInFailure(error)
+            throw error
         }
     }
 
@@ -216,6 +318,53 @@ public actor BackendClient {
     /// The `/api/ws` URL with this credential attached (`?token=` or a one-time `?ticket=`).
     public func gatewaySocketURL() async throws -> URL {
         try await socketURL(path: "api/ws")
+    }
+
+    /// Mints a fresh `/api/ws` URL for roster reconnect paths (e.g. after a 4401 close or
+    /// expired single-use ws-ticket).
+    ///
+    /// - Cookie sessions mint a fresh single-use `/api/auth/ws-ticket`.
+    /// - Automatic loopback sessions re-read the start-page token (single-flight) first.
+    /// - Static token sessions reuse the configured token.
+    /// Never runs automatically inside `GatewaySocket` and never stores or replays passwords.
+    public func refreshGatewaySocketURL() async throws -> URL {
+        switch credential {
+        case .cookies:
+            Self.authLogger.info("refreshGatewaySocketURL: minting fresh ws-ticket")
+            return try await socketURL(path: "api/ws")
+        case .sessionToken:
+            if canAutoDiscoverLoopbackToken {
+                let currentGeneration = await authCoordinator.currentGeneration
+                let refresh = await authCoordinator.refresh(stage: .loopbackToken, failedGeneration: currentGeneration) {
+                    await self.refreshLoopbackSessionToken()
+                }
+                try Task.checkCancellation()
+                guard refresh.shouldRetry else {
+                    Self.authLogger.warning("refreshGatewaySocketURL: loopback token refresh failed")
+                    throw Failure.unauthorized
+                }
+                Self.authLogger.info("refreshGatewaySocketURL: refreshed loopback token URL")
+                return try await socketURL(path: "api/ws")
+            }
+            Self.authLogger.info("refreshGatewaySocketURL: reusing static session token")
+            return try await socketURL(path: "api/ws")
+        case nil:
+            if canAutoDiscoverLoopbackToken {
+                let currentGeneration = await authCoordinator.currentGeneration
+                let refresh = await authCoordinator.refresh(stage: .loopbackToken, failedGeneration: currentGeneration) {
+                    await self.refreshLoopbackSessionToken()
+                }
+                try Task.checkCancellation()
+                guard refresh.shouldRetry else {
+                    Self.authLogger.warning("refreshGatewaySocketURL: loopback token discovery failed")
+                    throw Failure.unauthorized
+                }
+                Self.authLogger.info("refreshGatewaySocketURL: discovered loopback token URL")
+                return try await socketURL(path: "api/ws")
+            }
+            Self.authLogger.warning("refreshGatewaySocketURL: no credential; sign-in required")
+            throw Failure.unauthorized
+        }
     }
 
     /// A WebSocket URL on this backend with the credential attached: the session token, or a
@@ -278,6 +427,100 @@ public actor BackendClient {
         let (data, _) = try await send(path: "api/sessions/\(Self.escape(storedSessionID))/messages", query: query)
         let envelope = try JSONDecoder().decode(BackendMessagesEnvelope.self, from: data)
         return SessionTranscript(sessionID: envelope.sessionID ?? storedSessionID, messages: envelope.messages, hasEarlier: envelope.messages.count >= limit)
+    }
+
+    /// A stored session's metadata row (`GET /api/sessions/{id}`).
+    public func session(id: String, profile: String? = nil) async throws -> HermesSession {
+        let (data, _) = try await send(path: "api/sessions/\(Self.escape(id))", query: Self.profileQuery(profile))
+        return try JSONDecoder().decode(HermesSession.self, from: data)
+    }
+
+    /// Edits a stored session's metadata (`PATCH /api/sessions/{id}`). Only non-nil fields are
+    /// sent in the JSON body. Returns the backend's receipt.
+    @discardableResult
+    public func patchSession(
+        id: String,
+        title: String? = nil,
+        archived: Bool? = nil,
+        hidden: Bool? = nil,
+        pinned: Bool? = nil,
+        unread: Bool? = nil,
+        profile: String? = nil,
+        requestID: String? = nil,
+        expectedRevision: Int? = nil,
+        expectedGeneration: Int? = nil
+    ) async throws -> JSONValue {
+        var body: [String: JSONValue] = [:]
+        if let title { body["title"] = .string(title) }
+        if let archived { body["archived"] = .bool(archived) }
+        if let hidden { body["hidden"] = .bool(hidden) }
+        if let pinned { body["pinned"] = .bool(pinned) }
+        if let unread { body["unread"] = .bool(unread) }
+        if let profile, !profile.isEmpty { body["profile"] = .string(profile) }
+        if let requestID, !requestID.isEmpty { body["request_id"] = .string(requestID) }
+        if let expectedRevision { body["expected_revision"] = .number(Double(expectedRevision)) }
+        if let expectedGeneration { body["expected_generation"] = .number(Double(expectedGeneration)) }
+        let (data, _) = try await send(
+            path: "api/sessions/\(Self.escape(id))",
+            method: "PATCH",
+            body: .object(body)
+        )
+        return (JSONValue.parse(data)) ?? .null
+    }
+
+    /// Edits a stored session with optimistic revision fencing (`GET /api/sessions/{id}/mutation-snapshot`
+    /// followed by `PATCH /api/sessions/{id}`), retrying once on `revision_conflict` or `stale_generation`.
+    /// Falls back to a plain `patchSession` when the backend has no `mutation-snapshot` route.
+    @discardableResult
+    public func fencedPatchSession(
+        id: String,
+        title: String? = nil,
+        archived: Bool? = nil,
+        hidden: Bool? = nil,
+        pinned: Bool? = nil,
+        unread: Bool? = nil,
+        profile: String? = nil
+    ) async throws -> JSONValue {
+        let escaped = Self.escape(id)
+        let profileQuery = Self.profileQuery(profile)
+        for attempt in 0..<2 {
+            let data: Data
+            do {
+                (data, _) = try await send(path: "api/sessions/\(escaped)/mutation-snapshot", query: profileQuery)
+            } catch Failure.http(404, let detail?) where Self.isUnroutedPath(detail) {
+                return try await patchSession(
+                    id: id, title: title, archived: archived, hidden: hidden,
+                    pinned: pinned, unread: unread, profile: profile
+                )
+            }
+            let snapshot = try JSONValue.decode(data)
+            guard snapshot["exists"]?.boolValue == true,
+                  let revision = snapshot["runtime_revision"]?.truncatedIntValue else {
+                throw Failure.http(404, "Session not found")
+            }
+            let generation = snapshot["runtime_generation"]?.truncatedIntValue
+            do {
+                return try await patchSession(
+                    id: id, title: title, archived: archived, hidden: hidden,
+                    pinned: pinned, unread: unread, profile: profile,
+                    requestID: UUID().uuidString,
+                    expectedRevision: revision,
+                    expectedGeneration: generation
+                )
+            } catch Failure.http(409, let detail?) where ["revision_conflict", "stale_generation"].contains(detail) && attempt == 0 {
+                continue
+            }
+        }
+        throw Failure.http(409, "revision_conflict")
+    }
+
+    /// Deletes a stored session (`DELETE /api/sessions/{id}`).
+    public func deleteSession(id: String, profile: String? = nil) async throws {
+        _ = try await send(
+            path: "api/sessions/\(Self.escape(id))",
+            method: "DELETE",
+            query: Self.profileQuery(profile)
+        )
     }
 
     // MARK: - Read state
@@ -407,6 +650,27 @@ public actor BackendClient {
         return false
     }
 
+    /// A paginated slice of chats ordered by most recent activity (`GET /api/sessions?order=recent`).
+    /// The dashboard caps `limit` at 100 (`le=100`); larger requests are clamped here.
+    public func sessionPage(limit: Int, offset: Int, profile: String?) async throws -> SessionPage {
+        let clampedLimit = min(100, max(1, limit))
+        let clampedOffset = max(0, offset)
+        let query = [
+            URLQueryItem(name: "order", value: "recent"),
+            URLQueryItem(name: "limit", value: String(clampedLimit)),
+            URLQueryItem(name: "offset", value: String(clampedOffset)),
+        ] + Self.profileQuery(profile)
+        let (data, _) = try await send(path: "api/sessions", query: query)
+        let page = try JSONDecoder().decode(DashboardSessionPage.self, from: data)
+        let hasMore: Bool
+        if let total = page.total {
+            hasMore = clampedOffset + page.sessions.count < total
+        } else {
+            hasMore = page.sessions.count == clampedLimit
+        }
+        return SessionPage(sessions: page.sessions, hasMore: hasMore)
+    }
+
     /// The newest chats with Hermes' read marks (`GET /api/sessions?order=recent`, the
     /// dashboard's rows carry `last_read_at`; the API server's don't). At most 100 a page.
     public func recentSessions(limit: Int = 100, profile: String?) async throws -> [HermesSession] {
@@ -432,13 +696,118 @@ public actor BackendClient {
 
     /// A 404 that says the route itself is missing (Hermes' catch-all for unmatched `/api/*`, or a
     /// headless `hermes serve`), not that the session or profile is unknown: Desktop's test.
-    static func isUnroutedPath(_ detail: String) -> Bool {
+    public static func isUnroutedPath(_ detail: String) -> Bool {
         let detail = detail.lowercased()
         return detail.contains("no such api endpoint") || detail.contains("endpoint is likely missing")
             || detail.contains("web ui disabled")
     }
 
-    // MARK: - Routines
+    // MARK: - Models, skills & toolsets
+
+    /// `GET /api/model/options` as the backend sent it, isomorphic to `HermesClient.modelOptionsJSON`
+    /// so callers reuse `ModelOptions.read(_:)`.
+    public func modelOptionsJSON(refresh: Bool = false, profile: String? = nil) async throws -> Data {
+        var query = [URLQueryItem(name: "include_unconfigured", value: "false")]
+        if refresh { query.append(URLQueryItem(name: "refresh", value: "1")) }
+        query += Self.profileQuery(profile)
+        return try await send(path: "api/model/options", query: query).0
+    }
+
+    public func modelOptions(refresh: Bool = false, profile: String? = nil) async throws -> ModelOptions {
+        try ModelOptions.read(try await modelOptionsJSON(refresh: refresh, profile: profile))
+    }
+
+    /// Skills for a profile (`GET /api/skills`, top-level JSON array with `enabled`/`locked`/`usage`/`provenance`).
+    public func skills(profile: String? = nil) async throws -> [Skill] {
+        let (data, _) = try await send(path: "api/skills", query: Self.profileQuery(profile))
+        return try JSONDecoder().decode([LossyElement<Skill>].self, from: data).compactMap(\.value)
+    }
+
+    /// Enables or disables a skill (`PUT /api/skills/toggle`).
+    public func setSkillEnabled(_ enabled: Bool, name: String, profile: String? = nil) async throws {
+        var body: [String: JSONValue] = ["name": .string(name), "enabled": .bool(enabled)]
+        if let profile, !profile.isEmpty { body["profile"] = .string(profile) }
+        _ = try await send(path: "api/skills/toggle", method: "PUT", query: Self.profileQuery(profile), body: .object(body))
+    }
+
+    /// Configurable toolsets (`GET /api/tools/toolsets`, top-level JSON array).
+    public func toolsets(profile: String? = nil) async throws -> [Toolset] {
+        let (data, _) = try await send(path: "api/tools/toolsets", query: Self.profileQuery(profile))
+        return try JSONDecoder().decode([LossyElement<Toolset>].self, from: data).compactMap(\.value)
+    }
+
+    /// Enables or disables a configurable toolset (`PUT /api/tools/toolsets/{name}`).
+    public func setToolsetEnabled(_ enabled: Bool, name: String, profile: String? = nil) async throws {
+        var body: [String: JSONValue] = ["enabled": .bool(enabled)]
+        if let profile, !profile.isEmpty { body["profile"] = .string(profile) }
+        _ = try await send(
+            path: "api/tools/toolsets/\(Self.escape(name))", method: "PUT",
+            query: Self.profileQuery(profile), body: .object(body)
+        )
+    }
+
+    // MARK: - Routines & cron
+
+    /// Scheduled jobs (`GET /api/cron/jobs`, top-level JSON array). Nil `profile` lists across all
+    /// profiles as the backend does (`profile=all`).
+    public func cronJobs(profile: String? = nil) async throws -> [CronJob] {
+        let (data, _) = try await send(path: "api/cron/jobs", query: Self.profileQuery(profile))
+        return try JSONDecoder().decode([LossyElement<CronJob>].self, from: data).compactMap(\.value)
+    }
+
+    /// Creates a scheduled job (`POST /api/cron/jobs`, bare job object).
+    public func createCronJob(_ job: NewCronJob, profile: String? = nil) async throws -> CronJob {
+        var body: [String: JSONValue] = [
+            "name": .string(job.name),
+            "schedule": .string(job.schedule),
+            "prompt": .string(job.prompt),
+        ]
+        if let skills = job.skills { body["skills"] = .array(skills.map(JSONValue.string)) }
+        let (data, _) = try await send(path: "api/cron/jobs", method: "POST", query: Self.profileQuery(profile), body: .object(body))
+        return try JSONDecoder().decode(CronJob.self, from: data)
+    }
+
+    /// Updates a scheduled job (`PUT /api/cron/jobs/{id}`, body `{"updates": {...}}`, bare job object).
+    public func updateCronJob(id: String, updates: [String: JSONValue], profile: String? = nil) async throws -> CronJob {
+        let (data, _) = try await send(
+            path: "api/cron/jobs/\(Self.escape(id))", method: "PUT",
+            query: Self.profileQuery(profile), body: .object(["updates": .object(updates)])
+        )
+        return try JSONDecoder().decode(CronJob.self, from: data)
+    }
+
+    /// Pauses a scheduled job (`POST /api/cron/jobs/{id}/pause`, bare job object).
+    public func pauseCronJob(id: String, profile: String? = nil) async throws -> CronJob {
+        let (data, _) = try await send(
+            path: "api/cron/jobs/\(Self.escape(id))/pause", method: "POST",
+            query: Self.profileQuery(profile), body: .object([:])
+        )
+        return try JSONDecoder().decode(CronJob.self, from: data)
+    }
+
+    /// Resumes a paused job (`POST /api/cron/jobs/{id}/resume`, bare job object).
+    public func resumeCronJob(id: String, profile: String? = nil) async throws -> CronJob {
+        let (data, _) = try await send(
+            path: "api/cron/jobs/\(Self.escape(id))/resume", method: "POST",
+            query: Self.profileQuery(profile), body: .object([:])
+        )
+        return try JSONDecoder().decode(CronJob.self, from: data)
+    }
+
+    /// Triggers a job to run now (`POST /api/cron/jobs/{id}/trigger`, bare job object).
+    @discardableResult
+    public func triggerCronJob(id: String, profile: String? = nil) async throws -> CronJob {
+        let (data, _) = try await send(
+            path: "api/cron/jobs/\(Self.escape(id))/trigger", method: "POST",
+            query: Self.profileQuery(profile), body: .object([:])
+        )
+        return try JSONDecoder().decode(CronJob.self, from: data)
+    }
+
+    /// Deletes a scheduled job (`DELETE /api/cron/jobs/{id}`).
+    public func deleteCronJob(id: String, profile: String? = nil) async throws {
+        _ = try await send(path: "api/cron/jobs/\(Self.escape(id))", method: "DELETE", query: Self.profileQuery(profile))
+    }
 
     /// Runs a routine now (REST only; there is no RPC for it).
     public func triggerRoutine(id: String, profile: String) async throws {
@@ -707,7 +1076,98 @@ public actor BackendClient {
                                   accept: accept, captureCookies: captureCookies, timeout: timeout, headers: headers)
     }
 
+    /// Sends one logical request, coalescing concurrent 401s through `authCoordinator`:
+    /// 1. First 401: single-flight re-read of absorbed `Set-Cookie` session cookies -> retry once.
+    /// 2. Still 401: if `.automatic` on loopback, single-flight `discoverSessionToken()` + `useSessionToken`
+    ///    -> retry once; otherwise throw `Failure.unauthorized`.
+    /// 3. Strictly bounded to at most two retries (never loops infinitely).
     private func sendOnce(
+        path: String, method: String, query: [URLQueryItem], body: JSONValue?,
+        authenticated: Bool, accept: String, captureCookies: Bool, timeout: TimeInterval? = nil,
+        headers: [String: String] = [:]
+    ) async throws -> (Data, HTTPURLResponse) {
+        guard authenticated else {
+            return try await executeHTTP(
+                path: path, method: method, query: query, body: body,
+                authenticated: false, accept: accept, captureCookies: captureCookies, timeout: timeout, headers: headers
+            )
+        }
+        if isRefused { throw Failure.signInRequired }
+        guard credential != nil else { throw Failure.unauthorized }
+
+        let initialGeneration = await authCoordinator.currentGeneration
+        do {
+            return try await executeHTTP(
+                path: path, method: method, query: query, body: body,
+                authenticated: true, accept: accept, captureCookies: captureCookies, timeout: timeout, headers: headers
+            )
+        } catch Failure.signInRequired {
+            // Stage 1: single-flight re-read of absorbed Set-Cookie cookies, then retry once.
+            let cookieRefresh = await authCoordinator.refresh(stage: .cookies, failedGeneration: initialGeneration) {
+                await self.reloadAbsorbedCookies()
+            }
+            try Task.checkCancellation()
+            guard cookieRefresh.shouldRetry else {
+                isRefused = true
+                Self.authLogger.warning("401 recovery aborted at cookie stage; sign-in required")
+                throw Failure.unauthorized
+            }
+            do {
+                return try await executeHTTP(
+                    path: path, method: method, query: query, body: body,
+                    authenticated: true, accept: accept, captureCookies: captureCookies, timeout: timeout, headers: headers
+                )
+            } catch Failure.signInRequired {
+                // Stage 2: only `.automatic` on loopback may re-read the start-page session token.
+                guard canAutoDiscoverLoopbackToken else {
+                    isRefused = true
+                    Self.authLogger.warning("401 persisted after cookie retry (non-automatic/non-loopback); sign-in required")
+                    throw Failure.unauthorized
+                }
+                let tokenRefresh = await authCoordinator.refresh(stage: .loopbackToken, failedGeneration: cookieRefresh.generation) {
+                    await self.refreshLoopbackSessionToken()
+                }
+                try Task.checkCancellation()
+                guard tokenRefresh.shouldRetry else {
+                    isRefused = true
+                    Self.authLogger.warning("401 persisted and loopback token refresh failed; sign-in required")
+                    throw Failure.unauthorized
+                }
+                do {
+                    return try await executeHTTP(
+                        path: path, method: method, query: query, body: body,
+                        authenticated: true, accept: accept, captureCookies: captureCookies, timeout: timeout, headers: headers
+                    )
+                } catch Failure.signInRequired {
+                    isRefused = true
+                    Self.authLogger.warning("401 persisted after maximum 2 retries; sign-in required")
+                    throw Failure.unauthorized
+                }
+            }
+        }
+    }
+
+    private func reloadAbsorbedCookies() -> Bool {
+        let hasCookies: Bool = if case .cookies(let jar)? = credential { !jar.isEmpty } else { false }
+        Self.authLogger.info("401 cookie refresh: reloading absorbed cookies (hasCookies=\(hasCookies, privacy: .public))")
+        return true
+    }
+
+    private func refreshLoopbackSessionToken() async -> Bool {
+        Self.authLogger.info("401 loopback refresh: re-reading start-page session token")
+        do {
+            let token = try await discoverSessionToken()
+            useSessionToken(token)
+            Self.authLogger.info("401 loopback refresh: applied refreshed session token")
+            return true
+        } catch {
+            let nsError = error as NSError
+            Self.authLogger.warning("401 loopback refresh failed: \(nsError.domain, privacy: .public) (\(nsError.code, privacy: .public))")
+            return false
+        }
+    }
+
+    private func executeHTTP(
         path: String, method: String, query: [URLQueryItem], body: JSONValue?,
         authenticated: Bool, accept: String, captureCookies: Bool, timeout: TimeInterval? = nil,
         headers: [String: String] = [:]
@@ -724,14 +1184,13 @@ public actor BackendClient {
             request.httpBody = try JSONEncoder().encode(body)
         }
         if authenticated {
-            if isRefused { throw Failure.signInRequired }
             switch credential {
             case .sessionToken(let token):
                 request.setValue(token, forHTTPHeaderField: "X-Hermes-Session-Token")
             case .cookies(let cookies):
                 request.setValue(cookies.map { "\($0.key)=\($0.value)" }.sorted().joined(separator: "; "), forHTTPHeaderField: "Cookie")
             case nil:
-                throw Failure.signInRequired
+                throw Failure.unauthorized
             }
         }
         // After the session's own cookie, so an access gateway's sign-in cookie joins it.
@@ -756,9 +1215,7 @@ public actor BackendClient {
             return (data, http)
         case 401:
             if path == "auth/password-login" { throw Failure.invalidCredentials }
-            // After `absorbCookies`, whose cleared cookies would otherwise lift the stop at once.
-            if authenticated { isRefused = true }
-            throw Failure.signInRequired
+            throw Failure.unauthorized
         case 429:
             throw Failure.rateLimited
         default:

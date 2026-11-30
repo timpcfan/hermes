@@ -380,12 +380,12 @@ final class SetupCenter {
         let profile = workspace.bot.profileName
         let roster = workspace.roster?.isConnected == true ? workspace.roster : nil
         pending = roster == nil ? [.models, .jobs] : Set(Self.waiting.keys)
-        let gateway = workspace.client
+        let tasks = workspace.tasksSource
         var reads: [Task<Void, Never>] = [
             Task { await self.read(.models) { await workspace.loadModelOptions() } },
             Task {
                 // Active tasks whose last run didn't work or whose results didn't arrive.
-                let jobs = await self.read(.jobs) { try? await gateway?.jobs() } ?? []
+                let jobs = await self.read(.jobs) { try? await tasks.jobs() } ?? []
                 self.reads.taskProblems = jobs.filter { !$0.isPaused && ($0.hasFailed || $0.deliveryFailed || $0.missedRun) }
             },
         ]
@@ -503,7 +503,7 @@ final class SetupCenter {
         if case .report(let report) = priority, let id = report.machineID {
             return (priority, id == LocalLaunchJobs.machineID)
         }
-        guard let host = workspace?.bot.baseURL.host(),
+        guard let host = workspace?.bot.primaryURL?.host(),
               await Task.detached(operation: { LocalLaunchJobs.isThisMac(host: host) }).value
         else { return (priority, false) }
         if case .report = priority { return (priority, true) }
