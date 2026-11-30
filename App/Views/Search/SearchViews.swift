@@ -141,7 +141,7 @@ struct SearchResultRow: View {
                         .foregroundStyle(Theme.tertiaryText)
                 }
             }
-            SearchSnippet(runs: runs, prefix: prefix)
+            SearchSnippet(runs: runs, prefix: author)
                 .lineLimit(isCompact ? 1 : 2)
             if let place {
                 SearchPlaceLine(place: place)
@@ -154,11 +154,9 @@ struct SearchResultRow: View {
         hit.result.title ?? hit.result.preview.flatMap { $0.isEmpty ? nil : String($0.prefix(60)) } ?? String(localized: "Untitled chat")
     }
 
-    /// What begins the snippet: who wrote the matched message, or that the match is in tool output
-    /// the chat doesn't show. A search reads tool results too, so a result can be about a file the
-    /// tools wrote rather than anything said (`docs/search.md` §2).
-    private var prefix: String? {
-        if hit.result.role == "tool" { return String(localized: "Tool output") }
+    /// Who wrote the matched message when it wasn't the person. Tool output never reaches a row:
+    /// `ChatSearch` drops those hits (`docs/search.md` §2).
+    private var author: String? {
         guard hit.result.role == "assistant" else { return nil }
         if let place, case .bot(let bot, _) = place { return bot.displayName.isEmpty ? bot.name : bot.displayName }
         return String(localized: "Hermes")
@@ -168,9 +166,7 @@ struct SearchResultRow: View {
         var parts = [title]
         if let date = time { parts.append(Formatting.relativePhrase(date)) }
         let snippet = runs.map(\.text).joined()
-        parts.append(hit.result.role == "tool"
-                     ? String(localized: "matched in tool output: \(snippet)")
-                     : String(localized: "matched: \(prefix.map { "\($0): " } ?? "")\(snippet)"))
+        parts.append(String(localized: "matched: \(author.map { "\($0): " } ?? "")\(snippet)"))
         if let place { parts.append(SearchPlaceLine.text(for: place)) }
         return parts.joined(separator: ", ")
     }

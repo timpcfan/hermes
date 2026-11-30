@@ -52,16 +52,21 @@ def seed():
                       "All good. The NAS was unreachable for 2 min; the job waited for the reconnect and finished. "
                       "212 GB, 0 errors.", timestamp=now - 3 * 86400 + 60)
         # A CJK chat: a one- or two-character word takes Hermes' substring route, whose excerpt has
-        # no markers (`docs/search.md` §1) — search 刘博 to see the app mark it itself, and the
-        # newest hit is a tool row, which the chat doesn't draw ("Tool output:").
-        G.session_row("prj_memory_review", "记忆框架评审", "cli", now - 2 * 86400, now - 2 * 86400 + 310,
+        # no markers (`docs/search.md` §1) — search 刘博 to see the app mark it itself.
+        G.session_row("prj_memory_review", "记忆框架评审", "cli", now - 2 * 86400, now - 2 * 86400 + 300,
                       "背景：2026-10-26 晚与刘博评审 v0.3")
         G.add_message("prj_memory_review", "user", "今晚跟刘博过一遍记忆框架 v0.3。", timestamp=now - 2 * 86400)
+        G.add_message("prj_memory_review", "tool", "wrote /u/people/刘博.md · 3 decisions kept",
+                      tool_name="write_file", timestamp=now - 2 * 86400 + 200)
         G.add_message("prj_memory_review", "assistant",
                       "背景：2026-10-26 晚与刘博（技术负责人，17 级）评审 v0.3，刘博原话是「如果方向对了就先抽驱动」。",
                       timestamp=now - 2 * 86400 + 300)
-        G.add_message("prj_memory_review", "tool", "wrote /u/people/刘博.md · 3 decisions kept",
-                      tool_name="write_file", timestamp=now - 2 * 86400 + 310)
+        # Its only mention is tool output: the app drops that hit, so this chat is not a result.
+        G.session_row("prj_memory_notes", "记忆评审纪要", "cli", now - 4 * 86400, now - 4 * 86400 + 60,
+                      "wrote /u/people/刘博.md")
+        G.add_message("prj_memory_notes", "user", "把评审纪要整理一下。", timestamp=now - 4 * 86400)
+        G.add_message("prj_memory_notes", "tool", "wrote /u/people/刘博.md · 3 decisions kept",
+                      tool_name="write_file", timestamp=now - 4 * 86400 + 60)
     draft = B["add_session"]("writer", "Release notes draft", started=now - 86400 - 3600)
     B["add_message"](draft, "user", "Draft the release notes for 1.3", now - 86400 - 3600)
     B["add_message"](draft, "assistant", "Here's a draft: typed throws, Bot Chat routine cards and faster reconnects. "
