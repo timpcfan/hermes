@@ -222,12 +222,30 @@ struct HermesCommands: Commands {
             .disabled(workspace?.roster == nil)
         Divider()
         Button("Tasks") {
-            workspace?.selection = .tasks
+            if let router {
+                #if os(macOS)
+                router.showsSearchPalette = false
+                #endif
+                if router.usesPanelSheets {
+                    router.sheet = .tasks
+                    return
+                }
+            }
+            workspace?.openPanel(.tasks)
         }
         .keyboardShortcut("1", modifiers: [.command, .shift])
         .disabled(workspace == nil)
         Button("Skills") {
-            workspace?.selection = .skills
+            if let router {
+                #if os(macOS)
+                router.showsSearchPalette = false
+                #endif
+                if router.usesPanelSheets {
+                    router.sheet = .skills
+                    return
+                }
+            }
+            workspace?.openPanel(.skills)
         }
         .keyboardShortcut("2", modifiers: [.command, .shift])
         .disabled(workspace == nil)
@@ -245,7 +263,7 @@ struct HermesCommands: Commands {
         }
         #endif
         CommandGroup(replacing: .newItem) {
-            if let workspace, workspace.detailRoute(compact: false) == .tasks {
+            if let workspace, router?.isShowingTasks == true || workspace.detailRoute(compact: false) == .tasks {
                 // In Tasks, ⌘N opens New Task, as + does (`docs/tasks.md` §4).
                 Button("New Task") {
                     workspace.pendingNewTask = .empty

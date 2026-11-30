@@ -18,6 +18,10 @@ enum WindowSheet: Identifiable {
     case scanner
     /// ⌘K: jump to a chat, Bot, place or gateway.
     case quickOpen
+    /// Tasks, over the window on iPad and Mac.
+    case tasks
+    /// Skills, over the window on iPad and Mac.
+    case skills
     /// Stats, over the window on iPad and Mac.
     case monitoring
 
@@ -26,6 +30,8 @@ enum WindowSheet: Identifiable {
         case .addGateway: "add"
         case .editGateway(let bot): "edit-\(bot.id)"
         case .settings: "settings"
+        case .tasks: "tasks"
+        case .skills: "skills"
         case .monitoring: "monitoring"
         case .pairing(let botID): "pairing-\(botID)"
         case .connect(let link, _): "connect-\(link.gateway.absoluteString)"
@@ -93,6 +99,21 @@ final class WindowRouter {
     var isShowingQuickOpen: Bool {
         if case .quickOpen = sheet { true } else { false }
     }
+
+    var isShowingTasks: Bool {
+        if case .tasks = sheet { true } else { false }
+    }
+
+    #if os(macOS)
+    /// Mac and regular-width iPad windows show Tasks and Skills in sheets rather than replacing
+    /// the selected chat.
+    @ObservationIgnored let usesPanelSheets = true
+    #else
+    /// Regular-width iPad windows show Tasks and Skills in sheets; compact iPhone windows keep
+    /// them in the tab stack. Synced from `MainView`'s window size class (sheets on iPad report a
+    /// compact size class of their own).
+    @ObservationIgnored var usesPanelSheets = false
+    #endif
 
     /// ⌘K: opens Quick Open, or closes it if it's up. Leaves other sheets alone.
     func toggleQuickOpen() {

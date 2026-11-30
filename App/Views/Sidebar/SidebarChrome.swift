@@ -240,19 +240,17 @@ struct SidebarFooter: View {
                 label: String(localized: "Tasks"),
                 symbol: "calendar.badge.clock",
                 shortcut: "⇧⌘1",
-                isSelected: workspace.selection == .tasks,
                 identifier: "sidebar.footer.tasks"
             ) {
-                workspace.pick(.tasks)
+                router?.sheet = .tasks
             }
             SidebarFooterButton(
                 label: String(localized: "Skills"),
                 symbol: "book.closed",
                 shortcut: "⇧⌘2",
-                isSelected: workspace.selection == .skills,
                 identifier: "sidebar.footer.skills"
             ) {
-                workspace.pick(.skills)
+                router?.sheet = .skills
             }
             SidebarFooterButton(
                 label: statsString("Stats"),
@@ -298,7 +296,6 @@ private struct SidebarFooterButton: View {
     let label: String
     let symbol: String
     var shortcut: String?
-    var isSelected = false
     let identifier: String
     let action: () -> Void
 
@@ -316,18 +313,17 @@ private struct SidebarFooterButton: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: iconSize, weight: .medium))
-                .foregroundStyle(isSelected || isHovered ? Theme.primaryText : Theme.secondaryText)
+                .foregroundStyle(isHovered ? Theme.primaryText : Theme.secondaryText)
                 .frame(maxWidth: .infinity, minHeight: buttonHeight)
                 .background(
                     RoundedRectangle(cornerRadius: SidebarMetrics.rowRadius, style: .continuous)
-                        .fill(isSelected ? Theme.rowSelected : isHovered ? Theme.rowHover : .clear)
+                        .fill(isHovered ? Theme.rowHover : .clear)
                 )
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
         .accessibilityLabel(Text(verbatim: label))
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier(identifier)
         .help(Text(verbatim: shortcut.map { "\(label) (\($0))" } ?? label))
     }

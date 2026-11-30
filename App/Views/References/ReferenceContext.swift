@@ -82,7 +82,7 @@ struct ReferenceContext: Equatable {
     func showSkill(_ name: String) {
         guard let workspace else { return }
         workspace.pendingSkillQuery = name
-        workspace.selection = .skills
+        workspace.openPanel(.skills)
     }
 
     /// A gateway file a message named (`GatewayFileLink`) or sent (`ReplyAttachment`): its File
