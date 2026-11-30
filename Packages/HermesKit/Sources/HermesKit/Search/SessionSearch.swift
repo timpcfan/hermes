@@ -90,6 +90,10 @@ public struct SessionSearchResult: Identifiable, Hashable, Sendable {
     /// Whether the gateway marked the matched words itself (`>>>`/`<<<`).
     public var snippetIsMarked: Bool { snippet.contains(">>>") || snippet.contains("<<<") }
 
+    /// The match is in tool output (a file a tool wrote, a command's log) rather than in something
+    /// said: the chat never draws those rows (`docs/search.md` §2).
+    public var isToolOutput: Bool { role == "tool" }
+
     /// The snippet as runs, with the words the search matched marked. The gateway marks them on
     /// its FTS and trigram routes; its CJK substring route (a one- or two-character word goes
     /// through a LIKE scan) sends a plain excerpt instead, so the words typed in are marked here and
@@ -185,6 +189,12 @@ public enum SessionSearch {
         query.split(whereSeparator: \.isWhitespace)
             .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "\"")) }
             .filter { !$0.isEmpty }
+    }
+
+    /// What a search found, without the hits whose matched message is tool output. The chat never
+    /// draws tool rows, so a result about a file a tool wrote reads as noise (`docs/search.md` §2).
+    public static func said(_ results: [SessionSearchResult]) -> [SessionSearchResult] {
+        results.filter { !$0.isToolOutput }
     }
 
     /// Chats whose title matches every word of `query` (prefix match, case and diacritics

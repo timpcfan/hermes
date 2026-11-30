@@ -53,8 +53,9 @@ is one row; branches stay separate rows. Each result (`SessionSearchResult`):
   they're highlighted and opening the result still finds its message.
 - `role`: who wrote the matched message (`user`, `assistant`, `tool`); empty for ID and title
   matches. When it's `assistant` the snippet starts with "Hermes:" or the Bot's name. A `tool` hit
-  is tool output — a file a tool wrote, a command's log — which the chat never draws, so its snippet
-  starts with "Tool output:".
+  is tool output — a file a tool wrote, a command's log — and the chat never draws those rows, so the
+  app drops it before it reaches a row: a result about a file a tool wrote reads as noise
+  (`SessionSearch.said`).
 - `source`, `model`, `session_started`, `last_active`, `message_count`, `archived`, `profile`.
   `last_active` comes from the chat's session row on every result Hermes finds a row for (else it
   is the start): the newer of the turn heartbeat and the newest stored row, so a heartbeat or a
@@ -81,8 +82,7 @@ is one row; branches stay separate rows. Each result (`SessionSearchResult`):
 
 - **Count line:** "4 chats mention “reconnect”". A failed search shows the error there instead.
 - **Row** (`searchResultRow`): title (else the preview, else "Untitled chat") and time, the
-  highlighted snippet (tool output says "Tool output:" first: it matched there, though the chat
-  never draws it), then where it lives: the Bot's face and name, "Task run · *task name*", or
+  highlighted snippet, then where it lives: the Bot's face and name, "Task run · *task name*", or
   "Settled" for a settled (archived) chat, whose title is a shade quieter (`docs/inbox.md` §2a).
   While searching, the inbox's regions give way to these flat results, settled chats included.
 - **The time** (`ChatSearch.time(of:)`, `SessionSearchResult.time(row:)`) is the one the chat's
@@ -145,8 +145,9 @@ chat; `-HERMES_SEARCH` and `-HERMES_PALETTE` type for you):
 - One row per chat even after the chat was compressed.
 - The highlight matches the `>>>` and `<<<` markers, and the markers never show.
 - A two-character CJK word (the gateway's substring route, no markers in its snippet) is still
-  highlighted in the row, and opening the result lands on the message with it; a hit inside tool
-  output says "Tool output:" first, since the chat doesn't draw that output.
+  highlighted in the row, and opening the result lands on the message with it.
+- A hit whose matched message is tool output is never a row (the chat doesn't draw that output);
+  its chat is left out and the count line counts what's shown.
 - Opening a result lands on the message and flashes it, also when it's older than the first page.
 - Tasks lists only task runs; Bots shows faces; Search All clears a chip.
 - "zsh" finds zsh startup time (dotfiles) by its title, at its last message 32 days ago, not the
