@@ -12,6 +12,8 @@ struct UserBubble: View {
     /// The bubble's colour: the surface, or the canvas where it sits on a surface (the welcome
     /// tour's card on iPad and the Mac).
     var fill = Theme.surface
+    /// The time under the bubble, in the chat's transcript only.
+    var showsTime = false
 
     @State private var previewing: ImageAttachment?
     @State private var previewingSkill: String?
@@ -78,6 +80,44 @@ struct UserBubble: View {
     }
 
     var body: some View {
+        VStack(alignment: .trailing, spacing: 8) {
+            message
+                .overlay(alignment: .bottomTrailing) {
+                    if !reactions.isEmpty {
+                        ReactionPill(emoji: reactions)
+                            .offset(x: -8, y: 22)
+                    }
+                }
+                // The pill hangs off the message's corner, and the time below it mustn't sit
+                // under the pill: the room keeps the two apart.
+                .padding(.bottom, reactions.isEmpty ? 0 : 18)
+            if showsTime, let timestamp = entry.timestamp {
+                Text(timestamp.formatted(date: .omitted, time: .shortened))
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.tertiaryText)
+                    .padding(.trailing, 2)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.leading, 56)
+        .modifier(MessageAccessibility(
+            // A voice message speaks for itself: its length, its transcript, play and scrub.
+            isVoice: entry.voicePath != nil,
+            label: quoted.map { Text("You, quoting \(spokenQuotes($0)): \(spokenText)") } ?? Text("You: \(spokenText)"),
+            hint: entry.fileNames.isEmpty ? Text(verbatim: "") : Text("With \(entry.fileNames.formatted(.list(type: .and)))")
+        ))
+        // Where VoiceOver lands when reading back brings this message in (`docs/chat.md` §1).
+        .modifier(VoiceOverLandingTarget())
+        // A message is one element, so it ends its row.
+        .environment(\.voiceOverLandingEnds, true)
+        .sheet(item: $previewing) { image in
+            ImagePreview(image: image)
+        }
+    }
+
+    /// The pictures and the bubble itself, without the time under them.
+    private var message: some View {
         VStack(alignment: .trailing, spacing: 8) {
             if !images.isEmpty {
                 imageGrid
@@ -180,28 +220,6 @@ struct UserBubble: View {
                     ShareLink(item: parts.plainText)
                 }
             }
-        }
-        .overlay(alignment: .bottomTrailing) {
-            if !reactions.isEmpty {
-                ReactionPill(emoji: reactions)
-                    .offset(x: -8, y: 22)
-            }
-        }
-        .padding(.bottom, reactions.isEmpty ? 0 : 18)
-        .frame(maxWidth: .infinity, alignment: .trailing)
-        .padding(.leading, 56)
-        .modifier(MessageAccessibility(
-            // A voice message speaks for itself: its length, its transcript, play and scrub.
-            isVoice: entry.voicePath != nil,
-            label: quoted.map { Text("You, quoting \(spokenQuotes($0)): \(spokenText)") } ?? Text("You: \(spokenText)"),
-            hint: entry.fileNames.isEmpty ? Text(verbatim: "") : Text("With \(entry.fileNames.formatted(.list(type: .and)))")
-        ))
-        // Where VoiceOver lands when reading back brings this message in (`docs/chat.md` §1).
-        .modifier(VoiceOverLandingTarget())
-        // A message is one element, so it ends its row.
-        .environment(\.voiceOverLandingEnds, true)
-        .sheet(item: $previewing) { image in
-            ImagePreview(image: image)
         }
     }
 
