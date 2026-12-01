@@ -234,6 +234,20 @@ public struct SessionPage: Decodable, Sendable {
     }
 }
 
+/// A stored session's fence for a fenced edit (`GET /api/sessions/{id}/mutation-snapshot`):
+/// whether it exists, and the revision and runtime generation an edit must name.
+public struct MutationSnapshot: Equatable, Sendable {
+    public var exists: Bool
+    public var revision: Int?
+    public var generation: Int?
+
+    public init(exists: Bool, revision: Int?, generation: Int?) {
+        self.exists = exists
+        self.revision = revision
+        self.generation = generation
+    }
+}
+
 /// The dashboard's `GET /api/sessions` (`hermes serve`): `{sessions, total, limit, offset}`.
 struct DashboardSessionPage: Decodable {
     var sessions: [HermesSession]
