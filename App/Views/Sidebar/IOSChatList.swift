@@ -18,6 +18,8 @@ struct IOSChatList: View {
     @State private var renameText = ""
     @State private var deleting: HermesSession?
     @State private var actionError: HermesError?
+    /// The custom snooze being set: a date and time from the menu's "Custom…".
+    @State private var customSnooze: SnoozeCustom?
 
     var body: some View {
         List {
@@ -65,6 +67,12 @@ struct IOSChatList: View {
             Button("OK", role: .cancel) {}
         } message: { error in
             Text(error.errorDescription ?? "")
+        }
+        .sheet(item: $customSnooze) { custom in
+            SnoozeCustomSheet(title: custom.session.displayTitle, isChange: custom.isChange,
+                              date: custom.date) { date in
+                setSnooze(custom.session, until: date, isChange: custom.isChange)
+            }
         }
     }
 
@@ -123,10 +131,11 @@ struct IOSChatList: View {
         let isWhole = listed.count == top.count
         let hasMarkAll = isWhole && workspace.inboxScope.unreadOnly && !top.isEmpty
         let hasWorking = isWhole && !sections.working.isEmpty
+        let hasSnoozed = isWhole && snoozedRegionShown
         let hasSettled = isWhole && settledRegionShown
         let pinnedCount = min(listed.count, sections.pinned.count)
         let dividers = topDividers(of: Array(listed), pinnedCount: pinnedCount, hasMarkAll: hasMarkAll,
-                                   hasWorking: hasWorking, hasSettled: hasSettled)
+                                   hasWorking: hasWorking, hasSnoozed: hasSnoozed, hasSettled: hasSettled)
         ForEach(listed, id: \.stableID) { session in
             sessionRow(session)
                 .sidebarRowDivider(dividers[session.stableID] ?? SidebarRowDivider.none)
@@ -141,20 +150,23 @@ struct IOSChatList: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 16)
             .modifier(SidebarRowInsets())
-            .sidebarRowDivider(hasWorking || hasSettled ? .section : .none)
+            .sidebarRowDivider(hasWorking || hasSnoozed || hasSettled ? .section : .none)
         }
         if hasWorking {
             InboxRegionHeader(title: String(localized: "Working"), count: sections.working.count, isExpanded: $workspace.workingExpanded)
                 // Folded, the header itself ends the region; open, its last row does.
-                .sidebarRowDivider(workspace.workingExpanded ? .none : (hasSettled ? .section : .none))
+                .sidebarRowDivider(workspace.workingExpanded ? .none
+                                   : (hasSnoozed || hasSettled ? .section : .none))
             if workspace.workingExpanded {
-                let workingDividers = rowDividers(of: sections.working, followedByAnotherRegion: hasSettled)
+                let workingDividers = rowDividers(of: sections.working,
+                                                  followedByAnotherRegion: hasSnoozed || hasSettled)
                 ForEach(sections.working, id: \.stableID) { session in
                     sessionRow(session)
                         .sidebarRowDivider(workingDividers[session.stableID] ?? SidebarRowDivider.none)
                 }
             }
         }
+        if isWhole { snoozedRegion }
         if isWhole { settledRegion }
         // The next page loads from a row at the very end that draws nothing, as in the sidebar, so
         // no loading rows stand below Settled (`docs/inbox.md` §5 Paging).
@@ -171,14 +183,15 @@ struct IOSChatList: View {
     /// and a region's last row get the stronger one where another region follows, and the list's
     /// last row has none.
     private func topDividers(of listed: [HermesSession], pinnedCount: Int,
-                             hasMarkAll: Bool, hasWorking: Bool, hasSettled: Bool) -> [String: SidebarRowDivider] {
+                             hasMarkAll: Bool, hasWorking: Bool, hasSnoozed: Bool,
+                             hasSettled: Bool) -> [String: SidebarRowDivider] {
         var plan = RowDividerPlan<String>()
         let pinned = listed.prefix(pinnedCount).map(\.stableID)
         let main = listed.dropFirst(pinned.count).map(\.stableID)
         // Pinned and Main are regions of their own, with no header between them.
         plan.add(pinned, boundary: main.isEmpty && hasMarkAll ? .line : .section)
         plan.add(main, boundary: hasMarkAll ? .line : .section)
-        plan.isFollowedByContent = hasMarkAll || hasWorking || hasSettled
+        plan.isFollowedByContent = hasMarkAll || hasWorking || hasSnoozed || hasSettled
         return plan.dividers
     }
 
@@ -189,6 +202,102 @@ struct IOSChatList: View {
         plan.add(rows.map(\.stableID), boundary: .section)
         plan.isFollowedByContent = followedByAnotherRegion
         return plan.dividers
+    }
+
+    // MARK: Snoozed (`docs/inbox.md` §2a Snoozed)
+
+    /// Snoozed: set-aside chats, the soonest back on top, between Working and Settled. Folded, it
+    /// still counts them; a snoozed chat opened from search shows even then.
+    @ViewBuilder
+    private var snoozedRegion: some View {
+        @Bindable var snoozed = workspace.snoozed
+        if snoozedRegionShown {
+            InboxRegionHeader(title: String(localized: "Snoozed"), count: snoozedCount,
+                              isExpanded: $snoozed.isExpanded, showsActivity: snoozed.hasActivity)
+                // Folded, the header itself ends the region; open, its last row does.
+                .sidebarRowDivider(snoozed.isExpanded ? .none : (settledRegionShown ? .section : .none))
+            let rows = snoozedShownRows
+            let dividers = rowDividers(of: rows, followedByAnotherRegion: settledRegionShown)
+            ForEach(rows, id: \.stableID) { session in
+                snoozedRow(session)
+                    .sidebarRowDivider(dividers[session.stableID] ?? SidebarRowDivider.none)
+            }
+        }
+    }
+
+    /// Whether Snoozed has a header to draw, folded or open.
+    private var snoozedRegionShown: Bool {
+        snoozedCount > 0
+    }
+
+    /// The region's count: its rows the filter holds, plus a chat opened from search that the
+    /// filter leaves out (`docs/inbox.md` §5).
+    private var snoozedCount: Int {
+        let listed = workspace.inboxSections.snoozed
+        guard let revealed = workspace.snoozed.revealed else { return listed.count }
+        return listed.count + (listed.contains { $0.stableID == revealed.stableID } ? 0 : 1)
+    }
+
+    /// Snoozed's rows as the list shows them: open, all of them; folded, only a snoozed chat
+    /// revealed from search, if one is.
+    private var snoozedShownRows: [HermesSession] {
+        var rows = workspace.snoozed.isExpanded ? workspace.inboxSections.snoozed : []
+        if let revealed = workspace.snoozed.revealed, !rows.contains(where: { $0.stableID == revealed.stableID }) {
+            rows.insert(revealed, at: 0)
+        }
+        return rows
+    }
+
+    /// A snoozed chat reads like a Main row, with its countdown at the line's end in place of the
+    /// state; its menu can bring it back or change the countdown.
+    @ViewBuilder
+    private func snoozedRow(_ session: HermesSession) -> some View {
+        SidebarRow(isSelected: false, height: InboxMetrics.botRowHeight) {
+            workspace.pick(.session(session.stableID))
+        } label: {
+            IOSChatRow(session: session, workspace: workspace,
+                       trailingText: SnoozedTimeText.short(for: session, workspace: workspace))
+        }
+        .contextMenu {
+            Button("Un-snooze", systemImage: "bell") { unSnooze(session) }
+            Menu("Change Snooze", systemImage: "clock.arrow.circlepath") {
+                SnoozeMenuContent(workspace: workspace, session: session, isChange: true,
+                                  onPick: { setSnooze(session, duration: $0, isChange: true) },
+                                  onCustom: { customSnooze = SnoozeCustom(session: session, isChange: true) })
+            }
+            .disabled(!workspace.snoozed.canWrite(session))
+            Divider()
+            Button("Rename…", systemImage: "pencil") {
+                renameText = session.title ?? ""
+                renaming = session
+            }
+            Button("Copy Session ID", systemImage: "number") { Pasteboard.copy(session.id) }
+            Divider()
+            Button("Delete…", systemImage: "trash", role: .destructive) { deleting = session }
+        }
+        // One phase: the menu alone, no swipe (`docs/inbox.md` §2a Snoozed).
+        .accessibilityAction(named: Text("Un-snooze")) { unSnooze(session) }
+    }
+
+    private func unSnooze(_ session: HermesSession) {
+        Task { await run { try await workspace.unSnooze(session) } }
+    }
+
+    /// A menu pick sets the countdown, or changes a snoozed chat's (`docs/inbox.md` §5 Snooze).
+    private func setSnooze(_ session: HermesSession, duration: SnoozeDuration, isChange: Bool) {
+        setSnooze(session, until: duration.until(from: .now), isChange: isChange)
+    }
+
+    private func setSnooze(_ session: HermesSession, until: Date?, isChange: Bool) {
+        Task {
+            await run {
+                if isChange {
+                    try await workspace.changeSnoozeDuration(session, until: until)
+                } else {
+                    try await workspace.snooze(session, until: until)
+                }
+            }
+        }
     }
 
     /// Whether the Settled region has a header to draw (`settledRegion`).
@@ -352,6 +461,13 @@ struct IOSChatList: View {
         }
         Button("Copy Session ID", systemImage: "number") { Pasteboard.copy(session.id) }
         Divider()
+        // Snooze (`docs/inbox.md` §5 Snooze): greyed where the gateway's plugin can't take it.
+        Menu("Snooze", systemImage: "moon.zzz") {
+            SnoozeMenuContent(workspace: workspace, session: session,
+                              onPick: { setSnooze(session, duration: $0, isChange: false) },
+                              onCustom: { customSnooze = SnoozeCustom(session: session) })
+        }
+        .disabled(!workspace.snoozed.canWrite(session))
         Button("Settle", systemImage: "checkmark.circle") { archive(session) }
         Button("Delete…", systemImage: "trash", role: .destructive) { deleting = session }
     }
