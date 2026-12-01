@@ -149,13 +149,14 @@ public struct InboxSectionsCache<Row> {
         /// What the filter reads besides the list (the unread badges under Unread).
         public var filterInputs: Int
         public var waiting: [String]
-        /// The snoozed keys, sorted: the region moves when one is set aside or comes back.
-        public var snoozed: [String]
+        /// The snoozed region's revision: its records and rows, which move when one is set aside,
+        /// changes its countdown, or comes back.
+        public var snoozed: Int
 
         public init(sessions: Int, activity: InboxActivity, returns: [String: Date],
                     working: [String: Date] = [:], lines: Int,
                     scope: InboxScope, filterInputs: Int, waiting: [String],
-                    snoozed: [String] = []) {
+                    snoozed: Int = 0) {
             self.sessions = sessions
             self.activity = activity
             self.returns = returns

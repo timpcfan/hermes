@@ -107,6 +107,30 @@ public struct SnoozedPage: Decodable, Equatable, Sendable {
     public var isSupported: Bool { schemaVersion == Self.supportedSchemaVersion }
 }
 
+/// What one profile's snooze plugin is doing (`docs/inbox.md` §2a Snoozed, degradation): a plugin
+/// that isn't installed hides the region and greys the menu for that profile; a gateway that
+/// can't be reached keeps the snapshot on screen, read-only.
+public enum SnoozeAvailability: Equatable, Sendable {
+    case unknown
+    /// `/list` answered with a schema this app knows.
+    case ready
+    /// 404 (not installed) or a schema this app doesn't know: no region, no Snooze.
+    case missing
+    /// 5xx, a timeout, signed out: the snapshot draws the region; writes wait.
+    case offline
+
+    public static func classify(_ error: any Error) -> SnoozeAvailability {
+        guard let failure = error as? BackendClient.Failure else { return .offline }
+        if case .http(404, _) = failure { return .missing }
+        return .offline
+    }
+
+    /// The region can show (its rows may still be empty).
+    public var showsRegion: Bool { self == .ready || self == .offline }
+    /// Snooze, Un-snooze and a new countdown can be written.
+    public var allowsWrites: Bool { self == .ready }
+}
+
 /// `POST /api/plugins/hermes-snooze/snooze`'s answer: the record the plugin wrote.
 struct SnoozeEnvelope: Decodable {
     var ok: Bool

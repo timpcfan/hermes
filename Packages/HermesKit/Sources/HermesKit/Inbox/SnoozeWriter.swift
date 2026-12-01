@@ -8,6 +8,15 @@ public enum SnoozeEffectError: Error, Equatable, Sendable {
     case missingSession
     /// The request didn't land: signed out, offline, a 5xx. Try again later.
     case unavailable
+
+    /// The same split for a `BackendClient` failure: only a 404 is "gone"; everything else may
+    /// come back, so no record is ever removed on it.
+    public static func from(_ error: any Error) -> SnoozeEffectError {
+        if case BackendClient.Failure.http(404, _)? = error as? BackendClient.Failure {
+            return .missingSession
+        }
+        return .unavailable
+    }
 }
 
 /// What `POST /api/plugins/hermes-snooze/unsnooze` answered.
