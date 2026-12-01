@@ -237,5 +237,12 @@ struct SnoozedListTests {
         #expect(SnoozeTimeText.short(until: now.addingTimeInterval(2 * 3600), now: now) == "2h")
         #expect(SnoozeTimeText.short(until: now.addingTimeInterval(3 * 86_400), now: now) == "3d")
         #expect(SnoozeTimeText.short(until: now.addingTimeInterval(-1), now: now) == String(localized: "now"))
+        // A length picked a moment ago: its whole unit, not 60m or 24h.
+        #expect(SnoozeTimeText.short(until: now.addingTimeInterval(3600 - 1), now: now) == "1h")
+        #expect(SnoozeTimeText.short(until: now.addingTimeInterval(86_400 - 1), now: now) == "1d")
+        #expect(SnoozeTimeText.short(until: now.addingTimeInterval(6 * 86_400), now: now) == "6d")
+        // A week out, the row names the day instead of counting down.
+        let far = now.addingTimeInterval(7 * 86_400)
+        #expect(SnoozeTimeText.short(until: far, now: now) == far.formatted(.dateTime.month(.abbreviated).day()))
     }
 }
