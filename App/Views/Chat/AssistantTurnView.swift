@@ -343,29 +343,39 @@ struct AssistantTurnView: View, Equatable {
     private var footer: some View {
         switch turn.state {
         case .stopped:
-            Text("Stopped")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(Theme.secondaryText)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(Theme.surface, in: Capsule())
-            if !turn.copyableText.isEmpty {
-                MessageActions(text: turn.copyableText, listen: listenReading, onBranch: onBranch) { replyMenu }
-                    .environment(\.voiceOverLandingEnds, landingEnd == .actions)
+            HStack(alignment: .center, spacing: 8) {
+                Text("Stopped")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.secondaryText)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Theme.surface, in: Capsule())
+                if !turn.copyableText.isEmpty {
+                    MessageActions(text: turn.copyableText, listen: listenReading, onBranch: onBranch) { replyMenu }
+                        .environment(\.voiceOverLandingEnds, landingEnd == .actions)
+                }
+                TurnReceipt(turn: turn)
             }
         case .failed where turn.lostTrack:
             // Its header says it, with Reload (`turnHeaderLost`).
             EmptyView()
         case .failed(let message):
-            Label(message, systemImage: "exclamationmark.triangle")
-                .font(Theme.Typography.caption.weight(.medium))
-                .foregroundStyle(Theme.warning)
-                .modifier(VoiceOverLandingTarget())
-                .environment(\.voiceOverLandingEnds, landingEnd == .failure)
+            HStack(alignment: .center, spacing: 8) {
+                Label(message, systemImage: "exclamationmark.triangle")
+                    .font(Theme.Typography.caption.weight(.medium))
+                    .foregroundStyle(Theme.warning)
+                    .modifier(VoiceOverLandingTarget())
+                    .environment(\.voiceOverLandingEnds, landingEnd == .failure)
+                TurnReceipt(turn: turn)
+            }
         case .complete:
-            if !turn.copyableText.isEmpty {
-                MessageActions(text: turn.copyableText, listen: listenReading, onBranch: onBranch) { replyMenu }
-                    .environment(\.voiceOverLandingEnds, landingEnd == .actions)
+            // The receipt shares the actions' row: the speed after the glyphs, the time at the end.
+            HStack(alignment: .center, spacing: 8) {
+                if !turn.copyableText.isEmpty {
+                    MessageActions(text: turn.copyableText, listen: listenReading, onBranch: onBranch) { replyMenu }
+                        .environment(\.voiceOverLandingEnds, landingEnd == .actions)
+                }
+                TurnReceipt(turn: turn)
             }
             if let usage = turn.usage, alwaysShowsUsage || showsUsage {
                 UsageFooter(usage: usage)
