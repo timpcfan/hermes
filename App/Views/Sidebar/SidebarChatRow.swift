@@ -23,6 +23,9 @@ struct SidebarChatRow: View {
     /// (`docs/inbox.md` §2): Settle in Main, Un-settle in Settled. Nil where there's nothing to
     /// offer yet — a chat whose first message still waits for the gateway.
     var hoverAction: ChatRowHoverAction?
+    /// The corner's words in place of the chat's state: "2h", "Indefinitely" on a Snoozed row
+    /// (`docs/inbox.md` §2a Snoozed). Nil elsewhere.
+    var trailingText: String?
 
     @Environment(\.sidebarRowHovered) private var rowHovered
 
@@ -51,6 +54,12 @@ struct SidebarChatRow: View {
                 // the same corner, one click to settle or un-settle the chat.
                 if rowHovered, let hoverAction {
                     ChatRowHoverButton(action: hoverAction)
+                        .transition(.opacity)
+                } else if let trailingText {
+                    Text(trailingText)
+                        .font(SidebarMetrics.chatDetailFont.weight(.medium))
+                        .foregroundStyle(Theme.secondaryText)
+                        .lineLimit(1)
                         .transition(.opacity)
                 } else {
                     ChatRowStatusBadge(state: row.state, startedAt: row.startedAt,
@@ -97,7 +106,7 @@ struct SidebarChatRow: View {
         }
         .padding(.vertical, 7)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(row.spoken)
+        .accessibilityLabel(trailingText.map { "\(row.spoken), \($0)" } ?? row.spoken)
     }
 
     /// Line three's left side: where the chat came from — "app", "terminal", "telegram". The
@@ -129,6 +138,10 @@ struct ChatRowHoverAction {
 
     static func unsettle(_ action: @escaping () -> Void) -> ChatRowHoverAction {
         ChatRowHoverAction(title: "Un-settle", symbol: "tray.and.arrow.up", action: action)
+    }
+
+    static func unsnooze(_ action: @escaping () -> Void) -> ChatRowHoverAction {
+        ChatRowHoverAction(title: "Un-snooze", symbol: "bell", action: action)
     }
 }
 

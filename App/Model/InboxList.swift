@@ -130,6 +130,9 @@ extension BotWorkspace {
             workingSince: { self.workingSince[$0.stableID] },
             snoozed: snoozedKeys
         )
+        // The plugin's order (`docs/inbox.md` §2a Snoozed): a chat with a time first, soonest on
+        // top, then the ones that stay, most recently set aside first.
+        sections.snoozed = SnoozedList.ordered(sections.snoozed, key: \.stableID, entries: snoozed.list.entries)
         // Unread and Needs You narrow Main only: what's pinned, running or settled stays in view.
         if scope.narrowsMain {
             sections.main = sections.main.filter { session in
