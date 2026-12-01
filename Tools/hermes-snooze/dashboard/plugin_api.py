@@ -67,14 +67,14 @@ class SnoozeRequest(BaseModel):
     profile: Optional[str] = None
     stable_id: str = Field(min_length=1)
     session_id: str = Field(min_length=1)
-    until: Optional[StrictInt] = None
+    until: Optional[StrictInt] = Field(default=None, ge=0)
 
 
 class UnsnoozeRequest(BaseModel):
     profile: Optional[str] = None
     stable_id: str = Field(min_length=1)
     # Absent means "delete regardless"; null means "only while it is snoozed forever".
-    expected_until: Optional[StrictInt] = None
+    expected_until: Optional[StrictInt] = Field(default=None, ge=0)
 
 
 @router.get("/list")

@@ -250,6 +250,15 @@ def test_rejects_bool_timestamps(tmp_path: Path) -> None:
         store.snooze("stable", "session", True)
 
 
+def test_rejects_negative_timestamps(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+
+    with pytest.raises(ValueError):
+        store.snooze("stable", "session", -1)
+    with pytest.raises(ValueError):
+        store.unsnooze("stable", -1)
+
+
 def test_concurrent_process_writes_lose_nothing(tmp_path: Path) -> None:
     if "fork" not in multiprocessing.get_all_start_methods():
         pytest.skip("fork start method is not available")

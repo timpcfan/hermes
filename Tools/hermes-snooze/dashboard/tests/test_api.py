@@ -220,6 +220,11 @@ def test_non_integer_expected_until_is_rejected(client: TestClient) -> None:
     assert response.status_code == 422
 
 
+def test_negative_timestamps_are_rejected(client: TestClient) -> None:
+    assert snooze(client, until=-1).status_code == 422
+    assert unsnooze(client, expected_until=-1).status_code == 422
+
+
 def test_state_is_written_as_a_map_keyed_by_stable_id(tmp_path, client: TestClient) -> None:
     snooze(client, until=1764003600)
 
