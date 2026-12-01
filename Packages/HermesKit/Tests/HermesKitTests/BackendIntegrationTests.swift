@@ -111,7 +111,7 @@ struct BackendIntegrationTests {
             "api/mock/close-sessions", method: "POST", body: .object(["session_id": .string(stored)]))
 
         let picked = ModelSelection(provider: "openrouter", model: "openai/gpt-5")
-        let outcome = await RunSettingsApply.run(
+        let outcome = try await RunSettingsApply.run(
             wanted: RunSettings(model: picked, effort: .high),
             applied: RunSettings(model: before, effort: nil),
             runtime: deadRuntime,
@@ -127,7 +127,8 @@ struct BackendIntegrationTests {
                 let runtime = try #require(resumed["session_id"]?.stringValue)
                 let reported = Self.model(in: resumed["info"])
                 return RunSettingsApply.Reattach(runtime: runtime, applied: RunSettings(model: reported, effort: nil))
-            }
+            },
+            confirm: { _, _ in .keepCurrentModel }
         )
         #expect(outcome.runtime != deadRuntime)
         #expect(outcome.modelApplied)
