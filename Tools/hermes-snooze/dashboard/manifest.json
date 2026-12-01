@@ -1,0 +1,10 @@
+{
+  "name": "hermes-snooze",
+  "label": "Snoozed chats",
+  "description": "Stores which chats the Hermes app has snoozed, and until when, so every device sees the same Snoozed section.",
+  "version": "0.1.0",
+  "tab": {
+    "hidden": true
+  },
+  "api": "plugin_api.py"
+}
