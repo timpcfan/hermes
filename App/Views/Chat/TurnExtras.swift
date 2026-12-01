@@ -514,6 +514,54 @@ struct RiskNote: View {
     }
 }
 
+// MARK: - Receipt
+
+/// A finished reply's speed and the time it arrived, at the end of its actions' row
+/// (`docs/chat.md` §1, 12): "38 t/s" after the actions, the time against the row's end. Running
+/// turns show neither (the header already says what Hermes is doing), and a receipt with nothing
+/// to say draws nothing, never a placeholder.
+struct TurnReceipt: View {
+    let turn: AssistantTurn
+
+    var body: some View {
+        let meta = ReplyMeta(tps: turn.usage?.avgTPS, finishedAt: turn.finishedAt)
+        if meta.isEmpty {
+            EmptyView()
+        } else {
+            // Narrow rows and large type drop the speed first; the time stays against the end.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    if let tpsText = meta.tpsText { Text(tpsText) }
+                    Spacer(minLength: 8)
+                    if let timeText = meta.timeText { Text(timeText) }
+                }
+                HStack {
+                    Spacer(minLength: 8)
+                    if let timeText = meta.timeText { Text(timeText) }
+                }
+            }
+            .font(.footnote)
+            .foregroundStyle(Theme.tertiaryText)
+            .monospacedDigit()
+            .lineLimit(1)
+            .frame(maxWidth: .infinity)
+            // One element: "Received at 14:32, 38 tokens per second".
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(spoken(meta))
+        }
+    }
+
+    private func spoken(_ meta: ReplyMeta) -> String {
+        let speed = turn.usage?.avgTPS.flatMap { $0.isFinite && $0 >= 1 ? Int($0.rounded()) : nil }
+        switch (meta.timeText, speed) {
+        case let (time?, rate?): return String(localized: "Received at \(time), \(rate) tokens per second")
+        case let (time?, nil): return String(localized: "Received at \(time)")
+        case let (nil, rate?): return String(localized: "\(rate) tokens per second")
+        case (nil, nil): return ""
+        }
+    }
+}
+
 // MARK: - Notes under a turn
 
 /// Tokens, cost and context use for a finished turn.
