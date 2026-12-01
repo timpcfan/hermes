@@ -164,7 +164,8 @@ struct QueueTray: View {
     }
 
     /// What the queue waits for (`UpNextWait`): never "when this reply is done" with no reply
-    /// running, or above messages that only go with a Send.
+    /// running, or above messages that only go with a Send. A turn that holds the chat with nothing
+    /// on screen says so with its time and Check instead (`hiddenHoldTitle`).
     private var subtitle: String? {
         switch conversation.upNextWait {
         case .editing:
@@ -181,6 +182,8 @@ struct QueueTray: View {
             return String(localized: "sends when the gateway's turn ends")
         case .reply:
             return String(localized: "sends when this reply is done")
+        case .hiddenTurn:
+            return nil
         case .gatewayAway:
             return String(localized: "sends when \(conversation.gatewayName) is back")
         case .yourSend:
@@ -265,17 +268,37 @@ struct QueueTray: View {
             Image(systemName: "clock")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(Theme.secondaryText)
-            Group {
-                if let subtitle {
-                    Text("Up next · \(subtitle)")
-                } else {
-                    Text("Up next")
+            if conversation.upNextWait == .hiddenTurn {
+                hiddenHoldTitle
+                Button {
+                    conversation.checkHiddenTurn()
+                } label: {
+                    if conversation.isCheckingHiddenTurn {
+                        Text("Checking…")
+                    } else {
+                        Text("Check")
+                    }
                 }
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(Theme.secondaryText)
+                .buttonStyle(.plain)
+                .disabled(conversation.isCheckingHiddenTurn)
+                .accessibilityLabel("Check whether Hermes is still working in this chat")
+                .accessibilityHint("Attaches to the reply if it's running, or lets Up Next send if it isn't")
+            } else {
+                Group {
+                    if let subtitle {
+                        Text("Up next · \(subtitle)")
+                    } else {
+                        Text("Up next")
+                    }
+                }
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Theme.secondaryText)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityAddTraits(.isHeader)
             }
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(Theme.secondaryText)
-            .lineLimit(1)
-            .frame(maxWidth: .infinity, alignment: .leading)
             if !items.isEmpty, !isEditing {
                 Button("Clear") {
                     conversation.clearQueue()
@@ -287,6 +310,28 @@ struct QueueTray: View {
             }
         }
         .padding(.horizontal, 4)
+        // The hidden hold keeps its buttons reachable on their own; everything else reads as one
+        // heading, as before.
+        .accessibilityElement(children: conversation.upNextWait == .hiddenTurn ? .contain : .combine)
+    }
+
+    /// A turn holds the chat but no reply is on screen: Hermes is still in this chat, for how long,
+    /// and Check asks whether it still runs (`docs/follow-ups.md` §4). Never "sends when this reply
+    /// is done" with nothing to see.
+    private var hiddenHoldTitle: some View {
+        HStack(spacing: 4) {
+            Text("Up next · Hermes is still working in this chat")
+                .lineLimit(1)
+            if let started = conversation.hiddenTurnStartedAt {
+                TimelineView(.periodic(from: started, by: 1)) { context in
+                    Text(Formatting.duration(context.date.timeIntervalSince(started)))
+                        .monospacedDigit()
+                }
+            }
+        }
+        .font(.footnote.weight(.semibold))
+        .foregroundStyle(Theme.secondaryText)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
     }

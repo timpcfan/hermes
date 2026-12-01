@@ -58,10 +58,10 @@ struct UpNextStateTests {
 
     // MARK: What the tray waits for (`UpNextWait`)
 
-    private func wait(editing: Bool = false, forChat: Bool = false, turn: Bool = false, reachable: Bool = true,
-                      onGateway: Bool = false, allHeld: Bool = false) -> UpNextWait {
-        UpNextWait.of(isEditing: editing, waitsForChat: forChat, turnHoldsChat: turn, reachable: reachable,
-                      heldOnGateway: onGateway, allHeld: allHeld)
+    private func wait(editing: Bool = false, forChat: Bool = false, turn: Bool = false, onScreen: Bool = true,
+                      reachable: Bool = true, onGateway: Bool = false, allHeld: Bool = false) -> UpNextWait {
+        UpNextWait.of(isEditing: editing, waitsForChat: forChat, turnHoldsChat: turn, replyOnScreen: onScreen,
+                      reachable: reachable, heldOnGateway: onGateway, allHeld: allHeld)
     }
 
     @Test func theTraySaysWhenThisReplyIsDoneOnlyWhileOneRuns() {
@@ -70,6 +70,18 @@ struct UpNextStateTests {
         #expect(wait() == .sendSendsFirst)
         #expect(wait(reachable: false) == .gatewayAway)
         #expect(wait(turn: true, reachable: false) == .gatewayAway)
+    }
+
+    @Test func aTurnThatHoldsTheChatWithNoReplyOnScreenNeverPromisesOne() {
+        // Finishing the last turn, or a turn open on the gateway with nothing streaming here: the
+        // tray says Hermes is still working instead of naming a reply nobody can see.
+        #expect(wait(turn: true, onScreen: false) == .hiddenTurn)
+        #expect(wait(turn: false, onScreen: false) == .sendSendsFirst)
+        // The holds that win over it still do: a held chat, a Send-only queue, an away gateway.
+        #expect(wait(forChat: true, turn: true, onScreen: false) == .chat)
+        #expect(wait(turn: true, onScreen: false, allHeld: true) == .yourSend)
+        #expect(wait(turn: true, onScreen: false, reachable: false) == .gatewayAway)
+        #expect(wait(turn: true, onScreen: false, onGateway: true) == .hiddenTurn)
     }
 
     @Test func messagesThatOnlyGoWithASendNeverSitUnderSendsWhenDone() {
