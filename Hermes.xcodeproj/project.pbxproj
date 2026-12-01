@@ -65,6 +65,7 @@
 		2CA298038D6DF6B17D41A377 /* mathjax-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 525C70C400BDC1F9E12B81ED /* mathjax-LICENSE.txt */; };
 		2CDCD7D12F6F20451550637F /* NewChatComposerUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 482FA8388891E6768541ABD4 /* NewChatComposerUITests.swift */; };
 		2D17C956E128D49C1EB89CCD /* HermesMarkPath.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58216F3283638D4CA643E82E /* HermesMarkPath.swift */; };
+		2D5FE5D2DA4727CC91356C72 /* InflightRequests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 331F269CEA61510C97DD81B4 /* InflightRequests.swift */; };
 		2DC3776495C4F68E39D3297D /* ConnectionsComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6A985699450F23889560E3E /* ConnectionsComponents.swift */; };
 		2E56D21615803B8B726D385C /* FollowUpTranscript.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF8F5504ABF1AFEDBCC0CA7B /* FollowUpTranscript.swift */; };
 		2EF1608288D92A95F6B36798 /* RoutineRunsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95903E53FFB93FF78A51B5C3 /* RoutineRunsView.swift */; };
@@ -187,6 +188,7 @@
 		7F168A710171B04B1FD3277A /* Effects.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8186567282DB3FFB0DD3172 /* Effects.swift */; };
 		8114AC295E6F71E005E77AA1 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 3BE9E26294360C9EDBE2AC4C /* PrivacyInfo.xcprivacy */; };
 		81AEB5B4B8DB60FCEA0F51FC /* HermesVoiceEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4E8D804398B2FA4A08F5813 /* HermesVoiceEngine.swift */; };
+		8580D8C639A3896A9B0F4F7E /* MonitoringInflightRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8924ACD5C080EDEA22CCB37 /* MonitoringInflightRow.swift */; };
 		86515792C814FCDEAB0CB7DD /* GatewayAccessView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDE879C0F30313EED6BB8C63 /* GatewayAccessView.swift */; };
 		8663174E02D9BDF1BC270291 /* WelcomeDemo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11EA5EF1AAB5B7B845A055F6 /* WelcomeDemo.swift */; };
 		86872F98BB9420D033F6D558 /* PairingSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = EACA4AA1B8418DE48E92A67F /* PairingSheet.swift */; };
@@ -479,6 +481,7 @@
 		323D6625E6C8E75666E70022 /* HeyHermes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeyHermes.swift; sourceTree = "<group>"; };
 		32FEB6EC4505CB736C4449D6 /* HermesApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HermesApp.swift; sourceTree = "<group>"; };
 		330FBC1003F4899C51BE0895 /* HermesMark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HermesMark.swift; sourceTree = "<group>"; };
+		331F269CEA61510C97DD81B4 /* InflightRequests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InflightRequests.swift; sourceTree = "<group>"; };
 		3439C275B99D8ACDCA4C022F /* PushPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushPresentation.swift; sourceTree = "<group>"; };
 		34C884FE6D52DB3AA7608E2F /* PluginProfilesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginProfilesView.swift; sourceTree = "<group>"; };
 		35D215F7FDAE63FE0C08BF3E /* ServerViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerViews.swift; sourceTree = "<group>"; };
@@ -662,6 +665,7 @@
 		B83C2D7B4FEAF12F2B50F155 /* TalkShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TalkShortcuts.swift; sourceTree = "<group>"; };
 		B84164182BC8A67B056F80BA /* MemoryModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryModel.swift; sourceTree = "<group>"; };
 		B88CB26D81243C7B77D55505 /* UnreadStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnreadStore.swift; sourceTree = "<group>"; };
+		B8924ACD5C080EDEA22CCB37 /* MonitoringInflightRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MonitoringInflightRow.swift; sourceTree = "<group>"; };
 		B8BECC184C825C1C5D85FA50 /* SnoozedChats.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnoozedChats.swift; sourceTree = "<group>"; };
 		B9EE4E9AF91FF1C64243F017 /* TalkIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TalkIntents.swift; sourceTree = "<group>"; };
 		BA504D55CDD8FAB2620DD1DD /* TimeWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimeWidgets.swift; sourceTree = "<group>"; };
@@ -1213,6 +1217,7 @@
 				2BA130514841F895F341DD77 /* CommandViews.swift */,
 				0A20A7F4B520874AB71118EA /* EmptyChatView.swift */,
 				CF8F5504ABF1AFEDBCC0CA7B /* FollowUpTranscript.swift */,
+				331F269CEA61510C97DD81B4 /* InflightRequests.swift */,
 				52DB9C9178484F460FCC7459 /* ListenViews.swift */,
 				6106F66348ECC91AAFC6C963 /* MachineMessageViews.swift */,
 				0DC4B53D1793821CF9E229CD /* ModelPicker.swift */,
@@ -1510,6 +1515,7 @@
 			isa = PBXGroup;
 			children = (
 				5374403A6772D04CDC57AAD7 /* MonitoringExitsView.swift */,
+				B8924ACD5C080EDEA22CCB37 /* MonitoringInflightRow.swift */,
 				9B54EDE4B51318013E8D3D13 /* MonitoringModelsView.swift */,
 				01FD43413E905FB45614FFA4 /* MonitoringRequestsView.swift */,
 				DCE687AB670CFB75A5DD7861 /* MonitoringSettingsView.swift */,
@@ -1973,6 +1979,7 @@
 				E11819CE4E4433DE79FC0DE8 /* InboxScopeFilters.swift in Sources */,
 				B34E4D2279B3A817B84EE793 /* InboxSidebar.swift in Sources */,
 				93C65D710F17956F27B7FC14 /* IndicatorsGallery.swift in Sources */,
+				2D5FE5D2DA4727CC91356C72 /* InflightRequests.swift in Sources */,
 				752BCD5B083EC8C7EA024CE4 /* InlineFlow.swift in Sources */,
 				8C660C45CE3AB127523CCEFD /* InspectorModel.swift in Sources */,
 				8FDC36B962A236B74A64FE64 /* InspectorPanel.swift in Sources */,
@@ -2019,6 +2026,7 @@
 				A37442CB11F0646DFDE70BE0 /* ModelPicker.swift in Sources */,
 				6A5942B84D513F4363F7DECB /* MonitoringCopy.swift in Sources */,
 				A7D155AEEBC48C3997ACB228 /* MonitoringExitsView.swift in Sources */,
+				8580D8C639A3896A9B0F4F7E /* MonitoringInflightRow.swift in Sources */,
 				057D71F0E966D659FD9820E2 /* MonitoringModel.swift in Sources */,
 				A35E1EF5AAEF476E3291C8BB /* MonitoringModelsView.swift in Sources */,
 				4948B7AD2D875F3C844E8D93 /* MonitoringNavigation.swift in Sources */,
