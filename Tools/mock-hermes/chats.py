@@ -231,9 +231,11 @@ def resume_chat(params):
             "queued": {"user": runtime["queue"][0]["text"]} if runtime.get("queue") else None}
 
 
-def turn_elsewhere(stored, text, reply, seconds, display_kind="internal_notification", display_metadata=None):
+def turn_elsewhere(stored, text, reply, seconds, display_kind="internal_notification", display_metadata=None,
+                   silent=False):
     """backend.py's `turn_elsewhere` for a normal chat (`/api/mock/turn-elsewhere`): Hermes starts a
-    turn by itself, its events go to whoever is attached, and a reap stops it where it is."""
+    turn by itself, its events go to whoever is attached, and a reap stops it where it is. `silent`
+    starts it without its start's events, as when the app's socket was down when it began."""
     extra = {"display_kind": display_kind}
     if display_metadata:
         extra["display_metadata"] = display_metadata
@@ -258,8 +260,9 @@ def turn_elsewhere(stored, text, reply, seconds, display_kind="internal_notifica
             runtime.update(running=True, interrupt=False, turn_started=time.time())
             runtime["inflight"] = {"user": text, "assistant": "", "streaming": True, "display_kind": display_kind}
         chat_add_message(stored, "user", text, **extra)
-        emit(sid, "session.info", {"running": True})
-        emit(sid, "message.start", {})
+        if not silent:
+            emit(sid, "session.info", {"running": True})
+            emit(sid, "message.start", {})
         deadline = time.time() + max(0.0, seconds - 2)
         while time.time() < deadline:
             if interrupted(sid):

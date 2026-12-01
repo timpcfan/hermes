@@ -1268,13 +1268,18 @@ out with a message waiting in Up Next, and the queue never sent either.
     per turn as always. A queued message the stored chat already has from since the chat was held
     isn't sent again: it stays in Up Next, held for a Send ("Not sent").
   - A turn still runs: the chat is attached to it, so it streams on here, and Up Next sends when it
-    ends.
+    ends. One that started while the last turn was still finishing here (Hermes starts a turn by
+    itself when a background process finishes) is remembered and shows as soon as that finish hands
+    over, rather than skipped because a turn was already on screen (`RemoteTurnAttach`).
   - The gateway can't be asked (offline): it asks again 10 s later. Meanwhile Send queues.
   - A turn whose end went unheard and whose stored rows are being read isn't stuck, even with
     nothing running: it's asked again 10 s later, and its own recovery settles it (§2, one turn,
     one place). Settling it here dropped the turn and the person's message from the chat when
     Bot Mode answered those reads with a 502, which is read again as a busy answer past the 10 s
     (`StuckTurn.outcome(running:recovering:)`).
+  - Up Next's **Check** asks the same question at once while a turn holds the chat with nothing on
+    screen ([follow-ups.md](follow-ups.md) §4): a running turn is attached and shows, none settles
+    the chat from its stored rows and the queue goes, once.
 - **A quiet turn never counts forever** (`QuietTurn`). A socket can go quiet without closing (a
   phone asleep as the reply ended, a network that drops a connection's traffic), so a turn
   working over it never hears its end, and the header counted "Thinking…" until the app's cache

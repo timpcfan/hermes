@@ -485,6 +485,34 @@ final class ConversationModel: Identifiable {
         live?.turn.startedAt ?? attachedTurnStartedAt ?? hiddenHoldSince
     }
 
+    /// Check is asking the gateway about the hidden hold (`checkHiddenTurn`).
+    private(set) var isCheckingHiddenTurn = false
+
+    /// Check, in Up Next's header (`UpNextWait.hiddenTurn`): asks the gateway about a turn that
+    /// holds this chat with no reply on screen. A turn that runs is attached here and shows (one
+    /// this chat is still finishing shows once it has); none settles the chat from its stored rows
+    /// and lets Up Next go, once the messages the stored chat already has are held
+    /// (`settleStuckTurn`, `docs/chat.md` §4b, `docs/follow-ups.md` §4).
+    func checkHiddenTurn() {
+        guard upNextWait == .hiddenTurn, !isCheckingHiddenTurn, sessionID != nil, gatewayRoster?.isConnected == true else { return }
+        isCheckingHiddenTurn = true
+        let heldSince = hiddenHoldSince ?? .now
+        let newestBefore = rawMessages.last?.id
+        Task { [weak self] in
+            guard let self else { return }
+            let running = await self.gatewayRunning()
+            self.isCheckingHiddenTurn = false
+            // A running turn is attached (or remembered until this chat's finish hands over).
+            // Only "nothing runs" settles the hold and releases the queue.
+            guard running == false,
+                  StuckTurn.holds(isTurnOpen: self.isBotTurnOpen, isFinishing: self.isFinishing, isWorking: self.isWorking)
+            else { return }
+            self.stuckTurnWatch?.cancel()
+            self.stuckTurnWatch = nil
+            await self.settleStuckTurn(heldSince: heldSince, newestBefore: newestBefore)
+        }
+    }
+
     /// Hermes's refusal behind `chatHolder`, until a message goes.
     @ObservationIgnored private var chatHold: ChatHold?
     @ObservationIgnored private var chatWaitRetry: Task<Void, Never>?

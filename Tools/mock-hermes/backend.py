@@ -2171,13 +2171,16 @@ PROCESS_NOTICE, PROCESS_META = process_notice(
 PROCESS_REPLY = "Writer finished the release notes: three fixes and the new share sheet. They're in notes/1.4.md."
 
 
-def turn_elsewhere(stored, text, reply, seconds, display_kind="internal_notification", display_metadata=None):
+def turn_elsewhere(stored, text, reply, seconds, display_kind="internal_notification", display_metadata=None,
+                   silent=False):
     """A turn Hermes starts in a chat by itself, the way a background process's completion notice or a
     routine run in the live session does: no prompt from a client, its events go to whoever is attached
     (the app joins it as a turn started elsewhere), and it runs about `seconds`. The live session's
     `inflight` carries the notice and its `display_kind` (`_start_inflight_turn`); with
     `--turn-isolation` its row is stored that much later. A reap (`/api/mock/drop-sockets {reap}`)
-    interrupts it where it is: nothing more is stored or sent."""
+    interrupts it where it is: nothing more is stored or sent. `silent` starts it without its start's
+    events, as when the app's socket was down when it began: a turn it never saw (Up Next's Check finds
+    it, `docs/follow-ups.md` §4)."""
     extra = {"display_kind": display_kind}
     if display_metadata:
         extra["display_metadata"] = display_metadata
@@ -2201,8 +2204,9 @@ def turn_elsewhere(stored, text, reply, seconds, display_kind="internal_notifica
         late = CONFIG.get("turn_isolation") or 0
         if late <= 0:
             add_message(stored, "user", text, **extra)
-        emit(sid, "session.info", {"running": True})
-        emit(sid, "message.start", {})
+        if not silent:
+            emit(sid, "session.info", {"running": True})
+            emit(sid, "message.start", {})
         if late > 0:
             time.sleep(late)
             add_message(stored, "user", text, **extra)
@@ -4042,7 +4046,7 @@ class Handler(BaseHTTPRequestHandler):
             kind, meta = ("process_complete", PROCESS_META) if not body.get("text") else (body.get("display_kind") or "internal_notification", None)
             done = bool(stored and run) and run(stored, body.get("text") or PROCESS_NOTICE,
                                                body.get("reply") or PROCESS_REPLY, float(body.get("seconds") or 8),
-                                               kind, meta)
+                                               kind, meta, silent=bool(body.get("silent")))
             return self.send_json(200 if done else 404, {"ok": done})
         if url.path == "/api/mock/burst":
             # Mock-only: a busy gateway's messages all at once (docs/development.md, Hangs).
