@@ -479,8 +479,9 @@ end handing over: `-HERMES_SEND "write swift widgets" -HERMES_SEND_AFTER 6 -HERM
 chat answer 4009, new sockets are cut for `outage` seconds, and with `reap` (Hermes's is 20) a
 session no socket came back for in that many seconds is interrupted and let go, so the next resume
 gets a fresh, idle one with nothing to replay), `POST /api/mock/turn-elsewhere {session_id | profile,
-seconds, text, reply, display_kind}` has Hermes start a turn in that chat by itself, as when a
-background process finishes (about 8 s; without `text` it answers a finished `message_agent`
+seconds, text, reply, display_kind, silent}` has Hermes start a turn in that chat by itself, as when a
+background process finishes (about 8 s; `silent: true` starts it without its start's events, so the
+app never saw it begin, as when its socket was down: Up Next's Check attaches to it; without `text` it answers a finished `message_agent`
 delivery's notice, tagged `process_complete` as the TUI gateway starts it, with the delivery
 runner's long command, its quoted JSON and its JSON reply under `Output:`, stored late under
 `--turn-isolation`; with `text`, `display_kind` (default `internal_notification`) tags it; with

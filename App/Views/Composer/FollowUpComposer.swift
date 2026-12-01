@@ -270,6 +270,21 @@ struct QueueTray: View {
                 .foregroundStyle(Theme.secondaryText)
             if conversation.upNextWait == .hiddenTurn {
                 hiddenHoldTitle
+                Button {
+                    conversation.checkHiddenTurn()
+                } label: {
+                    if conversation.isCheckingHiddenTurn {
+                        Text("Checking…")
+                    } else {
+                        Text("Check")
+                    }
+                }
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(Theme.secondaryText)
+                .buttonStyle(.plain)
+                .disabled(conversation.isCheckingHiddenTurn)
+                .accessibilityLabel("Check whether Hermes is still working in this chat")
+                .accessibilityHint("Attaches to the reply if it's running, or lets Up Next send if it isn't")
             } else {
                 Group {
                     if let subtitle {
