@@ -343,17 +343,20 @@ struct AssistantTurnView: View, Equatable {
     private var footer: some View {
         switch turn.state {
         case .stopped:
-            HStack(alignment: .center, spacing: 8) {
-                Text("Stopped")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Theme.secondaryText)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Theme.surface, in: Capsule())
-                if !turn.copyableText.isEmpty {
+            Text("Stopped")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Theme.secondaryText)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Theme.surface, in: Capsule())
+            if !turn.copyableText.isEmpty {
+                // The receipt shares the actions' row; the badge keeps its own line above.
+                HStack(alignment: .center, spacing: 8) {
                     MessageActions(text: turn.copyableText, listen: listenReading, onBranch: onBranch) { replyMenu }
                         .environment(\.voiceOverLandingEnds, landingEnd == .actions)
+                    TurnReceipt(turn: turn)
                 }
+            } else {
                 TurnReceipt(turn: turn)
             }
         case .failed where turn.lostTrack:
