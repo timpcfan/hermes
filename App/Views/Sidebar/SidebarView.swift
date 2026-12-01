@@ -21,6 +21,8 @@ struct SidebarView: View {
     @State private var renameText = ""
     @State private var deleting: HermesSession?
     @State private var actionError: HermesError?
+    /// The custom snooze being set: a date and time from the menu's "Custom…".
+    @State private var customSnooze: SnoozeCustom?
     /// Until the window is on screen the chats list one screenful, so the window shows without
     /// laying out every kept chat first (`docs/inbox.md` §1).
     @State private var isFirstFrame = true
@@ -148,6 +150,12 @@ struct SidebarView: View {
                 Button("OK", role: .cancel) {}
             } message: { error in
                 Text(error.errorDescription ?? "")
+            }
+            .sheet(item: $customSnooze) { custom in
+                SnoozeCustomSheet(title: custom.session.displayTitle, isChange: custom.isChange,
+                                  date: custom.date) { date in
+                    setSnooze(custom.session, until: date, isChange: custom.isChange)
+                }
             }
     }
 
@@ -434,10 +442,13 @@ struct SidebarView: View {
         let hasMarkAll = isWhole && workspace.inboxScope.unreadOnly && !top.isEmpty
         let hasWorking = isWhole && !sections.working.isEmpty
         let workingShown = hasWorking && workspace.workingExpanded
+        let hasSnoozed = isWhole && snoozedRegionShown
+        let snoozedRows = isWhole ? snoozedShownRows : []
         let hasSettled = isWhole && settledHeaderShown
         let settledRows = isWhole ? settledShownRows : []
         let dividers = chatDividers(top: Array(listed), hasMarkAll: hasMarkAll, hasWorking: hasWorking,
-                                    workingShown: workingShown, hasSettled: hasSettled,
+                                    workingShown: workingShown, hasSnoozed: hasSnoozed,
+                                    snoozedRows: snoozedRows, hasSettled: hasSettled,
                                     settledRows: settledRows, working: Array(sections.working))
         ForEach(listed, id: \.stableID) { session in
             sessionRow(session)
@@ -481,10 +492,17 @@ struct SidebarView: View {
             }
         }
         if isWhole {
-            settledRegion(rows: settledRows, dividers: dividers, needsAnchor: firstAnchorID == nil && !hasWorking)
+            // Snoozed sits between Working and Settled (`docs/inbox.md` §2a): set aside, but not
+            // done, so it comes before the person's finished chats.
+            if hasSnoozed {
+                snoozedRegion(rows: snoozedRows, dividers: dividers,
+                              needsAnchor: firstAnchorID == nil && !hasWorking)
+            }
+            settledRegion(rows: settledRows, dividers: dividers,
+                          needsAnchor: firstAnchorID == nil && !hasWorking && !hasSnoozed)
         }
         #if os(macOS)
-        if firstAnchorID == nil, !hasWorking, !hasSettled {
+        if firstAnchorID == nil, !hasWorking, !hasSnoozed, !hasSettled {
             // An empty Chats list still needs an anchor inside its List so KeptListScroll finds
             // and hides its NSScrollView while Bots is shown (`docs/inbox.md` §5).
             KeptListAnchor()
@@ -511,7 +529,8 @@ struct SidebarView: View {
     /// block on this side of the app, a line between a region's rows, the stronger one under a
     /// region's last row while a header or another region follows, and none under the list's last.
     private func chatDividers(top: [HermesSession], hasMarkAll: Bool, hasWorking: Bool,
-                              workingShown: Bool, hasSettled: Bool, settledRows: [HermesSession],
+                              workingShown: Bool, hasSnoozed: Bool, snoozedRows: [HermesSession],
+                              hasSettled: Bool, settledRows: [HermesSession],
                               working: [HermesSession]) -> [String: SidebarRowDivider] {
         var plan = RowDividerPlan<String>()
         plan.add(top.map(\.stableID), boundary: hasMarkAll ? .line : .section)
@@ -521,10 +540,12 @@ struct SidebarView: View {
         if workingShown {
             plan.add(working.map(\.stableID), boundary: .section)
         }
+        plan.add(snoozedRows.map(\.stableID), boundary: .section)
         plan.add(settledRows.map(\.stableID), boundary: .none)
         // A folded region still has its header after the last row, so that row keeps a section
         // line rather than ending the list.
-        plan.isFollowedByContent = settledRows.isEmpty && (hasSettled || (hasWorking && !workingShown))
+        plan.isFollowedByContent = settledRows.isEmpty
+            && (hasSettled || (hasSnoozed && snoozedRows.isEmpty) || (hasWorking && !workingShown))
         return plan.dividers
     }
 
@@ -613,6 +634,107 @@ struct SidebarView: View {
             #if os(macOS)
             .accessibilityAction(named: Text("Un-settle")) { unsettle(session) }
             #endif
+    }
+
+    // MARK: Snoozed (`docs/inbox.md` §2a Snoozed)
+
+    /// Snoozed: set-aside chats, the soonest back on top, between Working and Settled. Folded, it
+    /// still counts them; a snoozed chat opened from search shows even then. Absent when no plugin
+    /// answered for the profile, or nothing is set aside.
+    @ViewBuilder
+    private func snoozedRegion(rows: [HermesSession], dividers: [String: SidebarRowDivider],
+                               needsAnchor: Bool = false) -> some View {
+        @Bindable var snoozed = workspace.snoozed
+        InboxRegionHeader(title: String(localized: "Snoozed"), count: snoozedCount,
+                          isExpanded: $snoozed.isExpanded, showsActivity: snoozed.hasActivity)
+            #if os(macOS)
+            .background {
+                if needsAnchor {
+                    KeptListAnchor()
+                }
+            }
+            #endif
+        ForEach(rows, id: \.stableID) { session in
+            snoozedRow(session)
+                .sidebarRowDivider(dividers[session.stableID] ?? SidebarRowDivider.none)
+        }
+    }
+
+    /// Whether Snoozed has a header to draw, folded or open.
+    private var snoozedRegionShown: Bool {
+        snoozedCount > 0
+    }
+
+    /// The region's count: its rows the filter holds, plus a chat opened from search that the
+    /// filter leaves out (`docs/inbox.md` §5).
+    private var snoozedCount: Int {
+        let listed = workspace.inboxSections.snoozed
+        guard let revealed = workspace.snoozed.revealed else { return listed.count }
+        return listed.count + (listed.contains { $0.stableID == revealed.stableID } ? 0 : 1)
+    }
+
+    /// Snoozed's rows as the list shows them: open, all of them; folded, only a snoozed chat
+    /// revealed from search, if one is. The revealed chat is first when the list doesn't hold it.
+    private var snoozedShownRows: [HermesSession] {
+        var rows = workspace.snoozed.isExpanded ? workspace.inboxSections.snoozed : []
+        if let revealed = workspace.snoozed.revealed, !rows.contains(where: { $0.stableID == revealed.stableID }) {
+            rows.insert(revealed, at: 0)
+        }
+        return rows
+    }
+
+    /// A snoozed chat reads like a Main row, with its countdown at the line's end in place of the
+    /// state. Under the pointer its state gives way to Un-snooze, and its menu can change the
+    /// countdown.
+    @ViewBuilder
+    private func snoozedRow(_ session: HermesSession) -> some View {
+        SessionRow(session: session, workspace: workspace,
+                   hoverAction: .unsnooze { unSnooze(session) },
+                   trailingText: SnoozedTimeText.short(for: session, workspace: workspace))
+            .contextMenu {
+                Button("Un-snooze", systemImage: "bell") { unSnooze(session) }
+                Menu("Change Snooze", systemImage: "clock.arrow.circlepath") {
+                    SnoozeMenuContent(workspace: workspace, session: session, isChange: true,
+                                      onPick: { setSnooze(session, duration: $0, isChange: true) },
+                                      onCustom: { customSnooze = SnoozeCustom(session: session, isChange: true) })
+                }
+                .disabled(!workspace.snoozed.canWrite(session))
+                Divider()
+                Button("Rename…", systemImage: "pencil") {
+                    renameText = session.title ?? ""
+                    renaming = session
+                }
+                Button("Copy Session ID", systemImage: "number") { Pasteboard.copy(session.id) }
+                Divider()
+                Button("Delete…", systemImage: "trash", role: .destructive) { deleting = session }
+            }
+            // One phase: the menu alone, no swipe (`docs/inbox.md` §2a Snoozed).
+            .accessibilityAction(named: Text("Un-snooze")) { unSnooze(session) }
+    }
+
+    private func unSnooze(_ session: HermesSession) {
+        Task { await run { try await workspace.unSnooze(session) } }
+    }
+
+    /// A menu pick sets the countdown, or changes a snoozed chat's (`docs/inbox.md` §5 Snooze).
+    private func setSnooze(_ session: HermesSession, duration: SnoozeDuration, isChange: Bool) {
+        guard let until = duration.until(from: .now) else {
+            setSnooze(session, until: nil, isChange: isChange)
+            return
+        }
+        setSnooze(session, until: until, isChange: isChange)
+    }
+
+    private func setSnooze(_ session: HermesSession, until: Date?, isChange: Bool) {
+        Task {
+            await run {
+                if isChange {
+                    try await workspace.changeSnoozeDuration(session, until: until)
+                } else {
+                    try await workspace.snooze(session, until: until)
+                }
+            }
+        }
     }
 
     @ViewBuilder
@@ -723,6 +845,14 @@ struct SidebarView: View {
             Pasteboard.copy(session.id)
         }
         Divider()
+        // Snooze (`docs/inbox.md` §5 Snooze): the one place a chat is set aside for a while. Greyed
+        // where the gateway's plugin can't take it.
+        Menu("Snooze", systemImage: "moon.zzz") {
+            SnoozeMenuContent(workspace: workspace, session: session,
+                              onPick: { setSnooze(session, duration: $0, isChange: false) },
+                              onCustom: { customSnooze = SnoozeCustom(session: session) })
+        }
+        .disabled(!workspace.snoozed.canWrite(session))
         // Every platform: the menu is how a Mac and iPad settle (with ⇧⌘S for the open chat).
         Button("Settle", systemImage: "checkmark.circle") {
             archive(session)
@@ -884,6 +1014,7 @@ private struct SessionRow: View {
     let session: HermesSession
     let workspace: BotWorkspace
     var hoverAction: ChatRowHoverAction?
+    var trailingText: String?
 
     var body: some View {
         let item = SidebarItem.session(session.stableID)
@@ -891,7 +1022,8 @@ private struct SessionRow: View {
         SidebarRow(isSelected: isSelected, height: SidebarMetrics.chatRowHeight) {
             workspace.pick(item)
         } label: {
-            SidebarChatRow(session: session, workspace: workspace, hoverAction: hoverAction)
+            SidebarChatRow(session: session, workspace: workspace, hoverAction: hoverAction,
+                           trailingText: trailingText)
         }
         #if DEBUG
         .onAppear { LaunchTrace.mark("first chat row on screen (\(workspace.sessions.count) chats)", id: "first chat row") }

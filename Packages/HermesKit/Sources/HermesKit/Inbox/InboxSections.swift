@@ -8,6 +8,9 @@ public enum InboxRegion: Sendable, Equatable {
     case main
     /// A turn runs in it (sending included); pinned chats that run come here too.
     case working
+    /// Set aside until a time, or for good: archived like Settled, but kept apart until its time
+    /// comes (`docs/inbox.md` §2a Snoozed).
+    case snoozed
     /// Marked finished by the person: Hermes' `archived` flag.
     case settled
 }
@@ -37,19 +40,24 @@ public struct InboxSections<Row> {
     public var pinned: [Row] = []
     public var main: [Row] = []
     public var working: [Row] = []
+    /// Archived rows the `hermes-snooze` plugin lists for this gateway: set aside until a time
+    /// (`docs/inbox.md` §2a Snoozed).
+    public var snoozed: [Row] = []
     /// Archived rows that came in with a list page anyway: Hermes back-fills pinned chats across
     /// the `archived` filter, so a page is never taken to hold one side only.
     public var settled: [Row] = []
 
     public init() {}
 
-    /// The rows in list order: Pinned, Main, then Working (Settled is listed apart).
-    public var ordered: [Row] { pinned + main + working }
+    /// The rows in list order: Pinned, Main, Working, then Snoozed (Settled is listed apart).
+    public var ordered: [Row] { pinned + main + working + snoozed }
 
-    /// Which region a chat belongs to. Settled wins over everything (the person marked it), then
-    /// waiting on the person (Main, never Working), then running, then pinned.
-    public static func region(archived: Bool, pinned: Bool, key: String, activity: InboxActivity) -> InboxRegion {
-        if archived { return .settled }
+    /// Which region a chat belongs to. Archived wins over everything (the person set it aside or
+    /// marked it done), and a snoozed record splits those two; then waiting on the person (Main,
+    /// never Working), then running, then pinned.
+    public static func region(archived: Bool, pinned: Bool, key: String, activity: InboxActivity,
+                              snoozed: Set<String> = []) -> InboxRegion {
+        if archived { return snoozed.contains(key) ? .snoozed : .settled }
         if activity.isWorking(key) { return .working }
         return pinned ? .pinned : .main
     }
@@ -61,6 +69,9 @@ public struct InboxSections<Row> {
     ///   - workingSince: when each chat started working. Working's order is this alone, oldest
     ///     first: the turn under way longest on top, one that just started at the bottom. Nothing
     ///     a turn does while it runs moves the row.
+    ///   - snoozed: the keys the `hermes-snooze` plugin lists. Only an archived row can be
+    ///     snoozed; the plugin may know a chat a moment before its archive lands, and then it is
+    ///     still in Main.
     public static func partition(
         _ rows: [Row],
         key: (Row) -> String,
@@ -69,7 +80,8 @@ public struct InboxSections<Row> {
         activity: InboxActivity,
         returns: [String: Date],
         rowTime: (Row) -> Date?,
-        workingSince: (Row) -> Date?
+        workingSince: (Row) -> Date?,
+        snoozed: Set<String> = []
     ) -> InboxSections<Row> {
         var sections = InboxSections()
         var pinnedTimes: [Date] = []
@@ -77,7 +89,10 @@ public struct InboxSections<Row> {
         var workingTimes: [Date] = []
         for row in rows {
             let rowKey = key(row)
-            switch region(archived: archived(row), pinned: pinned(row), key: rowKey, activity: activity) {
+            switch region(archived: archived(row), pinned: pinned(row), key: rowKey, activity: activity,
+                          snoozed: snoozed) {
+            case .snoozed:
+                sections.snoozed.append(row)
             case .settled:
                 sections.settled.append(row)
             case .working:
@@ -134,10 +149,14 @@ public struct InboxSectionsCache<Row> {
         /// What the filter reads besides the list (the unread badges under Unread).
         public var filterInputs: Int
         public var waiting: [String]
+        /// The snoozed region's revision: its records and rows, which move when one is set aside,
+        /// changes its countdown, or comes back.
+        public var snoozed: Int
 
         public init(sessions: Int, activity: InboxActivity, returns: [String: Date],
                     working: [String: Date] = [:], lines: Int,
-                    scope: InboxScope, filterInputs: Int, waiting: [String]) {
+                    scope: InboxScope, filterInputs: Int, waiting: [String],
+                    snoozed: Int = 0) {
             self.sessions = sessions
             self.activity = activity
             self.returns = returns
@@ -146,6 +165,7 @@ public struct InboxSectionsCache<Row> {
             self.scope = scope
             self.filterInputs = filterInputs
             self.waiting = waiting
+            self.snoozed = snoozed
         }
     }
 

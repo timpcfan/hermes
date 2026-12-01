@@ -694,6 +694,92 @@ public actor BackendClient {
         return SettledPage(dashboard: try JSONDecoder().decode(DashboardSessionPage.self, from: data))
     }
 
+    // MARK: - Snoozed
+
+    /// Every chat set aside in one profile (`GET /api/plugins/hermes-snooze/list`,
+    /// `docs/inbox.md` §2a Snoozed). A 404 means the plugin isn't installed for that profile; a
+    /// 5xx or a timeout means the gateway is away, which is not the same thing.
+    public func snoozedList(profile: String) async throws -> SnoozedPage {
+        let (data, _) = try await send(path: "api/plugins/hermes-snooze/list",
+                                       query: [URLQueryItem(name: "profile", value: profile)])
+        var page = try JSONDecoder().decode(SnoozedPage.self, from: data)
+        page.entries = page.entries.map { entry in
+            var entry = entry
+            if entry.profile.isEmpty { entry.profile = profile }
+            return entry
+        }
+        return page
+    }
+
+    /// Sets a chat aside (`POST /api/plugins/hermes-snooze/snooze`). The plugin answers its entry:
+    /// `since` and `updated_at` are its clock, so the app adopts them instead of guessing.
+    public func snooze(stableID: String, sessionID: String, profile: String, until: Date?) async throws -> SnoozedEntry {
+        let body: [String: JSONValue] = [
+            "profile": .string(profile),
+            "stable_id": .string(stableID),
+            "session_id": .string(sessionID),
+            "until": until.map { .number(Double(Int($0.timeIntervalSince1970))) } ?? .null,
+        ]
+        let (data, _) = try await send(path: "api/plugins/hermes-snooze/snooze", method: "POST",
+                                       body: .object(body))
+        let envelope = try JSONDecoder().decode(SnoozeEnvelope.self, from: data)
+        guard envelope.ok, var entry = envelope.entry else {
+            throw Failure.http(500, "The snooze plugin didn't answer with an entry.")
+        }
+        entry.profile = profile
+        return entry
+    }
+
+    /// Brings a chat back (`POST /api/plugins/hermes-snooze/unsnooze`). `expectedUntil` is the
+    /// countdown the app read: the plugin answers 409 when another device changed it, and the
+    /// current list is read so the caller can adopt the newer one.
+    public func unsnooze(stableID: String, profile: String, expectedUntil: Date?) async throws -> UnsnoozeOutcome {
+        let body: [String: JSONValue] = [
+            "profile": .string(profile),
+            "stable_id": .string(stableID),
+            "expected_until": expectedUntil.map { .number(Double(Int($0.timeIntervalSince1970))) } ?? .null,
+        ]
+        do {
+            let (data, _) = try await send(path: "api/plugins/hermes-snooze/unsnooze", method: "POST",
+                                           body: .object(body))
+            let envelope = try JSONDecoder().decode(UnsnoozeEnvelope.self, from: data)
+            return .deleted(envelope.deleted ?? false)
+        } catch Failure.http(409, _) {
+            let page = try? await snoozedList(profile: profile)
+            return .conflict(page?.entries.first { $0.stableID == stableID })
+        }
+    }
+
+    /// The id a compressed chat lives under now (`GET /api/sessions/{id}/latest-descendant`), or
+    /// nil when Hermes has no descendant for it.
+    public func latestDescendant(sessionID: String, profile: String) async throws -> String? {
+        do {
+            let (data, _) = try await send(
+                path: "api/sessions/\(Self.escape(sessionID))/latest-descendant",
+                query: Self.profileQuery(profile)
+            )
+            let json = try JSONValue.decode(data)
+            return json["session_id"]?.stringValue ?? json["id"]?.stringValue
+        } catch Failure.http(404, _) {
+            return nil
+        }
+    }
+
+    /// A stored session's revision and runtime generation
+    /// (`GET /api/sessions/{id}/mutation-snapshot`), the fence a sidebar edit names.
+    public func mutationSnapshot(sessionID: String, profile: String) async throws -> MutationSnapshot {
+        let (data, _) = try await send(
+            path: "api/sessions/\(Self.escape(sessionID))/mutation-snapshot",
+            query: Self.profileQuery(profile)
+        )
+        let json = try JSONValue.decode(data)
+        return MutationSnapshot(
+            exists: json["exists"]?.boolValue ?? false,
+            revision: json["runtime_revision"]?.truncatedIntValue,
+            generation: json["runtime_generation"]?.truncatedIntValue
+        )
+    }
+
     /// A 404 that says the route itself is missing (Hermes' catch-all for unmatched `/api/*`, or a
     /// headless `hermes serve`), not that the session or profile is unknown: Desktop's test.
     public static func isUnroutedPath(_ detail: String) -> Bool {

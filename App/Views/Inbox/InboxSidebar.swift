@@ -1,9 +1,10 @@
 import HermesKit
 import SwiftUI
 
-// The Chats inbox's region parts (`docs/inbox.md` §2a, after t3code's sidebar): the Working and
-// Settled headers, Settled's slim rows and its paging. They are plain rows of the one sidebar
-// `List`, not `Section`s, so the list keeps one identity and a collapsed region keeps no rows.
+// The Chats inbox's region parts (`docs/inbox.md` §2a, after t3code's sidebar): the Working,
+// Snoozed and Settled headers, Settled's slim rows and its paging, and the snooze menus. They are
+// plain rows of the one sidebar `List`, not `Section`s, so the list keeps one identity and a
+// collapsed region keeps no rows.
 
 /// "Working 2 ⌄" / "Settled 73 ›": a region's header, which folds it. The count sits by the
 /// chevron, as in t3code; a dot says something moved in a folded Settled.
@@ -102,6 +103,116 @@ struct SettledRow: View {
         if session.pinned { parts.append(String(localized: "pinned")) }
         if let date { parts.append(InboxTimeText.spoken(date)) }
         return parts.joined(separator: ", ")
+    }
+}
+
+// MARK: - Snoozed (`docs/inbox.md` §2a Snoozed, §5 Snooze)
+
+extension SnoozeDuration {
+    /// What the menu calls it.
+    var title: String {
+        switch self {
+        case .hour: String(localized: "1 hour")
+        case .tonight: String(localized: "Tonight")
+        case .tomorrow: String(localized: "Tomorrow")
+        case .threeDays: String(localized: "3 days")
+        case .week: String(localized: "1 week")
+        case .always: String(localized: "Indefinitely")
+        }
+    }
+}
+
+/// What a Snoozed row says at its end: the plugin's own clock, so a phone whose clock is off never
+/// says "2h" for a chat that has minutes left (`docs/inbox.md` §2a Snoozed).
+enum SnoozedTimeText {
+    static func short(for session: HermesSession, workspace: BotWorkspace) -> String? {
+        guard let entry = workspace.snoozed.entry(forKey: session.stableID) else { return nil }
+        return SnoozeTimeText.short(until: entry.until, now: workspace.snoozed.list.serverNow())
+    }
+}
+
+/// The lengths a chat can be set aside for (`docs/inbox.md` §5 Snooze), as a submenu: Main's
+/// Snooze, and a snoozed chat's Change Snooze. Every item greys out when the plugin can't take the
+/// write — not installed, a schema this app doesn't know, or a gateway that's away.
+struct SnoozeMenuContent: View {
+    let workspace: BotWorkspace
+    let session: HermesSession
+    /// The chat is already snoozed: the pick changes its countdown.
+    var isChange = false
+    let onPick: (SnoozeDuration) -> Void
+    let onCustom: () -> Void
+
+    var body: some View {
+        let now = Date.now
+        let canSnooze = workspace.snoozed.canWrite(session)
+        ForEach(SnoozeDuration.offered(now: now)) { duration in
+            Button(duration.title) { onPick(duration) }
+                .disabled(!canSnooze)
+        }
+        Divider()
+        Button("Custom…") { onCustom() }
+            .disabled(!canSnooze)
+    }
+}
+
+/// A custom snooze being set, for the sheet's identity: which chat, whether its countdown is being
+/// changed, and the time the picker starts at.
+struct SnoozeCustom: Identifiable {
+    let session: HermesSession
+    var isChange = false
+    var date = Date.now.addingTimeInterval(3600)
+
+    var id: String { session.stableID }
+}
+
+/// "Snooze until": a date and time for the chat to come back, at least a minute out
+/// (`docs/inbox.md` §5 Snooze).
+struct SnoozeCustomSheet: View {
+    let title: String
+    let isChange: Bool
+    let onSnooze: (Date) -> Void
+
+    @State private var date: Date
+    @Environment(\.dismiss) private var dismiss
+
+    init(title: String, isChange: Bool, date: Date, onSnooze: @escaping (Date) -> Void) {
+        self.title = title
+        self.isChange = isChange
+        self.onSnooze = onSnooze
+        _date = State(initialValue: date)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    DatePicker("Bring back", selection: $date, in: Date.now.addingTimeInterval(61)...)
+                        .datePickerStyle(.compact)
+                } footer: {
+                    Text(title)
+                        .lineLimit(2)
+                }
+            }
+            .navigationTitle(isChange ? "Change Snooze" : "Snooze")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(isChange ? "Change" : "Snooze") {
+                        onSnooze(date)
+                        dismiss()
+                    }
+                    .disabled(!SnoozeDuration.isCustomValid(date, now: .now))
+                }
+            }
+        }
+        #if os(iOS)
+        .presentationDetents([.medium, .large])
+        #endif
     }
 }
 

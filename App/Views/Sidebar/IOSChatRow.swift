@@ -18,6 +18,9 @@ import SwiftUI
 struct IOSChatRow: View {
     let session: HermesSession
     let workspace: BotWorkspace
+    /// The corner's words in place of the chat's state: "2h", "Indefinitely" on a Snoozed row
+    /// (`docs/inbox.md` §2a Snoozed). Nil elsewhere.
+    var trailingText: String?
 
     /// The width a pinned row's pin takes on both lines, so a pinned chat's title and its face
     /// start at the same x (`docs/inbox.md` §10).
@@ -30,8 +33,15 @@ struct IOSChatRow: View {
                 pinSlot
                 title(row)
                 Spacer(minLength: 0)
-                ChatRowStatusBadge(state: row.state, startedAt: row.startedAt)
-                    .padding(.top, 1)
+                if let trailingText {
+                    Text(trailingText)
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(Theme.secondaryText)
+                        .padding(.top, 1)
+                } else {
+                    ChatRowStatusBadge(state: row.state, startedAt: row.startedAt)
+                        .padding(.top, 1)
+                }
             }
             subtitleLine(row)
             if case .failed(let reason) = row.state {
@@ -43,7 +53,7 @@ struct IOSChatRow: View {
         }
         .padding(.vertical, 8)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(row.spoken)
+        .accessibilityLabel(trailingText.map { "\(row.spoken), \($0)" } ?? row.spoken)
     }
 
     /// The pin, in a slot of its own on line one. Line two leaves the same slot empty

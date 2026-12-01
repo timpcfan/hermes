@@ -16,11 +16,13 @@ struct InboxSectionsTests {
         var since: Double?
     }
 
-    private static func partition(_ rows: [Row], live: Set<String> = [], needsYou: Set<String> = [], returns: [String: Date] = [:]) -> InboxSections<Row> {
+    private static func partition(_ rows: [Row], live: Set<String> = [], needsYou: Set<String> = [],
+                                  returns: [String: Date] = [:], snoozed: Set<String> = []) -> InboxSections<Row> {
         InboxSections.partition(
             rows, key: \.key, pinned: \.pinned, archived: \.archived,
             activity: InboxActivity(live: live, needsYou: needsYou), returns: returns,
-            rowTime: { t($0.time) }, workingSince: { $0.since.map(t) }
+            rowTime: { t($0.time) }, workingSince: { $0.since.map(t) },
+            snoozed: snoozed
         )
     }
 
@@ -41,6 +43,31 @@ struct InboxSectionsTests {
         // Settled wins over everything, a running chat included.
         #expect(region("run", archived: true) == .settled)
         #expect(region("idle", pinned: true, archived: true) == .settled)
+        // A record splits the archived rows: only an archived one can be Snoozed.
+        let snoozed = InboxSections<Row>.region(archived: true, pinned: true, key: "idle",
+                                                activity: activity, snoozed: ["idle"])
+        #expect(snoozed == .snoozed)
+        let pending = InboxSections<Row>.region(archived: false, pinned: false, key: "idle",
+                                                activity: activity, snoozed: ["idle"])
+        #expect(pending == .main)
+    }
+
+    @Test func archivedSnoozedRowsSitBetweenWorkingAndSettled() {
+        // A record alone doesn't move a chat from Main: it is archived and snoozed together, so
+        // the plugin's answer and the archive landing on either side settle in the same place.
+        let rows = [
+            Row(key: "main", time: 4),
+            Row(key: "working", time: 3),
+            Row(key: "snoozed", archived: true, time: 2),
+            Row(key: "settled", archived: true, time: 1),
+            Row(key: "pending", time: 5),
+        ]
+        let sections = Self.partition(rows, live: ["working"], snoozed: ["snoozed", "pending"])
+        #expect(sections.main.map(\.key) == ["pending", "main"])
+        #expect(sections.working.map(\.key) == ["working"])
+        #expect(sections.snoozed.map(\.key) == ["snoozed"])
+        #expect(sections.settled.map(\.key) == ["settled"])
+        #expect(sections.ordered.map(\.key) == ["pending", "main", "working", "snoozed"])
     }
 
     @Test func archivedRowsBackFilledIntoAPageLeaveTheOtherRegions() {
