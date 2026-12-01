@@ -91,7 +91,9 @@ final class ConversationModel: Identifiable {
     private(set) var turnError: TurnFailure? {
         didSet { if turnError != oldValue { workspace?.activity.conversationChanged() } }
     }
-    private(set) var isStopping = false
+    private(set) var isStopping = false {
+        didSet { if isStopping != oldValue { watchStuckTurn() } }
+    }
     /// The turn has ended and its transcript is being fetched; sending waits for it.
     private(set) var isFinishing = false {
         didSet { if isFinishing != oldValue { watchStuckTurn() } }
@@ -464,10 +466,20 @@ final class ConversationModel: Identifiable {
     var refusedNotice: RefusedNotice?
 
     /// What Up Next says it waits for, in its header (`UpNextWait`, `docs/follow-ups.md` §4).
+    /// `replyOnScreen` is `isWorking`: a turn that holds the chat while its reply isn't here (it's
+    /// finishing, or it runs on the gateway with nothing streaming) is a `.hiddenTurn`.
     var upNextWait: UpNextWait {
         UpNextWait.of(isEditing: editingQueued != nil, waitsForChat: waitsForChat,
-                      turnHoldsChat: isWorking || isFinishing || isBotTurnOpen || isStopping, reachable: isReachable,
+                      turnHoldsChat: isWorking || isFinishing || isBotTurnOpen || isStopping, replyOnScreen: isWorking,
+                      reachable: isReachable,
                       heldOnGateway: !gatewayHeld.isEmpty || waitingOnGateway > 0, allHeld: !queue.isEmpty && queue.allSatisfy(\.isHeld))
+    }
+
+    /// When a turn that holds the chat with no reply on screen here started: the live turn's own
+    /// start, the one `session.resume` reported for the turn running on the gateway, else when this
+    /// chat began holding it. Up Next counts from here (`UpNextWait.hiddenTurn`).
+    var hiddenTurnStartedAt: Date? {
+        live?.turn.startedAt ?? attachedTurnStartedAt ?? hiddenHoldSince
     }
 
     /// Hermes's refusal behind `chatHolder`, until a message goes.
@@ -658,6 +670,9 @@ final class ConversationModel: Identifiable {
     /// Asks the gateway about a turn flag that holds the chat with nothing streaming
     /// (`watchStuckTurn`).
     @ObservationIgnored private var stuckTurnWatch: Task<Void, Never>?
+    /// When this chat began holding the chat with no reply on screen (`UpNextWait.hiddenTurn`), for
+    /// the time the tray counts and where Check settles it from.
+    @ObservationIgnored private var hiddenHoldSince: Date?
     /// When this chat last heard from the gateway's socket: a turn working there that hears
     /// nothing for a while reads the stored chat (`watchQuietTurn`, `QuietTurn`).
     @ObservationIgnored private var heardAt = Date.now
@@ -6687,6 +6702,13 @@ extension ConversationModel {
     /// Arms the stuck-turn check while a turn flag holds the chat with nothing streaming, and
     /// disarms it as soon as one streams or the flags clear (`StuckTurn`, `docs/chat.md` §4b).
     private func watchStuckTurn() {
+        // A turn that holds the chat while no reply is on screen: Up Next counts from its start,
+        // or from here when the app has none (`hiddenTurnStartedAt`).
+        if !isWorking, isFinishing || isBotTurnOpen || isStopping {
+            if hiddenHoldSince == nil { hiddenHoldSince = .now }
+        } else {
+            hiddenHoldSince = nil
+        }
         guard StuckTurn.holds(isTurnOpen: isBotTurnOpen, isFinishing: isFinishing, isWorking: isWorking) else {
             stuckTurnWatch?.cancel()
             stuckTurnWatch = nil
