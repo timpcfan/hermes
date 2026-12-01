@@ -54,6 +54,24 @@ struct SnoozedListTests {
         #expect(again == entry)
     }
 
+    // MARK: Degradation
+
+    @Test func onlyAnUnroutedListHidesTheRegionAndOnlyAGoneChatIsMissing() {
+        #expect(SnoozeAvailability.classify(BackendClient.Failure.http(404, nil)) == .missing)
+        #expect(SnoozeAvailability.classify(BackendClient.Failure.http(503, "busy")) == .offline)
+        #expect(SnoozeAvailability.classify(BackendClient.Failure.signInRequired) == .offline)
+        #expect(SnoozeAvailability.classify(URLError(.timedOut)) == .offline)
+        #expect(SnoozeAvailability.ready.showsRegion)
+        #expect(SnoozeAvailability.offline.showsRegion)
+        #expect(!SnoozeAvailability.missing.showsRegion)
+        #expect(!SnoozeAvailability.offline.allowsWrites)
+        #expect(SnoozeAvailability.ready.allowsWrites)
+
+        #expect(SnoozeEffectError.from(BackendClient.Failure.http(404, "Session not found")) == .missingSession)
+        #expect(SnoozeEffectError.from(BackendClient.Failure.http(500, "boom")) == .unavailable)
+        #expect(SnoozeEffectError.from(URLError(.notConnectedToInternet)) == .unavailable)
+    }
+
     // MARK: Merge and clock
 
     @Test func aFreshListReplacesOneProfilesRecordsOnly() {
