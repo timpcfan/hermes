@@ -5998,6 +5998,11 @@ extension ConversationModel {
         modelConfirmGate = gate
         isAwaitingModelConfirmation = true
         modelConfirmation = ModelConfirmation(selection: selection, message: message)
+        // The message waits on the person, not the gateway: it stays on the device, so a relaunch
+        // while the alert is up brings it back held in Up Next instead of losing it, and never
+        // sends it again by itself (`settleOutbox`, `docs/sessions-and-models.md` §4.1).
+        outgoingIsKept = true
+        saveOutbox()
         defer {
             isAwaitingModelConfirmation = false
             // The alert is answered, or the turn ended: it never stays up over a question nobody
