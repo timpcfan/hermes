@@ -1184,7 +1184,15 @@ def finish(sid, stored, text, status="complete", error=None):
             final_row = add_message(stored, "assistant", text, finish_reason="stop")
     if status == "complete":
         fallback_notice(sid, stored)
-    payload = {"text": text, "status": status, "usage": {"input_tokens": 1830, "output_tokens": 212, "total_tokens": 2042}}
+    # The speed fields the real gateway's `_get_usage` sends. Their small, text-length-driven
+    # variation makes different replies show different speeds in screenshots (30–70 t/s).
+    payload = {"text": text, "status": status, "usage": {
+        "input_tokens": 1830, "output_tokens": 212, "total_tokens": 2042,
+        "avg_tps": 30 + len(text) % 41,
+        "avg_latency_s": round(0.4 + len(text) % 9 * 0.1, 1),
+        "cache_hit_pct": 35 + len(text) % 51,
+        "calls": 1 + len(text) % 3,
+    }}
     if error:
         payload["error"] = error
     with LOCK:

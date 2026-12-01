@@ -52,6 +52,24 @@ struct TurnExtrasTests {
         #expect(usage.totalTokens == 2242)
     }
 
+    @Test func usageDecodesSpeedAndCalls() throws {
+        let json = #"{"input_tokens":1830,"output_tokens":212,"total_tokens":2042,"avg_tps":38.4,"avg_latency_s":1.25,"cache_hit_pct":72,"calls":3}"#
+        let usage = try JSONDecoder().decode(TokenUsage.self, from: Data(json.utf8))
+        #expect(usage.avgTPS == 38.4)
+        #expect(usage.avgLatency == 1.25)
+        #expect(usage.cacheHitPercent == 72)
+        #expect(usage.apiCalls == 3)
+    }
+
+    @Test func usageWithoutSpeedLeavesItNil() throws {
+        let json = #"{"input_tokens":1830,"output_tokens":212,"total_tokens":2042}"#
+        let usage = try JSONDecoder().decode(TokenUsage.self, from: Data(json.utf8))
+        #expect(usage.avgTPS == nil)
+        #expect(usage.avgLatency == nil)
+        #expect(usage.cacheHitPercent == nil)
+        #expect(usage.apiCalls == nil)
+    }
+
     @Test func storedPlanToolBuildsThePlanNotAStep() {
         let messages = [
             SessionMessage(role: "user", content: .text("Fix it")),
