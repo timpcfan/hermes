@@ -225,7 +225,7 @@ struct SendMatrixTests {
     /// The Up Next tray's header for a message waiting there.
     static func tray(_ chat: Chat, _ mechanism: Mechanism) -> Visible {
         let wait = UpNextWait.of(isEditing: false, waitsForChat: waitsForChat(chat, mechanism), turnHoldsChat: chat.turnHere,
-                                 reachable: chat.reachable, heldOnGateway: false, allHeld: false)
+                                 replyOnScreen: chat.turnHere, reachable: chat.reachable, heldOnGateway: false, allHeld: false)
         if wait == .chat, case .failure(let error as GatewayRPCError) = chat.submit(false), let refusal = SendRefusal(error) {
             return .waitsFor(holder(refusal, mechanism))
         }
@@ -366,9 +366,11 @@ struct SendMatrixTests {
         #expect(Self.relaunchDrain() == .ownTurn)
         // While its turn runs, the next one waits, and the tray says for that reply.
         #expect(UpNext.next(in: Array(kept.dropFirst(2)), chat: UpNext.Chat(turnHoldsChat: true, reachable: true), isHeld: \.held) == nil)
-        #expect(UpNextWait.of(isEditing: false, waitsForChat: false, turnHoldsChat: true, reachable: true, heldOnGateway: false, allHeld: false) == .reply)
+        #expect(UpNextWait.of(isEditing: false, waitsForChat: false, turnHoldsChat: true, replyOnScreen: true, reachable: true, heldOnGateway: false, allHeld: false) == .reply)
+        // A turn holds the chat with nothing on screen: never "sends when this reply is done".
+        #expect(UpNextWait.of(isEditing: false, waitsForChat: false, turnHoldsChat: true, replyOnScreen: false, reachable: true, heldOnGateway: false, allHeld: false) == .hiddenTurn)
         // Only Maybe sent left: it waits for a Send, never under "sends when this reply is done".
-        #expect(UpNextWait.of(isEditing: false, waitsForChat: false, turnHoldsChat: false, reachable: true, heldOnGateway: false, allHeld: true) == .sendSendsFirst)
+        #expect(UpNextWait.of(isEditing: false, waitsForChat: false, turnHoldsChat: false, replyOnScreen: false, reachable: true, heldOnGateway: false, allHeld: true) == .sendSendsFirst)
     }
 
     /// A photo whose message Hermes refused is taken back, so it doesn't ride on the next message;

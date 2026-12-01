@@ -198,8 +198,14 @@ public enum UpNextWait: Sendable, Equatable {
     case chat
     /// The gateway's own queue holds the next message, behind its own turn.
     case gatewayTurn
-    /// A turn runs here: "sends when this reply is done".
+    /// A turn runs here and its reply is on screen: "sends when this reply is done".
     case reply
+    /// A turn holds the chat but no reply is on screen for it: the last one is finishing, or a
+    /// turn runs on the gateway with nothing streaming here (started elsewhere, or its end was
+    /// missed). "sends when this reply is done" would name a reply nobody can see, so the tray
+    /// says Hermes is still working in this chat, for how long, with Check
+    /// (`docs/follow-ups.md` §4).
+    case hiddenTurn
     /// The gateway can't be reached: "sends when <gateway> is back".
     case gatewayAway
     /// Every message waits for the person's Send (Not sent, Maybe sent).
@@ -210,15 +216,17 @@ public enum UpNextWait: Sendable, Equatable {
 
     /// - Parameters:
     ///   - turnHoldsChat: a turn runs, finishes or stops here, or is open on the gateway.
+    ///   - replyOnScreen: that turn's reply is here to see (`isWorking`): while it isn't, the tray
+    ///     never promises "when this reply is done" (`.hiddenTurn`).
     ///   - heldOnGateway: the gateway's own queue holds messages and nothing runs here.
     ///   - allHeld: every message in the app's queue waits for a Send.
-    public static func of(isEditing: Bool, waitsForChat: Bool, turnHoldsChat: Bool, reachable: Bool,
-                          heldOnGateway: Bool, allHeld: Bool) -> UpNextWait {
+    public static func of(isEditing: Bool, waitsForChat: Bool, turnHoldsChat: Bool, replyOnScreen: Bool,
+                          reachable: Bool, heldOnGateway: Bool, allHeld: Bool) -> UpNextWait {
         if isEditing { return .editing }
         if waitsForChat { return .chat }
         if allHeld { return turnHoldsChat ? .yourSend : .sendSendsFirst }
         if !reachable { return .gatewayAway }
-        if turnHoldsChat { return .reply }
+        if turnHoldsChat { return replyOnScreen ? .reply : .hiddenTurn }
         if heldOnGateway { return .gatewayTurn }
         return .sendSendsFirst
     }
