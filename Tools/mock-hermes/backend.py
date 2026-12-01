@@ -4279,6 +4279,11 @@ def main():
     parser.add_argument("--cross-profile", action="store_true",
                         help="every profile's chats in one list (/api/profiles/sessions): chats in other profiles, "
                              "one sharing its id with a gateway chat, read marks and project roots: inbox.py")
+    parser.add_argument("--snoozed", action="store_true",
+                        help="the hermes-snooze plugin, with three chats set aside: one back in 2 hours, one "
+                             "indefinitely, one whose time has passed: snooze.py")
+    parser.add_argument("--no-snooze", action="store_true",
+                        help="a backend without the hermes-snooze plugin (GET /list answers 404): snooze.py")
     parser.add_argument("--idle", action="store_true",
                         help="nothing runs on its own (no demo test run in Fix the reconnect after sleep), so the "
                              "inbox has no Working region unless a scenario starts one")
@@ -4405,6 +4410,10 @@ def main():
         inbox = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(inbox)
         inbox.install(globals(), gateway, demo=args.inbox_demo, gtd=args.inbox_gtd, cross_profile=args.cross_profile)
+        spec = importlib.util.spec_from_file_location("mock_snooze", here / "snooze.py")
+        snooze = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(snooze)
+        snooze.install(globals(), gateway, installed=not args.no_snooze, seed=args.snoozed)
         spec = importlib.util.spec_from_file_location("mock_helpers", here / "helpers.py")
         helpers = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(helpers)

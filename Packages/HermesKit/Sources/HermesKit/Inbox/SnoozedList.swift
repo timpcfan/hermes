@@ -282,9 +282,12 @@ public enum SnoozeTimeText {
         guard let until else { return String(localized: "Indefinitely") }
         let seconds = until.timeIntervalSince(now)
         guard seconds > 0 else { return String(localized: "now") }
-        if seconds < 3600 { return "\(max(1, Int((seconds / 60).rounded(.up))))m" }
-        if seconds < 86_400 { return "\(Int((seconds / 3600).rounded(.up)))h" }
-        if seconds < 7 * 86_400 { return "\(Int((seconds / 86_400).rounded(.up)))d" }
+        // Round up once, in minutes, and count hours and days from that: a length set a moment ago
+        // is a second or two short by the time the row draws, and "60m" should read "1h".
+        let minutes = max(1, Int((seconds / 60).rounded(.up)))
+        if minutes < 60 { return "\(minutes)m" }
+        if minutes < 1440 { return "\(Int((Double(minutes) / 60).rounded(.up)))h" }
+        if minutes < 7 * 1440 { return "\(Int((Double(minutes) / 1440).rounded(.up)))d" }
         return until.formatted(.dateTime.month(.abbreviated).day())
     }
 }
