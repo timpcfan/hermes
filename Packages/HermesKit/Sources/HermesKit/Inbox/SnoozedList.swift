@@ -107,6 +107,18 @@ public struct SnoozedPage: Decodable, Equatable, Sendable {
     public var isSupported: Bool { schemaVersion == Self.supportedSchemaVersion }
 }
 
+/// `POST /api/plugins/hermes-snooze/snooze`'s answer: the record the plugin wrote.
+struct SnoozeEnvelope: Decodable {
+    var ok: Bool
+    var entry: SnoozedEntry?
+}
+
+/// `POST /api/plugins/hermes-snooze/unsnooze`'s 200 answer.
+struct UnsnoozeEnvelope: Decodable {
+    var ok: Bool
+    var deleted: Bool?
+}
+
 /// Every profile's snoozed records as one set, kept from the plugin's lists
 /// (`docs/inbox.md` §2a Snoozed). Only a successful `/list` replaces a profile's records: offline,
 /// the last list stands (and the snapshot on disk draws it), so a busy Mac never empties the
