@@ -16,6 +16,8 @@ struct RunSettingsTests {
     private actor Events {
         enum Event: Equatable, Sendable {
             case set(runtime: String, key: String, value: String)
+            case confirmedSet(runtime: String, key: String, value: String)
+            case asked(selection: ModelSelection, message: String)
             case reattach
         }
 
@@ -65,9 +67,9 @@ struct RunSettingsTests {
 
     // MARK: - Applying
 
-    @Test func aDeferredSwitchCountsForThisMessage() async {
+    @Test func aDeferredSwitchCountsForThisMessage() async throws {
         let events = Events()
-        let outcome = await RunSettingsApply.run(
+        let outcome = try await RunSettingsApply.run(
             wanted: RunSettings(model: gpt, effort: nil),
             applied: RunSettings(model: sonnet, effort: nil),
             runtime: "runtime-1",
@@ -78,7 +80,8 @@ struct RunSettingsTests {
             reattach: {
                 await events.add(.reattach)
                 return .init(runtime: "runtime-2", applied: RunSettings(model: sonnet, effort: nil))
-            }
+            },
+            confirm: { _, _ in .keepCurrentModel }
         )
         #expect(outcome.modelApplied)
         #expect(outcome.applied?.model == gpt)
@@ -87,9 +90,11 @@ struct RunSettingsTests {
         #expect(await events.events == [.set(runtime: "runtime-1", key: "model", value: gptValue)])
     }
 
-    @Test func aConfirmationIsNeverTaken() async {
+    // MARK: - A switch Hermes held for confirmation (docs/sessions-and-models.md §4.1)
+
+    @Test func keepingTheCurrentModelSendsWithWhatItHad() async throws {
         let events = Events()
-        let outcome = await RunSettingsApply.run(
+        let outcome = try await RunSettingsApply.run(
             wanted: RunSettings(model: gpt, effort: nil),
             applied: RunSettings(model: sonnet, effort: nil),
             runtime: "runtime-1",
@@ -103,20 +108,214 @@ struct RunSettingsTests {
             reattach: {
                 await events.add(.reattach)
                 return .init(runtime: "runtime-2", applied: RunSettings(model: sonnet, effort: nil))
+            },
+            confirm: { selection, message in
+                await events.add(.asked(selection: selection, message: message))
+                return .keepCurrentModel
             }
         )
+        // Hermes changed nothing, and the person kept it that way: the chat runs what it had.
         #expect(!outcome.modelApplied)
-        // The chat keeps the model it had, and the card carries Hermes's question.
-        #expect(outcome.applied?.model == sonnet)
-        #expect(outcome.confirmationMessage == "It costs more.")
+        #expect(outcome.keptCurrentModel)
+        #expect(outcome.applied == RunSettings(model: sonnet, effort: nil))
         #expect(outcome.notice == nil)
         #expect(outcome.runtime == "runtime-1")
+        #expect(await events.events == [
+            .set(runtime: "runtime-1", key: "model", value: gptValue),
+            .asked(selection: gpt, message: "It costs more."),
+        ])
+    }
+
+    @Test func aConfirmedSwitchRunsThisMessageOnThePickedModel() async throws {
+        let events = Events()
+        let outcome = try await RunSettingsApply.run(
+            wanted: RunSettings(model: gpt, effort: nil),
+            applied: RunSettings(model: sonnet, effort: nil),
+            runtime: "runtime-1",
+            set: { runtime, key, value in
+                await events.add(.set(runtime: runtime, key: key, value: value))
+                return .object([
+                    "applied": .bool(false), "confirm_required": .bool(true),
+                    "confirm_message": .string("It costs more."),
+                ])
+            },
+            reattach: {
+                await events.add(.reattach)
+                return .init(runtime: "runtime-2", applied: RunSettings(model: sonnet, effort: nil))
+            },
+            confirmSet: { runtime, key, value in
+                await events.add(.confirmedSet(runtime: runtime, key: key, value: value))
+                return .object(["applied": .bool(true)])
+            },
+            confirm: { selection, message in
+                await events.add(.asked(selection: selection, message: message))
+                return .switchToThePickedModel
+            }
+        )
+        #expect(outcome.modelApplied)
+        #expect(!outcome.keptCurrentModel)
+        #expect(outcome.applied == RunSettings(model: gpt, effort: nil))
+        #expect(outcome.notice == nil)
+        // The switch took before the caller's prompt went: the message runs on the pick.
+        #expect(await events.events == [
+            .set(runtime: "runtime-1", key: "model", value: gptValue),
+            .asked(selection: gpt, message: "It costs more."),
+            .confirmedSet(runtime: "runtime-1", key: "model", value: gptValue),
+        ])
+    }
+
+    @Test func aConfirmedSwitchCarriesTheLevel() async throws {
+        let events = Events()
+        let outcome = try await RunSettingsApply.run(
+            wanted: RunSettings(model: gpt, effort: .high),
+            applied: RunSettings(model: sonnet, effort: nil),
+            runtime: "runtime-1",
+            set: { runtime, key, value in
+                await events.add(.set(runtime: runtime, key: key, value: value))
+                return .object(["confirm_required": .bool(true), "confirm_message": .string("It costs more.")])
+            },
+            reattach: { .init(runtime: "runtime-2", applied: nil) },
+            confirmSet: { runtime, key, value in
+                await events.add(.confirmedSet(runtime: runtime, key: key, value: value))
+                return .object(["applied": .bool(false), "deferred": .bool(true)])
+            },
+            confirm: { _, _ in .switchToThePickedModel }
+        )
+        #expect(outcome.modelApplied)
+        #expect(outcome.effortApplied)
+        #expect(outcome.applied == RunSettings(model: gpt, effort: .high))
+        #expect(await events.events == [
+            .set(runtime: "runtime-1", key: "model", value: gptHighValue),
+            .confirmedSet(runtime: "runtime-1", key: "model", value: gptHighValue),
+        ])
+    }
+
+    @Test func aConfirmedSwitchHermesStillRefusesSendsAndSaysSo() async throws {
+        let events = Events()
+        let outcome = try await RunSettingsApply.run(
+            wanted: RunSettings(model: gpt, effort: nil),
+            applied: RunSettings(model: sonnet, effort: nil),
+            runtime: "runtime-1",
+            set: { runtime, key, value in
+                await events.add(.set(runtime: runtime, key: key, value: value))
+                return .object(["confirm_required": .bool(true), "confirm_message": .string("It costs more.")])
+            },
+            reattach: { .init(runtime: "runtime-2", applied: nil) },
+            confirmSet: { _, _, _ in
+                throw GatewayRPCError(code: 5001, message: "config write failed")
+            },
+            confirm: { _, _ in .switchToThePickedModel }
+        )
+        // Confirmed, but Hermes still didn't switch: the chat keeps what it runs, and the message
+        // says so instead of claiming the pick.
+        #expect(!outcome.modelApplied)
+        #expect(outcome.applied?.model == sonnet)
+        #expect(outcome.notice == "Hermes didn't switch this chat to gpt-5. It still runs on claude-sonnet-4-6.")
+    }
+
+    @Test func aConfirmedSwitchOnADeadRuntimeAsksOnceAndSetsAgainAfterTheResume() async throws {
+        let events = Events()
+        let outcome = try await RunSettingsApply.run(
+            wanted: RunSettings(model: gpt, effort: nil),
+            applied: RunSettings(model: sonnet, effort: nil),
+            runtime: "runtime-1",
+            set: { runtime, key, value in
+                await events.add(.set(runtime: runtime, key: key, value: value))
+                guard runtime == "runtime-2" else {
+                    throw GatewayRPCError(code: 4001, message: "session not found")
+                }
+                return .object(["confirm_required": .bool(true), "confirm_message": .string("It costs more.")])
+            },
+            reattach: {
+                await events.add(.reattach)
+                return .init(runtime: "runtime-2", applied: RunSettings(model: sonnet, effort: nil))
+            },
+            confirmSet: { runtime, key, value in
+                await events.add(.confirmedSet(runtime: runtime, key: key, value: value))
+                return .object(["applied": .bool(true)])
+            },
+            confirm: { selection, message in
+                await events.add(.asked(selection: selection, message: message))
+                return .switchToThePickedModel
+            }
+        )
+        #expect(outcome.runtime == "runtime-2")
+        #expect(outcome.modelApplied)
+        #expect(outcome.applied?.model == gpt)
+        // One question, asked on the runtime that answered it; the confirmed set goes there.
+        #expect(await events.events == [
+            .set(runtime: "runtime-1", key: "model", value: gptValue),
+            .reattach,
+            .set(runtime: "runtime-2", key: "model", value: gptValue),
+            .asked(selection: gpt, message: "It costs more."),
+            .confirmedSet(runtime: "runtime-2", key: "model", value: gptValue),
+        ])
+    }
+
+    @Test func aConfirmedSwitchWhoseRuntimeDiedIsSetAgainWithoutAsking() async throws {
+        let events = Events()
+        let outcome = try await RunSettingsApply.run(
+            wanted: RunSettings(model: gpt, effort: nil),
+            applied: RunSettings(model: sonnet, effort: nil),
+            runtime: "runtime-1",
+            set: { runtime, key, value in
+                await events.add(.set(runtime: runtime, key: key, value: value))
+                return .object(["confirm_required": .bool(true), "confirm_message": .string("It costs more.")])
+            },
+            reattach: {
+                await events.add(.reattach)
+                return .init(runtime: "runtime-2", applied: RunSettings(model: sonnet, effort: nil))
+            },
+            confirmSet: { runtime, key, value in
+                await events.add(.confirmedSet(runtime: runtime, key: key, value: value))
+                guard runtime == "runtime-2" else {
+                    throw GatewayRPCError(code: 4001, message: "session not found")
+                }
+                return .object(["applied": .bool(true)])
+            },
+            confirm: { selection, message in
+                await events.add(.asked(selection: selection, message: message))
+                return .switchToThePickedModel
+            }
+        )
+        #expect(outcome.runtime == "runtime-2")
+        #expect(outcome.modelApplied)
+        // The person answered Switch once; the consent goes with the resumed runtime.
+        #expect(await events.events == [
+            .set(runtime: "runtime-1", key: "model", value: gptValue),
+            .asked(selection: gpt, message: "It costs more."),
+            .confirmedSet(runtime: "runtime-1", key: "model", value: gptValue),
+            .reattach,
+            .confirmedSet(runtime: "runtime-2", key: "model", value: gptValue),
+        ])
+    }
+
+    @Test func aCancelledQuestionNeverSendsTheMessageOnTheOldModel() async throws {
+        let events = Events()
+        await #expect(throws: CancellationError.self) {
+            _ = try await RunSettingsApply.run(
+                wanted: RunSettings(model: gpt, effort: nil),
+                applied: RunSettings(model: sonnet, effort: nil),
+                runtime: "runtime-1",
+                set: { runtime, key, value in
+                    await events.add(.set(runtime: runtime, key: key, value: value))
+                    return .object(["confirm_required": .bool(true), "confirm_message": .string("It costs more.")])
+                },
+                reattach: { .init(runtime: "runtime-2", applied: nil) },
+                confirmSet: { runtime, key, value in
+                    await events.add(.confirmedSet(runtime: runtime, key: key, value: value))
+                    return .object(["applied": .bool(true)])
+                },
+                confirm: { _, _ in throw CancellationError() }
+            )
+        }
+        // Nothing went on either model: the caller gives the message back to the person.
         #expect(await events.events == [.set(runtime: "runtime-1", key: "model", value: gptValue)])
     }
 
-    @Test func aFailedSwitchIsNotRecordedAndSaysSo() async {
+    @Test func aFailedSwitchIsNotRecordedAndSaysSo() async throws {
         let events = Events()
-        let outcome = await RunSettingsApply.run(
+        let outcome = try await RunSettingsApply.run(
             wanted: RunSettings(model: gpt, effort: nil),
             applied: RunSettings(model: sonnet, effort: nil),
             runtime: "runtime-1",
@@ -127,7 +326,8 @@ struct RunSettingsTests {
             reattach: {
                 await events.add(.reattach)
                 return .init(runtime: "runtime-2", applied: RunSettings(model: sonnet, effort: nil))
-            }
+            },
+            confirm: { _, _ in .keepCurrentModel }
         )
         #expect(!outcome.modelApplied)
         // Never the pick: the chat goes back to the model the session really has.
@@ -139,9 +339,9 @@ struct RunSettingsTests {
         #expect(await events.events == [.set(runtime: "runtime-1", key: "model", value: gptValue)])
     }
 
-    @Test func aDeadRuntimeIsResumedAndTheModelSetBeforeTheMessage() async {
+    @Test func aDeadRuntimeIsResumedAndTheModelSetBeforeTheMessage() async throws {
         let events = Events()
-        let outcome = await RunSettingsApply.run(
+        let outcome = try await RunSettingsApply.run(
             wanted: RunSettings(model: gpt, effort: .high),
             applied: RunSettings(model: sonnet, effort: nil),
             runtime: "runtime-1",
@@ -155,7 +355,8 @@ struct RunSettingsTests {
             reattach: {
                 await events.add(.reattach)
                 return .init(runtime: "runtime-2", applied: RunSettings(model: sonnet, effort: nil))
-            }
+            },
+            confirm: { _, _ in .keepCurrentModel }
         )
         #expect(outcome.runtime == "runtime-2")
         #expect(outcome.modelApplied)
@@ -168,9 +369,9 @@ struct RunSettingsTests {
         ])
     }
 
-    @Test func aResumedSessionThatAlreadyRunsThePickIsNotSetTwice() async {
+    @Test func aResumedSessionThatAlreadyRunsThePickIsNotSetTwice() async throws {
         let events = Events()
-        let outcome = await RunSettingsApply.run(
+        let outcome = try await RunSettingsApply.run(
             wanted: RunSettings(model: gpt, effort: nil),
             applied: RunSettings(model: sonnet, effort: nil),
             runtime: "runtime-1",
@@ -182,7 +383,8 @@ struct RunSettingsTests {
                 await events.add(.reattach)
                 // Another device's switch landed before the runtime went: the resumed session runs it.
                 return .init(runtime: "runtime-2", applied: RunSettings(model: gpt, effort: nil))
-            }
+            },
+            confirm: { _, _ in .keepCurrentModel }
         )
         #expect(outcome.runtime == "runtime-2")
         #expect(outcome.modelApplied)
@@ -193,10 +395,10 @@ struct RunSettingsTests {
         ])
     }
 
-    @Test func aResumeThatReportsAnotherPickFollowsIt() async {
+    @Test func aResumeThatReportsAnotherPickFollowsIt() async throws {
         let events = Events()
         let gemini = ModelSelection(provider: "openrouter", model: "google/gemini-3-pro")
-        let outcome = await RunSettingsApply.run(
+        let outcome = try await RunSettingsApply.run(
             wanted: RunSettings(model: gpt, effort: nil),
             applied: RunSettings(model: sonnet, effort: nil),
             runtime: "runtime-1",
@@ -211,7 +413,8 @@ struct RunSettingsTests {
                     runtime: "runtime-2", applied: RunSettings(model: gemini, effort: nil),
                     wanted: RunSettings(model: gemini, effort: nil)
                 )
-            }
+            },
+            confirm: { _, _ in .keepCurrentModel }
         )
         #expect(outcome.runtime == "runtime-2")
         #expect(outcome.modelApplied)
@@ -222,9 +425,9 @@ struct RunSettingsTests {
         ])
     }
 
-    @Test func aFailedEffortIsNotRecordedAndDoesNotHoldTheMessage() async {
+    @Test func aFailedEffortIsNotRecordedAndDoesNotHoldTheMessage() async throws {
         let events = Events()
-        let outcome = await RunSettingsApply.run(
+        let outcome = try await RunSettingsApply.run(
             wanted: RunSettings(model: sonnet, effort: .high),
             applied: RunSettings(model: sonnet, effort: .low),
             runtime: "runtime-1",
@@ -235,7 +438,8 @@ struct RunSettingsTests {
             reattach: {
                 await events.add(.reattach)
                 return .init(runtime: "runtime-2", applied: RunSettings(model: sonnet, effort: nil))
-            }
+            },
+            confirm: { _, _ in .keepCurrentModel }
         )
         // The model is the one wanted, so the message runs on it; only the effort stays behind.
         #expect(outcome.modelApplied)
@@ -245,10 +449,10 @@ struct RunSettingsTests {
         #expect(await events.events == [.set(runtime: "runtime-1", key: "reasoning", value: "high")])
     }
 
-    @Test func aChatOnTheGatewaysDefaultSetsNoModel() async {
+    @Test func aChatOnTheGatewaysDefaultSetsNoModel() async throws {
         let events = Events()
         // No pick from this device: the session's reported model is not a pick that could fail.
-        let outcome = await RunSettingsApply.run(
+        let outcome = try await RunSettingsApply.run(
             wanted: RunSettings(model: nil, effort: nil),
             applied: RunSettings(model: sonnet, effort: nil),
             runtime: "runtime-1",
@@ -259,7 +463,8 @@ struct RunSettingsTests {
             reattach: {
                 await events.add(.reattach)
                 return .init(runtime: "runtime-2", applied: RunSettings(model: sonnet, effort: nil))
-            }
+            },
+            confirm: { _, _ in .keepCurrentModel }
         )
         #expect(outcome.modelApplied)
         #expect(outcome.applied?.model == sonnet)
@@ -267,9 +472,9 @@ struct RunSettingsTests {
         #expect(await events.events.isEmpty)
     }
 
-    @Test func nothingChangedMakesNoCalls() async {
+    @Test func nothingChangedMakesNoCalls() async throws {
         let events = Events()
-        let outcome = await RunSettingsApply.run(
+        let outcome = try await RunSettingsApply.run(
             wanted: RunSettings(model: gpt, effort: .high),
             applied: RunSettings(model: gpt, effort: .high),
             runtime: "runtime-1",
@@ -280,7 +485,8 @@ struct RunSettingsTests {
             reattach: {
                 await events.add(.reattach)
                 return .init(runtime: "runtime-2", applied: nil)
-            }
+            },
+            confirm: { _, _ in .keepCurrentModel }
         )
         #expect(outcome.runtime == "runtime-1")
         #expect(outcome.modelApplied)
@@ -291,13 +497,13 @@ struct RunSettingsTests {
 
     // MARK: - The level rides the model switch
 
-    @Test func aLevelTheChatAlreadyRanRidesTheNextModelSwitch() async {
+    @Test func aLevelTheChatAlreadyRanRidesTheNextModelSwitch() async throws {
         // Hermes re-reads the level from the new model's own config as it swaps the model, so
         // "already applied" from before the swap says nothing about after it: set on its own, or
         // not at all as here, the level was gone the moment the pick landed — the chip said High
         // while the turn ran the model's default.
         let events = Events()
-        let outcome = await RunSettingsApply.run(
+        let outcome = try await RunSettingsApply.run(
             wanted: RunSettings(model: gpt, effort: .high),
             applied: RunSettings(model: sonnet, effort: .high),
             runtime: "runtime-1",
@@ -305,7 +511,8 @@ struct RunSettingsTests {
                 await events.add(.set(runtime: runtime, key: key, value: value))
                 return .object(["applied": .bool(true)])
             },
-            reattach: { .init(runtime: "runtime-2", applied: nil) }
+            reattach: { .init(runtime: "runtime-2", applied: nil) },
+            confirm: { _, _ in .keepCurrentModel }
         )
         #expect(outcome.modelApplied)
         #expect(outcome.effortApplied)
@@ -314,9 +521,9 @@ struct RunSettingsTests {
         #expect(await events.events == [.set(runtime: "runtime-1", key: "model", value: gptHighValue)])
     }
 
-    @Test func aQueuedSwitchCarriesTheLevelToo() async {
+    @Test func aQueuedSwitchCarriesTheLevelToo() async throws {
         let events = Events()
-        let outcome = await RunSettingsApply.run(
+        let outcome = try await RunSettingsApply.run(
             wanted: RunSettings(model: gpt, effort: .max),
             applied: RunSettings(model: sonnet, effort: .max),
             runtime: "runtime-1",
@@ -324,7 +531,8 @@ struct RunSettingsTests {
                 await events.add(.set(runtime: runtime, key: key, value: value))
                 return .object(["applied": .bool(false), "deferred": .bool(true)])
             },
-            reattach: { .init(runtime: "runtime-2", applied: nil) }
+            reattach: { .init(runtime: "runtime-2", applied: nil) },
+            confirm: { _, _ in .keepCurrentModel }
         )
         #expect(outcome.effortApplied)
         #expect(outcome.applied == RunSettings(model: gpt, effort: .max))
@@ -334,9 +542,9 @@ struct RunSettingsTests {
         ])
     }
 
-    @Test func autoOnASwitchForgetsTheLevelTheOldModelRan() async {
+    @Test func autoOnASwitchForgetsTheLevelTheOldModelRan() async throws {
         let events = Events()
-        let outcome = await RunSettingsApply.run(
+        let outcome = try await RunSettingsApply.run(
             wanted: RunSettings(model: gpt, effort: nil),
             applied: RunSettings(model: sonnet, effort: .high),
             runtime: "runtime-1",
@@ -344,7 +552,8 @@ struct RunSettingsTests {
                 await events.add(.set(runtime: runtime, key: key, value: value))
                 return .object(["applied": .bool(true)])
             },
-            reattach: { .init(runtime: "runtime-2", applied: nil) }
+            reattach: { .init(runtime: "runtime-2", applied: nil) },
+            confirm: { _, _ in .keepCurrentModel }
         )
         // Auto is no level to send: the new model's own is what the session runs now.
         #expect(outcome.effortApplied)
@@ -352,9 +561,9 @@ struct RunSettingsTests {
         #expect(await events.events == [.set(runtime: "runtime-1", key: "model", value: gptValue)])
     }
 
-    @Test func aSwitchHeldForConfirmationChangesNoEffort() async {
+    @Test func aSwitchHeldForConfirmationChangesNoEffort() async throws {
         let events = Events()
-        let outcome = await RunSettingsApply.run(
+        let outcome = try await RunSettingsApply.run(
             wanted: RunSettings(model: gpt, effort: .high),
             applied: RunSettings(model: sonnet, effort: .high),
             runtime: "runtime-1",
@@ -362,10 +571,11 @@ struct RunSettingsTests {
                 await events.add(.set(runtime: runtime, key: key, value: value))
                 return .object(["confirm_required": .bool(true), "confirm_message": .string("It costs more.")])
             },
-            reattach: { .init(runtime: "runtime-2", applied: nil) }
+            reattach: { .init(runtime: "runtime-2", applied: nil) },
+            confirm: { _, _ in .keepCurrentModel }
         )
         // Hermes changed nothing, so nothing about the level changed either: not re-sent, not recorded.
-        #expect(outcome.confirmationMessage == "It costs more.")
+        #expect(outcome.keptCurrentModel)
         #expect(!outcome.modelApplied)
         #expect(outcome.applied == RunSettings(model: sonnet, effort: .high))
         #expect(await events.events == [.set(runtime: "runtime-1", key: "model", value: gptHighValue)])

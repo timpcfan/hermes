@@ -161,6 +161,11 @@ older than that answer sends no `applied`, so a set that answered took, unless i
 `deferred` or `confirm_required`. The chat records the pick as applied only when it took; the logic
 is `RunSettingsApply` in HermesKit.
 
+A switch a guard held is settled before the prompt goes, not after it: the message waits for the
+person's answer, and only then is it submitted, on whichever model the chat runs (§4.1). So the
+message that asked never runs on the old model while the alert says the switch could cost more, and
+it is never left behind either.
+
 A model pick carries the chat's level, level changed or not. Hermes re-reads the level from the new
 model's own config as it swaps the model, so a level the chat had set on its own was gone the moment
 the pick landed: the chip still said Max while the turn ran the model's default. Riding with the pick
@@ -191,7 +196,28 @@ Not built yet:
 selection guards: a much pricier model, or a switch that would re-send a large cached context).
 Hermes keeps the old model until the client confirms, so the app keeps the chat's model too and
 asks: "Switch to <model>?" with Hermes's message, **Switch** (`config.set` again with
-`confirm_expensive_model: true`) or **Keep Current Model**. The mock asks for Opus models.
+`confirm_expensive_model: true`) or **Keep Current Model**.
+
+The message that asked waits on the alert: nothing is submitted until the person answers, so it
+never runs on the old model while the alert says the switch could cost more. The bubble keeps its
+sending state meanwhile — the person is deciding, not the gateway (`docs/chat.md` §4). The message is
+also kept on the device while it waits: quitting the app with the alert up and opening the chat again
+brings it back at the top of Up Next, held and saying Hermes may already have it, and never sends it
+again by itself. The answer — Switch, Keep or Stop — clears the kept copy with the wait.
+
+- **Switch** sends the set with `confirm_expensive_model: true`, the chat's level riding along as
+  with any pick. `applied` (deferred included) records the pick, and only then does the message go,
+  on it. A set that still fails (after one 4001 resume, like any set) keeps the chat on the model
+  it ran, says "Hermes didn't switch this chat to <model>. It still runs on <model>.", and the
+  message goes on that model anyway: it is never stranded on an unanswered question.
+- **Keep Current Model** (or Esc, or the alert going away with its screen) leaves the chat as it
+  was, says nothing new, and the message goes on the old model.
+- **Stop** while the alert is up ends the wait: the message goes back to the composer and nothing is
+  submitted (`docs/chat.md` §4).
+
+The question is one `ModelConfirmationGate` in HermesKit: its wait ends once, whatever ends it, so
+neither Stop nor the chat closing can leave it hanging or answer it twice. The mock asks for Opus
+models (`Tools/mock-hermes/chats.py` `config_set`).
 
 ## 5. Background processes
 

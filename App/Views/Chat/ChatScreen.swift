@@ -208,14 +208,22 @@ struct ChatScreen: View {
         .task(id: "\(ObjectIdentifier(conversation).hashValue)-\(usesInspectorPanel)") {
             conversation.inspector.showsAsPanel = usesInspectorPanel
         }
-        // Hermes asks before switching to an expensive model (`config.set` → `confirm_required`).
+        // Hermes asks before switching to an expensive model (`config.set` → `confirm_required`):
+        // the message that asked waits for the answer (`docs/sessions-and-models.md` §4.1).
         .alert(
             String(localized: "Switch to \(ModelNames.display(conversation.modelConfirmation?.selection.model ?? ""))?"),
-            isPresented: Binding(get: { conversation.modelConfirmation != nil }, set: { if !$0 { conversation.modelConfirmation = nil } }),
+            isPresented: Binding(
+                get: { conversation.modelConfirmation != nil },
+                // Any other dismissal (the screen closing) is Keep Current Model: the message must
+                // not be left waiting on an alert nobody can answer.
+                set: { if !$0 { conversation.dismissModelConfirmation() } }
+            ),
             presenting: conversation.modelConfirmation
         ) { confirmation in
             Button(String(localized: "Switch")) { conversation.confirmModel(confirmation) }
-            Button(String(localized: "Keep Current Model"), role: .cancel) {}
+            Button(String(localized: "Keep Current Model"), role: .cancel) {
+                conversation.keepCurrentModel(confirmation)
+            }
         } message: { confirmation in
             Text(confirmation.message.isEmpty ? String(localized: "Hermes asks before switching to this model.") : confirmation.message)
         }

@@ -369,8 +369,14 @@ final class ConversationModel: Identifiable {
     /// The model list this chat picks from: its own profile's (`docs/inbox.md` §9).
     var modelOptions: ModelOptions? { workspace?.modelOptions(for: gatewayProfile) }
     /// Hermes asked before switching to an expensive model (`confirm_required`): the chat keeps its
-    /// model until the person confirms.
+    /// model until the person confirms, and the message that asked waits for the answer
+    /// (`docs/sessions-and-models.md` §4.1).
     var modelConfirmation: ModelConfirmation?
+    /// The question `modelConfirmation` shows, which the message's turn waits on.
+    @ObservationIgnored private var modelConfirmGate: ModelConfirmationGate?
+    /// The message waits on the person's answer, not on the gateway: the delivery watch leaves it
+    /// as sending for as long as the alert is up.
+    @ObservationIgnored private var isAwaitingModelConfirmation = false
 
     struct ModelConfirmation: Identifiable, Equatable {
         let selection: ModelSelection
@@ -4778,6 +4784,12 @@ final class ConversationModel: Identifiable {
             self.deliveryNote = .sending
             var waited = 0.5
             while !Task.isCancelled, self.delivery == .sending {
+                // A switch Hermes asked about is the person deciding, not the gateway: the bubble
+                // stays sending for as long as the answer takes (`docs/sessions-and-models.md` §4.1).
+                if self.isAwaitingModelConfirmation {
+                    try? await Task.sleep(for: .seconds(1))
+                    continue
+                }
                 if self.gatewayAwayOrBusy || waited >= 10 {
                     self.markWaiting()
                     return
@@ -5451,7 +5463,7 @@ extension ConversationModel {
                 }
                 if !isBotChat {
                     // A stale runtime is resumed here, and the pick set on the new one, before the prompt.
-                    runtime = await applyRunSettings(runtime: runtime, roster: roster)
+                    runtime = try await applyRunSettings(runtime: runtime, roster: roster)
                 }
                 if !staged.isEmpty {
                     // A try before this one staged them and never sent its prompt: not twice.
@@ -5484,7 +5496,7 @@ extension ConversationModel {
                         runtime = try await ensureRuntime()
                         // A new runtime starts from what Hermes reports: set the chat's pick on it
                         // again, so this message still runs on it.
-                        runtime = await applyRunSettings(runtime: runtime, roster: roster)
+                        runtime = try await applyRunSettings(runtime: runtime, roster: roster)
                     }
                 }
                 if !images.isEmpty, let key = stableKey {
@@ -5549,7 +5561,7 @@ extension ConversationModel {
                     runtimeSessionID = nil
                     runtime = try await ensureRuntime()
                     if !isBotChat {
-                        runtime = await applyRunSettings(runtime: runtime, roster: roster)
+                        runtime = try await applyRunSettings(runtime: runtime, roster: roster)
                     }
                     submit["session_id"] = .string(runtime)
                     answer = try await submitWatched(submit, roster: roster)
@@ -5922,8 +5934,10 @@ extension ConversationModel {
 
     /// The chat's model and reasoning effort, set on its gateway session when they change. A runtime
     /// Hermes no longer has (4001) is resumed and the pick set on the new one, so the message that
-    /// follows runs on it. Returns the runtime the prompt must go to (`docs/sessions-and-models.md` §4).
-    private func applyRunSettings(runtime: String, roster: BotRoster) async -> String {
+    /// follows runs on it. A switch Hermes holds for confirmation waits for the person here, before
+    /// the caller's prompt goes: the message is never sent on a model Hermes held back
+    /// (`docs/sessions-and-models.md` §4 and §4.1). Returns the runtime the prompt must go to.
+    private func applyRunSettings(runtime: String, roster: BotRoster) async throws -> String {
         let wanted = RunSettings(model: model, effort: reasoningEffort)
         guard wanted != appliedRunSettings else {
             // The turn goes with what the session already has, the gateway's default included, so a
@@ -5931,7 +5945,7 @@ extension ConversationModel {
             modelFollow.sent(appliedRunSettings?.model)
             return runtime
         }
-        let outcome = await RunSettingsApply.run(
+        let outcome = try await RunSettingsApply.run(
             wanted: wanted,
             applied: appliedRunSettings,
             runtime: runtime,
@@ -5943,26 +5957,62 @@ extension ConversationModel {
             reattach: { [weak self] in
                 guard let self else { throw CancellationError() }
                 return try await self.reattachForRunSettings()
+            },
+            confirmSet: { runtime, key, value in
+                try await roster.request("config.set", [
+                    "session_id": .string(runtime), "key": .string(key), "value": .string(value),
+                    "confirm_expensive_model": .bool(true),
+                ])
+            },
+            confirm: { [weak self] selection, message in
+                guard let self else { throw CancellationError() }
+                return try await self.awaitModelConfirmation(selection: selection, message: message)
             }
         )
         appliedRunSettings = outcome.applied
-        if let confirmation = outcome.confirmationMessage {
-            // Hermes held the switch back (an expensive model): this message goes with the model
-            // the chat had, and the person decides about the new one.
-            if let attempted = wanted.model {
-                modelConfirmation = ModelConfirmation(selection: attempted, message: confirmation)
-            }
-            self.model = outcome.applied?.model
-        } else if !outcome.modelApplied {
-            // The pick didn't take: the chat shows the model its session really runs, and the
-            // message says which one it went with.
+        if !outcome.modelApplied {
+            // The pick didn't take, or the person kept the model the chat had: the chat shows the
+            // model its session really runs, and the message says which one it went with when
+            // there is anything to say.
             self.model = outcome.applied?.model
             if let notice = outcome.notice {
                 appendLocal(.notice(Notice(id: "model-switch-\(UUID().uuidString)", kind: "model", text: notice)))
             }
+        } else if wanted.model != nil {
+            // A confirmed switch took: the chip shows the pick this message runs on.
+            self.model = outcome.applied?.model
         }
         modelFollow.sent(outcome.applied?.model)
         return outcome.runtime
+    }
+
+    /// Hermes held the switch back: the message waits here until the person answers, and ends with
+    /// `CancellationError` when the turn does first (Stop, the chat closing). Returns only once
+    /// answer or cancellation has happened (`docs/sessions-and-models.md` §4.1).
+    private func awaitModelConfirmation(
+        selection: ModelSelection, message: String
+    ) async throws -> ModelSwitchDecision {
+        let gate = ModelConfirmationGate()
+        // While the person decides, the chat shows the model Hermes still runs.
+        model = appliedRunSettings?.model
+        modelConfirmGate = gate
+        isAwaitingModelConfirmation = true
+        modelConfirmation = ModelConfirmation(selection: selection, message: message)
+        // The message waits on the person, not the gateway: it stays on the device, so a relaunch
+        // while the alert is up brings it back held in Up Next instead of losing it, and never
+        // sends it again by itself (`settleOutbox`, `docs/sessions-and-models.md` §4.1).
+        outgoingIsKept = true
+        saveOutbox()
+        defer {
+            isAwaitingModelConfirmation = false
+            // The alert is answered, or the turn ended: it never stays up over a question nobody
+            // is waiting on any more.
+            if modelConfirmGate === gate {
+                modelConfirmGate = nil
+                modelConfirmation = nil
+            }
+        }
+        return try await gate.wait()
     }
 
     /// `config.set` found this chat's runtime gone: resumes it, and says what Hermes reports for the
@@ -6013,38 +6063,30 @@ extension ConversationModel {
         return ModelSelection(provider: provider, model: model)
     }
 
-    /// The person confirmed the model Hermes asked about: switch for the next message.
+    /// The person confirmed the model Hermes asked about: the message that asked goes on it, once
+    /// the switch takes (`docs/sessions-and-models.md` §4.1).
     func confirmModel(_ confirmation: ModelConfirmation) {
+        guard confirmation.id == modelConfirmation?.id, let gate = modelConfirmGate else { return }
         modelConfirmation = nil
+        modelConfirmGate = nil
         model = confirmation.selection
-        guard let runtime = runtimeSessionID, let roster = gatewayRoster else { return }
-        Task {
-            let answer: ConfigSetAnswer
-            do {
-                let result = try await roster.request("config.set", [
-                    "session_id": .string(runtime), "key": .string("model"),
-                    "value": .string(RunSettingsApply.switchValue(confirmation.selection, effort: reasoningEffort)),
-                    "confirm_expensive_model": .bool(true),
-                ])
-                answer = ConfigSetAnswer(result: result, error: nil)
-            } catch {
-                answer = ConfigSetAnswer(result: nil, error: error)
-            }
-            if case .applied = answer {
-                // The level rode with the confirmed switch, as with any other.
-                appliedRunSettings = RunSettings(model: confirmation.selection, effort: reasoningEffort)
-                modelFollow.sent(confirmation.selection)
-            } else {
-                // Confirmed, but Hermes still didn't switch: the chat keeps the model it runs.
-                self.model = appliedRunSettings?.model
-                let used = appliedRunSettings?.model?.shortName ?? String(localized: "the model the chat already had")
-                appendLocal(.notice(Notice(
-                    id: "model-switch-\(UUID().uuidString)", kind: "model",
-                    text: String(localized: "Hermes didn't switch this chat to \(confirmation.selection.shortName). It still runs on \(used).")
-                )))
-                modelFollow.sent(appliedRunSettings?.model)
-            }
-        }
+        Task { await gate.resolve(.switchToThePickedModel) }
+    }
+
+    /// Keep Current Model, Esc, or the alert closing any other way: the message goes with the model
+    /// the chat had, and there is nothing to tell.
+    func keepCurrentModel(_ confirmation: ModelConfirmation) {
+        guard confirmation.id == modelConfirmation?.id, let gate = modelConfirmGate else { return }
+        modelConfirmation = nil
+        modelConfirmGate = nil
+        Task { await gate.resolve(.keepCurrentModel) }
+    }
+
+    /// The alert went away without a button (its screen closed): that is Keep Current Model, so the
+    /// message is never left waiting on an alert nobody can see.
+    func dismissModelConfirmation() {
+        guard let confirmation = modelConfirmation else { return }
+        keepCurrentModel(confirmation)
     }
 
     /// Events for this chat, routed by the roster.

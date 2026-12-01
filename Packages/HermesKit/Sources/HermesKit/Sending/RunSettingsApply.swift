@@ -8,6 +8,12 @@ import Foundation
 /// message, not the one after it. A set that didn't take is never recorded as applied, and a model
 /// that will not run this message is said plainly (`notice`).
 ///
+/// A selection guard's `confirm_required` stops here: `confirm` asks the person and this call
+/// returns only once they answered (§4.1). Switch sends the set again with
+/// `confirm_expensive_model: true` and records it only if it took; Keep Current Model leaves the
+/// chat's settings as they were. Either way the caller's prompt then goes out: the message is
+/// never sent on a model Hermes held back, and never left behind.
+///
 /// A model pick carries the chat's level, level changed or not: Hermes re-reads the level from the
 /// new model's own config as it swaps the model, so one set on its own would be gone the moment
 /// the pick landed.
@@ -36,20 +42,21 @@ public enum RunSettingsApply {
         public var applied: RunSettings?
         public var modelApplied: Bool
         public var effortApplied: Bool
-        /// Hermes asks the person to confirm this switch: nothing changed.
-        public var confirmationMessage: String?
+        /// The person was asked and kept the chat's model: nothing changed, and there is nothing
+        /// to tell them.
+        public var keptCurrentModel: Bool
         /// The sentence to show when this message runs on another model than the one picked.
         public var notice: String?
 
         public init(
             runtime: String, applied: RunSettings?, modelApplied: Bool, effortApplied: Bool,
-            confirmationMessage: String? = nil, notice: String? = nil
+            keptCurrentModel: Bool = false, notice: String? = nil
         ) {
             self.runtime = runtime
             self.applied = applied
             self.modelApplied = modelApplied
             self.effortApplied = effortApplied
-            self.confirmationMessage = confirmationMessage
+            self.keptCurrentModel = keptCurrentModel
             self.notice = notice
         }
     }
@@ -60,13 +67,19 @@ public enum RunSettingsApply {
     ///   - runtime: the runtime id to set them on.
     ///   - set: one `config.set`: runtime, key, value.
     ///   - reattach: resumes the chat after 4001 and says what Hermes reports for the new runtime.
+    ///   - confirmSet: the `config.set` after the person confirmed a switch, with
+    ///     `confirm_expensive_model: true`. Nil uses `set`.
+    ///   - confirm: asks the person about a switch Hermes held for confirmation, and returns only
+    ///     when they answered. Throwing `CancellationError` ends the turn (Stop).
     public static func run(
         wanted: RunSettings,
         applied: RunSettings?,
         runtime: String,
-        set: @Sendable (_ runtime: String, _ key: String, _ value: String) async throws -> JSONValue,
-        reattach: @Sendable () async throws -> Reattach
-    ) async -> Outcome {
+        set: @escaping @Sendable (_ runtime: String, _ key: String, _ value: String) async throws -> JSONValue,
+        reattach: @Sendable () async throws -> Reattach,
+        confirmSet: (@Sendable (_ runtime: String, _ key: String, _ value: String) async throws -> JSONValue)? = nil,
+        confirm: @Sendable (_ selection: ModelSelection, _ message: String) async throws -> ModelSwitchDecision
+    ) async throws -> Outcome {
         var wanted = wanted
         var runtime = runtime
         var effective = applied ?? RunSettings()
@@ -74,10 +87,22 @@ public enum RunSettingsApply {
         // default is not a model name, and picking it back is not a switch.
         var modelApplied = wanted.model == nil || wanted.model == effective.model
         var effortApplied = wanted.effort == effective.effort
-        var confirmationMessage: String?
+        // The model needs no further set this send: it took, the person kept it, or Hermes
+        // refused it after the resume a send gets.
+        var modelSettled = false
+        var keptCurrentModel = false
+        var switchFailed = false
+        // The person answered Switch: a set on a runtime a later resume gave back carries their
+        // consent with it, and never asks again (`docs/sessions-and-models.md` §4.1).
+        var confirmedModel: ModelSelection?
         var reattached = false
 
-        func setConfig(_ key: String, _ value: String) async -> ConfigSetAnswer {
+        let confirmedSet = confirmSet ?? set
+
+        func setConfig(
+            _ set: @Sendable (_ runtime: String, _ key: String, _ value: String) async throws -> JSONValue,
+            _ key: String, _ value: String
+        ) async -> ConfigSetAnswer {
             do {
                 return ConfigSetAnswer(result: try await set(runtime, key, value), error: nil)
             } catch {
@@ -99,29 +124,65 @@ public enum RunSettingsApply {
             return true
         }
 
+        /// Sets the model. Once the person confirmed the switch, the set carries their answer (and
+        /// a new runtime it reached through a resume is not asked about again).
+        func setModel(_ model: ModelSelection) async -> ConfigSetAnswer {
+            let value = Self.switchValue(model, effort: wanted.effort)
+            if confirmedModel == model {
+                return await setConfig(confirmedSet, "model", value)
+            }
+            return await setConfig(set, "model", value)
+        }
+
+        func modelTook(_ model: ModelSelection) {
+            modelApplied = true
+            effective.model = model
+            // A swap makes Hermes re-read the level from the new model's own config, so what
+            // the session ran before it says nothing about now: it runs the level that rode
+            // along, or with Auto the new model's own.
+            effective.effort = wanted.effort
+            effortApplied = true
+        }
+
         /// Sets what differs. Returns whether it resumed the chat, so the caller can go once more
         /// on the runtime Hermes gave back.
-        func applyOnce() async -> Bool {
-            if !modelApplied, let model = wanted.model, confirmationMessage == nil {
-                let answer = await setConfig("model", Self.switchValue(model, effort: wanted.effort))
+        func applyOnce() async throws -> Bool {
+            if !modelApplied, !modelSettled, let model = wanted.model {
+                let answer = await setModel(model)
                 if case .sessionNotFound = answer, await resume() { return true }
                 switch answer {
                 case .applied:
-                    modelApplied = true
-                    effective.model = model
-                    // A swap makes Hermes re-read the level from the new model's own config, so what
-                    // the session ran before it says nothing about now: it runs the level that rode
-                    // along, or with Auto the new model's own.
-                    effective.effort = wanted.effort
-                    effortApplied = true
+                    modelTook(model)
                 case .confirmRequired(let message):
-                    confirmationMessage = message
+                    if confirmedModel == model {
+                        // Confirmed already, and Hermes still holds it: the message goes on what
+                        // the chat runs, said plainly below.
+                        switchFailed = true
+                        modelSettled = true
+                    } else {
+                        switch try await confirm(model, message) {
+                        case .switchToThePickedModel:
+                            confirmedModel = model
+                            let confirmed = await setModel(model)
+                            if case .sessionNotFound = confirmed, await resume() { return true }
+                            switch confirmed {
+                            case .applied:
+                                modelTook(model)
+                            case .confirmRequired, .sessionNotFound, .failed:
+                                switchFailed = true
+                                modelSettled = true
+                            }
+                        case .keepCurrentModel:
+                            keptCurrentModel = true
+                            modelSettled = true
+                        }
+                    }
                 case .sessionNotFound, .failed:
-                    break
+                    modelSettled = true
                 }
             }
             if !effortApplied, let effort = wanted.effort {
-                let answer = await setConfig("reasoning", effort.rawValue)
+                let answer = await setConfig(set, "reasoning", effort.rawValue)
                 if case .sessionNotFound = answer, await resume() { return true }
                 if case .applied = answer {
                     effortApplied = true
@@ -131,18 +192,20 @@ public enum RunSettingsApply {
             return false
         }
 
-        if await applyOnce() {
-            _ = await applyOnce()
+        if try await applyOnce() {
+            _ = try await applyOnce()
         }
 
         var notice: String?
-        if let model = wanted.model, !modelApplied, confirmationMessage == nil {
-            notice = Self.notice(wanted: model, used: effective.model)
+        if let model = wanted.model, !modelApplied, !keptCurrentModel {
+            notice = switchFailed
+                ? Self.confirmedNotice(wanted: model, used: effective.model)
+                : Self.notice(wanted: model, used: effective.model)
         }
 
         return Outcome(
             runtime: runtime, applied: effective, modelApplied: modelApplied,
-            effortApplied: effortApplied, confirmationMessage: confirmationMessage, notice: notice
+            effortApplied: effortApplied, keptCurrentModel: keptCurrentModel, notice: notice
         )
     }
 
@@ -159,5 +222,12 @@ public enum RunSettingsApply {
     public static func notice(wanted: ModelSelection, used: ModelSelection?) -> String {
         let used = used.map(\.shortName) ?? String(localized: "the model the chat already had")
         return String(localized: "Hermes didn't switch this chat to \(wanted.shortName). This message runs on \(used).")
+    }
+
+    /// The sentence for a switch the person confirmed that Hermes still didn't make: the chat
+    /// keeps running what it ran.
+    public static func confirmedNotice(wanted: ModelSelection, used: ModelSelection?) -> String {
+        let used = used.map(\.shortName) ?? String(localized: "the model the chat already had")
+        return String(localized: "Hermes didn't switch this chat to \(wanted.shortName). It still runs on \(used).")
     }
 }
