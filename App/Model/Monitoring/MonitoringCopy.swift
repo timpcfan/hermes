@@ -24,6 +24,26 @@ extension MonitoringCheckStep {
     }
 }
 
+extension MonitoringScope {
+    /// The Stats screen's range name.
+    var statsTitle: String {
+        switch self {
+        case .all: statsString("All requests")
+        case .xunxin: statsString("Xunxin link")
+        }
+    }
+
+    /// What the range covers, in the menu's footer line.
+    var statsDetail: String {
+        switch self {
+        case .all:
+            statsString("Every request the monitor aggregates: Xunxin, other upstreams and direct connections.")
+        case .xunxin:
+            statsString("Only the four Xunxin providers.")
+        }
+    }
+}
+
 /// Translate feature-owned errors at the App boundary; core wire/error semantics stay unchanged.
 func statsError(_ error: any Error) -> String {
     if let error = error as? MonitoringAddressError {
@@ -68,7 +88,7 @@ func statsError(_ error: any Error) -> String {
         case .notJSON: return statsString("That address answered, but not with monitoring data.")
         case .legacyPayload: return statsString("This monitor service doesn't support Xunxin-only statistics. Update the monitor service.")
         case .unsupportedSchema(let version): return statsString("This monitor service speaks contract \(version), which this app doesn't know. Update Hermes or the monitor service.")
-        case .wrongScope(let scope): return statsString("That service answered for “\(scope)”, not the Xunxin scope. The app won't show global statistics as Xunxin's.")
+        case .wrongScope(let scope): return statsString("That service answered for a scope this app doesn't know (“\(scope)”). Update the app or the monitor service.")
         case .malformed(let detail): return statsString("The monitor service answered in a way this app doesn't understand (\(detail)).")
         }
     }
