@@ -127,14 +127,15 @@ design's component names, used in code comments.
 
   | The chat | "Up next · …" |
   |---|---|
-  | A turn runs, finishes or stops here | "sends when this reply is done" |
+  | A turn runs here and its reply is on screen | "sends when this reply is done" |
+  | A turn holds the chat with no reply on screen: the last one is finishing, or one runs on the gateway with nothing streaming here (it started elsewhere, or its end was missed) | "Hermes is still working in this chat · 5m 12s", with Check |
   | Nothing runs and the queue waits for a Send (after Stop, or only Not sent and Maybe sent messages wait) | "Send sends the first" |
   | The gateway can't be reached | "sends when <gateway> is back" |
   | Every message is Not sent or Maybe sent, while a turn runs | "waits for you to send" |
   | The gateway's own queue holds the next message | "sends when the gateway's turn ends" |
   | Something else holds the chat ([chat.md](chat.md) §4d) | what holds it ("sends when Atlas is free"), with Hermes's sentence under it |
 
-  It never says "when this reply is done" with no reply running, or above messages that only go
+  It never says "when this reply is done" with no reply on screen, or above messages that only go
   with a Send (#62).
 - **Why a message is there.** A row the person didn't put there says why on a second line
   (`UpNextNote`): a steer that goes next instead (§2), Ask Aside or Run in Background with no live
@@ -162,6 +163,15 @@ design's component names, used in code comments.
     stay in the bar; what was set aside comes back beside them, while the bar has room.
   - Long press (`queueItemMenu`): Edit, Steer Now (sends it as a steer into the running turn; Send
     Now when nothing runs), Move to Top, Remove.
+- **A turn that can't be seen (Check).** A turn can hold the chat with nothing on screen: the last
+  one is finishing, or Hermes runs a turn here that this device never saw start (it starts one by
+  itself when a background process finishes, and an attach during the finish used to skip it). Up
+  Next then says Hermes is still working in this chat and for how long, and its **Check** asks the
+  gateway (`session.resume`'s `running`) right away. A turn that runs is attached and streams here;
+  one this chat is still finishing shows as soon as that finish hands over
+  ([chat.md](chat.md) §4b). None settles the chat from its stored rows and lets the queue go, once
+  any message the stored chat already has is held (as the 10 s check does). Check never steers or
+  sends the first message itself, and a hold with a reply on screen gets Steer Now instead.
 - **Draining:** when the turn has settled (`session.info {running: false}` over the gateway
   protocol, the run's end over the API server) the first item goes as the next turn. Over the
   gateway protocol it is sent with `prompt.submit {queued: true}`, so Hermes never turns it into a
@@ -238,7 +248,8 @@ Next while a turn runs, or sends normally otherwise. With no turn running, ⌥Re
 - A steer the turn can't take goes first in Up Next, its row saying why; one whose answer was lost
   and never read ends as `steerMissed`. Never silently lost, never sent twice.
 - Stop leaves the queue intact, gives back what the gateway held (Not sent), and Send then sends the first item.
-- Up Next never says "sends when this reply is done" with no reply running or above messages that only go with a Send.
+- Up Next never says "sends when this reply is done" with no reply on screen or above messages that only go with a Send; a turn that holds the chat unseen says Hermes is still working, for how long, with Check.
+- Check attaches a turn the chat wasn't showing (it streams here), and with nothing running it settles the hold and sends the first message of the queue, once.
 - A steer Hermes carries into the next turn shows as that turn's message, once, even when the turn
   says nothing for seconds (a steer with "quietly" in it, `docs/development.md`): never missed,
   never offered again.
