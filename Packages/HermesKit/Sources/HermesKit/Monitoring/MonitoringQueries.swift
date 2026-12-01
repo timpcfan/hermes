@@ -1,8 +1,9 @@
 import Foundation
 
-/// The Requests view's filters, as the service spells them (`/api/recent`). The scope is always
-/// added by `queryItems`; it is never a user choice.
+/// The Requests view's filters, as the service spells them (`/api/recent`). `scope` chooses the
+/// service's range: the Xunxin link alone, or every provider it aggregates.
 public struct MonitoringRequestQuery: Sendable, Equatable {
+    public var scope: MonitoringScope
     public var search: String
     public var status: MonitoringStatusFilter
     public var cost: MonitoringCostFilter
@@ -20,8 +21,10 @@ public struct MonitoringRequestQuery: Sendable, Equatable {
     public init(
         search: String = "", status: MonitoringStatusFilter = .all, cost: MonitoringCostFilter = .any,
         minimumCost: Double? = nil, maximumCost: Double? = nil, sort: MonitoringRequestSort = .newest,
-        page: Int = 1, size: Int = 50, upto: Int? = nil, day: String? = nil
+        page: Int = 1, size: Int = 50, upto: Int? = nil, day: String? = nil,
+        scope: MonitoringScope = .xunxin
     ) {
+        self.scope = scope
         self.search = search
         self.status = status
         self.cost = cost
@@ -50,7 +53,7 @@ public struct MonitoringRequestQuery: Sendable, Equatable {
     /// The service's query string, in a stable order. The scope comes first so a proxy's log
     /// reads it before the filters.
     public var queryItems: [URLQueryItem] {
-        var items = [URLQueryItem(name: "scope", value: MonitoringSnapshot.scope)]
+        var items = [URLQueryItem(name: "scope", value: scope.rawValue)]
         let trimmed = search.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty { items.append(URLQueryItem(name: "q", value: trimmed)) }
         items.append(URLQueryItem(name: "st", value: status.rawValue))

@@ -321,16 +321,6 @@
         }
       }
     },
-    "That service answered for “%@”, not the Xunxin scope. The app won't show global statistics as Xunxin's.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "服务返回的是“%@”范围的数据，而非讯星数据。应用不会将全局统计显示为讯星统计。"
-          }
-        }
-      }
-    },
     "The monitor service answered in a way this app doesn't understand (%@).": {
       "localizations": {
         "zh-Hans": {
@@ -3384,6 +3374,66 @@
           "stringUnit": {
             "state": "translated",
             "value": "窗口内有充值，历史线不连续。"
+          }
+        }
+      }
+    },
+    "Scope": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "范围"
+          }
+        }
+      }
+    },
+    "Every request the monitor aggregates: Xunxin, other upstreams and direct connections.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务聚合的全部请求：迅星、其他上游和直连。"
+          }
+        }
+      }
+    },
+    "Only the four Xunxin providers.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅四个迅星 provider。"
+          }
+        }
+      }
+    },
+    "Today · all requests": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今天 · 全部请求"
+          }
+        }
+      }
+    },
+    "The service hasn't recorded a request today.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务今天还没有记录任何请求。"
+          }
+        }
+      }
+    },
+    "That service answered for a scope this app doesn't know (“%@”). Update the app or the monitor service.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务返回了本应用不认识的范围（“%@”）。请更新应用或监控服务。"
           }
         }
       }

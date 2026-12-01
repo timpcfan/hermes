@@ -124,6 +124,7 @@ struct MonitoringView: View {
                 .accessibilityIdentifier("stats.status")
             }
             Spacer(minLength: 0)
+            scopeMenu
             if model.isSnapshotStale {
                 Label(statsString("Stale"), systemImage: "clock.badge.exclamationmark")
                     .font(.caption.weight(.semibold))
@@ -132,6 +133,27 @@ struct MonitoringView: View {
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 10)
+    }
+
+    private var scopeMenu: some View {
+        Menu {
+            Picker(statsString("Scope"), selection: Binding(
+                get: { model.scope },
+                set: { model.setScope($0) }
+            )) {
+                ForEach(MonitoringScope.allCases, id: \.self) { scope in
+                    Text(scope.statsTitle).tag(scope)
+                }
+            }
+            Text(model.scope.statsDetail)
+        } label: {
+            Label(model.scope.statsTitle, systemImage: "line.3.horizontal.decrease.circle")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Theme.secondaryText)
+        }
+        .accessibilityIdentifier("stats.scope")
+        .accessibilityLabel(statsString("Scope"))
+        .accessibilityValue(model.scope.statsTitle)
     }
 
     private var connectionColor: Color {
@@ -671,6 +693,18 @@ private struct MonitoringOverviewView: View {
         }
     }
 
+    /// The elapsed time and live speed, on their own quiet line; nil when neither is known.
+    private func inflightTiming(_ flight: MonitoringFlight) -> String? {
+        var parts: [String] = []
+        if let elapsed = flight.elapsedSeconds(now: snapshot.now) {
+            parts.append(MonitoringFormat.seconds(elapsed))
+        }
+        if let speed = flight.tpsNow ?? flight.tps, speed > 0 {
+            parts.append(statsString("≈\(speed.formatted(.number.precision(.fractionLength(1)))) tok/s"))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     private func inflightRow(_ flight: MonitoringFlight) -> some View {
         Button { onRequest(flight) } label: {
             VStack(alignment: .leading, spacing: 3) {
@@ -687,17 +721,24 @@ private struct MonitoringOverviewView: View {
                         .foregroundStyle(flight.answering ? Theme.success : Theme.warning)
                 }
                 HStack(spacing: 8) {
+                    if let account = flight.providerName ?? flight.provider, !account.isEmpty {
+                        Text(account)
+                            .foregroundStyle(Theme.primaryText.opacity(0.75))
+                    }
                     Text(flight.agent ?? "—")
-                    if let elapsed = flight.elapsedSeconds(now: snapshot.now) {
-                        Text(MonitoringFormat.seconds(elapsed))
-                    }
-                    if let speed = flight.tpsNow ?? flight.tps, speed > 0 {
-                        Text(statsString("≈\(speed.formatted(.number.precision(.fractionLength(1)))) tok/s"))
-                    }
-                    if let exit = flight.exit { Text(exit) }
+                    if let effort = flight.effort, !effort.isEmpty { Text(effort) }
+                    if let exit = flight.exit, !exit.isEmpty { Text(exit) }
                 }
                 .font(.caption)
                 .foregroundStyle(Theme.secondaryText)
+                .lineLimit(1)
+
+                if let timing = inflightTiming(flight) {
+                    Text(timing)
+                        .font(.caption)
+                        .foregroundStyle(Theme.secondaryText)
+                        .lineLimit(1)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 7)

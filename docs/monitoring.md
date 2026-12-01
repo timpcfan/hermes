@@ -5,6 +5,20 @@ Stats uses one app-wide Xunxin monitor connection, independent of chat gateways 
 hold stable demand tokens; the final consumer leaving stops the session. Source values come from
 scoped snapshot, recent and SSE endpoints; a failed connection retains accepted data.
 
+## Range: all requests, or the Xunxin link
+
+Stats reads one of two ranges from the same service. The header's scope menu chooses it, and the
+choice is remembered per install. **All requests** (the default) covers every provider the service
+aggregates: the four Xunxin providers, other upstreams that borrow the same exit chain, and direct
+connections. **Xunxin link** keeps the original four-provider view. Both ranges answer in the same
+scoped payload shape (`schema_version` 1, root `scope` of `all` or `xunxin`); the service advertises
+`scope_all` in `capabilities` when it supports the all-provider range. A service that only speaks
+`xunxin` is reported as an incompatible answer rather than being shown under the all-provider title.
+
+The account balance card stays the Xunxin account's balance in both ranges. A request outside Xunxin
+has no Xunxin price, so its amount stays `—`, never zero. Switching the range drops the previous
+snapshot and restarts the session, so a total from one range is never shown under the other's title.
+
 ## 1. Overview and freshness
 
 Retained data is qualified by transport state, elapsed receipt age and each source's freshness.
