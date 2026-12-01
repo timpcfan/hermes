@@ -567,11 +567,26 @@ public struct TokenUsage: Decodable, Sendable, Hashable {
     /// 0–100.
     public var contextPercent: Double?
     public var model: String?
+    /// The last API calls' pure generation speed, tokens per second (`avg_tps`): what the CLI's
+    /// status bar shows. Older gateways and stored turns don't carry it.
+    public var avgTPS: Double?
+    /// The last API calls' average latency, seconds (`avg_latency_s`).
+    public var avgLatency: Double?
+    /// 0–100 (`cache_hit_pct`).
+    public var cacheHitPercent: Double?
+    /// The turn's API calls (`calls`).
+    public var apiCalls: Int?
 
-    public init(inputTokens: Int? = nil, outputTokens: Int? = nil, totalTokens: Int? = nil) {
+    public init(inputTokens: Int? = nil, outputTokens: Int? = nil, totalTokens: Int? = nil,
+                avgTPS: Double? = nil, avgLatency: Double? = nil,
+                cacheHitPercent: Double? = nil, apiCalls: Int? = nil) {
         self.inputTokens = inputTokens
         self.outputTokens = outputTokens
         self.totalTokens = totalTokens
+        self.avgTPS = avgTPS
+        self.avgLatency = avgLatency
+        self.cacheHitPercent = cacheHitPercent
+        self.apiCalls = apiCalls
     }
 
     private struct Key: CodingKey {
@@ -602,6 +617,10 @@ public struct TokenUsage: Decodable, Sendable, Hashable {
         contextMax = int("context_max")
         contextPercent = double("context_percent")
         model = try? c.decodeIfPresent(String.self, forKey: Key("model"))
+        avgTPS = double("avg_tps")
+        avgLatency = double("avg_latency_s")
+        cacheHitPercent = double("cache_hit_pct")
+        apiCalls = int("calls")
     }
 }
 
