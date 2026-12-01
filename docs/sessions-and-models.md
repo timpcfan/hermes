@@ -200,7 +200,10 @@ asks: "Switch to <model>?" with Hermes's message, **Switch** (`config.set` again
 
 The message that asked waits on the alert: nothing is submitted until the person answers, so it
 never runs on the old model while the alert says the switch could cost more. The bubble keeps its
-sending state meanwhile — the person is deciding, not the gateway (`docs/chat.md` §4).
+sending state meanwhile — the person is deciding, not the gateway (`docs/chat.md` §4). The message is
+also kept on the device while it waits: quitting the app with the alert up and opening the chat again
+brings it back at the top of Up Next, held and saying Hermes may already have it, and never sends it
+again by itself. The answer — Switch, Keep or Stop — clears the kept copy with the wait.
 
 - **Switch** sends the set with `confirm_expensive_model: true`, the chat's level riding along as
   with any pick. `applied` (deferred included) records the pick, and only then does the message go,
