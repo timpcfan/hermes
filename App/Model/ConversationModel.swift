@@ -3431,6 +3431,18 @@ final class ConversationModel: Identifiable {
             var sent = false
             do {
                 let runtime = try await ensureRuntime()
+                guard try await roster.allowsPromptPhotos(item.images.count) else {
+                    expectedFromGateway.removeAll { $0.text == item.line }
+                    var held = item
+                    held.isHeld = true
+                    animateRows {
+                        gatewayHeld.release(item.line)
+                        queue.append(held)
+                    }
+                    let refusal = PromptSubmitContract.photoLimitRefusal
+                    refusedNotice = RefusedNotice(line: refusal.errorDescription ?? "", heldItemID: held.id, offersRetry: refusal.refusalOffersRetry)
+                    return
+                }
                 stagedOn = runtime
                 for (index, image) in item.images.enumerated() {
                     staged.staged(try await roster.request("image.attach_bytes", mediaParams(runtime: runtime, [
@@ -3451,7 +3463,8 @@ final class ConversationModel: Identifiable {
                 // Its own id, so Hermes knows it again if it already has it; a stale session is
                 // resumed and the message sent again, once.
                 let submit = PromptSubmitContract(sessionID: runtime, text: prompt, queued: true,
-                                                  submissionID: item.id.uuidString, profile: gatewayProfile)
+                                                  submissionID: item.id.uuidString, profile: gatewayProfile,
+                                                  images: staged)
                 let result = try await PromptSubmitContract.submittingOnce(submit) { submit in
                     try await roster.submitPrompt(submit)
                 } resume: {
@@ -5398,9 +5411,8 @@ extension ConversationModel {
                 break
             }
             if let inflight { adopt(inflight) }
-            // What Hermes holds for the next turn (`queued`): in the tray, read-only.
-            // Hermes shows only the first it holds: what this device sent stays, whole (`GatewayHeldQueue`).
-            let head = GatewayQueue.queuedPrompt(in: snapshot)
+            // What Hermes holds for the next turn: the tray keeps this device's whole messages.
+            let head = GatewayQueue.queuedPrompt(in: snapshot).map { $0.isEmpty ? String(localized: "Photo") : $0 }
             let heldNone = gatewayHeld.isEmpty
             let dropped = gatewayHeld.attached(head: head)
             if let head, heldNone {
@@ -5518,6 +5530,11 @@ extension ConversationModel {
                 }
                 guard await roster.untilConnected() else { throw CancellationError() }
                 var runtime = try await ensureRuntime()
+                guard try await roster.allowsPromptPhotos(images.count) else {
+                    isBotTurnOpen = false
+                    restoreDraft(text: text, images: images, files: files, error: PromptSubmitContract.photoLimitRefusal)
+                    return
+                }
                 if isBotChat, ["/new", "/reset", "/compact", "/compress"].contains(command) {
                     endDelivery()
                     try await compactBotChat(runtime: runtime, wasReset: command == "/new" || command == "/reset")
@@ -5610,7 +5627,7 @@ extension ConversationModel {
                 if turnHidden { extras["display_kind"] = .string("hidden") }
                 let submit = PromptSubmitContract(sessionID: runtime, text: prompt, queued: true,
                                                   extras: extras, submissionID: messageID.uuidString,
-                                                  profile: gatewayProfile)
+                                                  profile: gatewayProfile, images: staged)
                 // Patient: on an open socket the answer comes when a frozen backend wakes; a socket that
                 // dies fails it at once. One that goes quiet never answers, so the stored chat is read
                 // meanwhile (`submitWatched`), counted from here.

@@ -108,11 +108,14 @@ def install(backend_globals, gateway_module):
         if runtime is None or runtime.get("kind") != "chat":
             return original["prompt.submit"](params)
         def run_submit(sid, runtime, params):
+            attachments = B["prompt_attachments"](runtime, params)
             pending_model_takes_over(sid)
             info = session_model(runtime["stored"])
             CALLS.append({"method": "prompt.submit", "session_id": sid, "stored": runtime["stored"],
                           "text": params.get("text") or "", "model": info["model"], "provider": info["provider"]})
-            return submit_chat(sid, runtime, params.get("text") or "", bool(params.get("queued")), B["submitted_kind"](params))
+            return submit_chat(
+                sid, runtime, params.get("text") or "", bool(params.get("queued")),
+                display_kind=B["submitted_kind"](params), attachments=attachments)
 
         # The same contract as every other chat: refusals, `not_found` and admissions (backend.py `admit_prompt`).
         return B["admit_prompt"](params, run_submit)
@@ -230,7 +233,7 @@ def resume_chat(params):
             "info": {**session_model(stored), "running": runtime["running"]},
             **B["live_turn"](runtime), "running": runtime["running"], "session_key": stored,
             "status": "streaming" if runtime["running"] else "idle", "open_requests": B["open_requests"](sid),
-            "queued": {"user": runtime["queue"][0]["text"]} if runtime.get("queue") else None}
+            **B["queue_snapshot"](runtime)}
 
 
 def turn_elsewhere(stored, text, reply, seconds, display_kind="internal_notification", display_metadata=None,
@@ -277,18 +280,19 @@ def turn_elsewhere(stored, text, reply, seconds, display_kind="internal_notifica
     return True
 
 
-def submit_chat(sid, runtime, text, queued=False, display_kind=None):
+def submit_chat(sid, runtime, text, queued=False, display_kind=None, attachments=None):
     gated = B["submit_gate"](sid, runtime, text)
     if gated is not None:
         return gated
     with B["LOCK"]:
-        busy = runtime["running"]
-    if busy:
-        return B["busy_submit"](sid, text, queued)
-    if display_kind:
-        kinds = B["TURN_KINDS"] if store_of(runtime["stored"]) == "backend" else G.TURN_KINDS
-        kinds[runtime["stored"]] = runtime["submit_kind"] = display_kind
-    B["start_turn"](sid, text, run_chat_turn)
+        if runtime["running"]:
+            return B["busy_submit"](sid, text, queued, attachments)
+        if attachments is not None:
+            runtime["held_images"] = attachments
+        if display_kind:
+            kinds = B["TURN_KINDS"] if store_of(runtime["stored"]) == "backend" else G.TURN_KINDS
+            kinds[runtime["stored"]] = runtime["submit_kind"] = display_kind
+        B["start_turn"](sid, text, run_chat_turn)
     return {"status": "streaming"}
 
 
