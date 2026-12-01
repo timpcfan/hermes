@@ -87,6 +87,9 @@ final class ConversationModel: Identifiable {
     /// When the turn running at the last attach started (`turn_started_at`), to tell a turn Hermes
     /// took for a lost send from an older one.
     @ObservationIgnored private var attachedTurnStartedAt: Date?
+    /// A turn `session.resume` found running while this chat still finished the last one
+    /// (`RemoteTurnAttach`): it shows as soon as that finish hands over.
+    @ObservationIgnored private var pendingRemoteTurn: (startedAt: Date?, continuingStored: Bool)?
     /// Why the last turn didn't finish, shown under the transcript.
     private(set) var turnError: TurnFailure? {
         didSet { if turnError != oldValue { workspace?.activity.conversationChanged() } }
@@ -4461,6 +4464,7 @@ final class ConversationModel: Identifiable {
             }
             // The turn Hermes started as this one ended (a carried-over steer, its queue) shows now.
             releaseNextTurn()
+            beginPendingRemoteTurn()
         }
         if let newID = finished.sessionID, newID != sessionID {
             sessionID = newID
@@ -4610,6 +4614,18 @@ final class ConversationModel: Identifiable {
                 self.drainQueueIfIdle()
             }
         }
+    }
+
+    /// The turn an attach found running while the last one finished (`RemoteTurnAttach`): its
+    /// events may never have come (the attach itself was the first the app heard of it), so it
+    /// starts here and asks the live session for what it has so far.
+    private func beginPendingRemoteTurn() {
+        guard let pending = pendingRemoteTurn else { return }
+        pendingRemoteTurn = nil
+        let shown = RemoteTurnAttach.Shown(liveFinished: live?.isFinished, isFinishing: isFinishing)
+        guard RemoteTurnAttach.showsRememberedTurn(remembered: true, shown: shown) else { return }
+        beginRemoteTurn(startedAt: pending.startedAt, continuingStored: pending.continuingStored)
+        Task { await readRemoteTurn() }
     }
 
     /// The stored transcript keeps no inline diffs, full outputs, plan updates, usage or
@@ -5271,12 +5287,24 @@ extension ConversationModel {
             let running = snapshot["running"]?.boolValue ?? false
             attachedTurnStartedAt = running ? HermesDate.fromEpoch(snapshot["turn_started_at"]?.doubleValue) : nil
             let inflight = running ? InflightTurn(snapshot: snapshot) : nil
-            if running, live == nil {
+            let shown = RemoteTurnAttach.Shown(liveFinished: live?.isFinished, isFinishing: isFinishing)
+            // A turn the gateway says is over doesn't stay remembered: it ended before the finish
+            // here handed over, and would show later as a reply nobody is writing.
+            if !running { pendingRemoteTurn = nil }
+            switch RemoteTurnAttach.decision(running: running, shown: shown) {
+            case .begin:
                 // Stored partway (Hermes stores as it goes): the stored part is this turn's when
                 // its message is, and carries on live.
                 beginRemoteTurn(startedAt: inflight?.startedAt, continuingStored: inflight?.isStored(in: items) ?? true)
-            } else if !running, live == nil {
+            case .beginAfterFinish:
+                // Hermes started a turn as the last one ended (a finished process's notice, its own
+                // queue) while this chat was finishing that one: it shows the moment the finish
+                // hands over, instead of waiting unseen behind a reply that ended.
+                pendingRemoteTurn = (inflight?.startedAt, inflight?.isStored(in: items) ?? true)
+            case .recoverStored:
                 recoverStoredMidTurn()
+            case .keep:
+                break
             }
             if let inflight { adopt(inflight) }
             // What Hermes holds for the next turn (`queued`): in the tray, read-only.
@@ -6134,6 +6162,7 @@ extension ConversationModel {
             runtimeSessionID = nil
             lastAppliedSeq = nil
             nextTurn = NextTurnHold()
+            pendingRemoteTurn = nil
             appliedRunSettings = nil
             if !items.isEmpty {
                 addReceipt(String(localized: "This chat was resting · it picks up where you left off"), symbol: "moon.zzz")
@@ -6614,6 +6643,7 @@ extension ConversationModel {
     private func beginRemoteTurn(startedAt: Date? = nil, continuingStored: Bool = true) {
         // A turn running on the gateway answers "how did it end?" (and "did Hermes get it?").
         unconfirmed = nil
+        pendingRemoteTurn = nil
         if turnError?.canRetry == false { turnError = nil }
         midTurnWatch?.cancel()
         midTurnWatch = nil
@@ -6860,6 +6890,7 @@ extension ConversationModel {
             }
         }
         finishingTurn = nil
+        pendingRemoteTurn = nil
         isFinishing = false
         isBotTurnOpen = false
         releaseNextTurn()
