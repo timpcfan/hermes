@@ -63,8 +63,17 @@ The assistant side has no bubble and takes the full reading width. Top to bottom
 10. Artifact and preview cards that open in the Inspector (`Inspector.artifactCard`,
     [inspector.md](inspector.md)).
 11. Sources: the pages the turn's web searches found, as chips (`sourcesRow`, `SourcesRow`).
-12. The footer: a "Stopped" badge, the failure line, or the reply actions (`replyActions`), and
-    usage when shown (`usageFooter`, `UsageFooter`).
+12. The footer: a "Stopped" badge, the failure line, or the reply actions (`replyActions`). The
+    reply's receipt (`TurnReceipt`) ends that line: its generation speed just after the actions
+    ("38 t/s", rounded; the last ten API calls' generation speed, the figure the CLI and Desktop
+    status bars show), then its completion time against the trailing edge ("14:32"). A reply
+    without a speed shows the time alone, with neither speed nor time the receipt is left out, and
+    a turn still running shows none; a narrow row drops the speed before the time. A chat reopened
+    from stored rows has no speed to show, and a turn over the API server may have none: it is
+    left out, never drawn as "0 t/s". The turn's tool count stays in its header above
+    (`turnHeader`). Usage, when shown, keeps a line of its own under it (`usageFooter`,
+    `UsageFooter`): the chat's running totals, not this reply's. The receipt reads as one element,
+    "Received at 14:32, 38 tokens per second"; without a speed, the time alone.
 13. Quiet notes after the reply: skills Hermes wrote ([learned.md](learned.md) §6), what the
     memory tool did (`memoryNote`, [memory.md](memory.md)), what Hermes's self-review of the reply
     did ("Reviewed this reply · Skill 'logging-supplements' patched", `ReviewNote`), cards added to a board
@@ -73,11 +82,12 @@ The assistant side has no bubble and takes the full reading width. Top to bottom
 
 The person's side is a trailing bubble (`userBubble`, `UserBubble`): images above it, skill and
 file chips inside it above the text, Bot and gateway-file pills inline in the text
-([commands-and-references.md](commands-and-references.md)). Emoji Hermes put on the message sit
-under its trailing corner (`reactionRow`, `ReactionPill`). A message sent mid-turn carries a
-caption line saying how it was sent ([follow-ups.md](follow-ups.md)). Hermes stores a message's
-photos as lines after its words: `@image:<path>` for each, then `[screenshot]` for each when a vision
-model saw them. It's the same whether the message ran at once or Hermes held it for the next turn.
+([commands-and-references.md](commands-and-references.md)). Its clock time sits under the bubble,
+right-aligned ("14:28"), and emoji Hermes put on the message stay at its trailing corner
+(`reactionRow`, `ReactionPill`). A message sent mid-turn carries a caption line saying how it was
+sent ([follow-ups.md](follow-ups.md)). Hermes stores a message's photos as lines after its words:
+`@image:<path>` for each, then `[screenshot]` for each when a vision model saw them. It's the same
+whether the message ran at once or Hermes held it for the next turn.
 The app keeps its own copy of each photo it sent and shows it in their place (`StoredImages`,
 `SentImageStore`), or "1 image" when this device has no copy.
 
@@ -138,8 +148,8 @@ marked missed while Hermes answered it ([follow-ups.md](follow-ups.md) §2).
 | `status.update`, kinds `status`, `lifecycle`, `compacting`, `process` | The header's label ("Compacting context…") | `turnHeader` |
 | `status.update`, kind `warn`, or text starting with "⚠" | A warning line above the work | `TurnWarnings` |
 | `status.update` with a model switch ("⚠️ Model fallback: …", "↻ Switched to fallback: …", "✅ Primary model restored: …") | A fallback is a warning line once per switch; a restore is never shown (model switches, below) | `TurnWarnings` |
-| `message.complete` | The header turns into its finished form; actions appear; `usage` is kept for the footer, and `persisted_turn` (the turn's stored rows: `user_row_id`, `row_ids`, `final_assistant_row_id`) to find its stored copy by (one turn, one place, below) | `turnHeader`, `replyActions` |
-| `message.complete` with `status: interrupted` | "Stopped" badge under the partial reply, with the actions | footer |
+| `message.complete` | The header turns into its finished form; the actions and the reply's receipt appear; `usage` carries `avg_tps` (the last ten API calls' generation speed, the same figure the CLI and Desktop status bars show) and is kept for the footer, and `persisted_turn` (the turn's stored rows: `user_row_id`, `row_ids`, `final_assistant_row_id`) to find its stored copy by (one turn, one place, below) | `turnHeader`, `replyActions`, `TurnReceipt` |
+| `message.complete` with `status: interrupted` | "Stopped" badge under the partial reply, with the actions and the receipt | footer |
 | `message.complete` with `status: error` | A warning-coloured line with `error` (or `failure_reason`) under the reply, and the error card after the chat with Try Again (or Reload when the outcome is unknown) and Dismiss | footer, `TurnErrorRow` |
 | `message.complete` with `warning` | A warning line above the work | `TurnWarnings` |
 | `error` during a turn | Fails the turn with its `message` | footer, `TurnErrorRow` |
@@ -470,7 +480,7 @@ that opens to them, and consecutive subagents share one row.
 | Images in the reply's Markdown (`data:` URLs from image tools, or web URLs) | The image, up to 480 pt. A picture from anywhere but the gateway itself (its own host or its backend's) waits for a tap ("Show Image from …"), this device's network included: loading it would tell that server the chat was read, and let a reply send requests into the network. A picture that redirects to another server doesn't load (`RemotePicture`): a tap allows the host it names, not wherever that host sends it | `MarkdownImage` |
 | A `MEDIA:/path` line in the reply | The file in the line's place: a picture or a video drawn in the reply, any other file as a card that opens or saves it (§3a). Audio plays as a listen strip before the words ([voice.md](voice.md) §2). Plain text (Copy, Listen, notifications, previews) reads "*Attachment on server: name*" | `imageResult`, `fileResult` (`ReplyAttachmentsView`, `ReplyFileCard`) |
 | `message.reaction` (`row_id`, `reactions`) | A pill under that message with the emoji Hermes sent | `reactionRow` |
-| Usage on `message.complete` or `run.completed` | Tokens, cost and context percent, under the reply when "Show usage under replies" is on, or after tapping the header or choosing Show Usage | `usageFooter` |
+| Usage on `message.complete` or `run.completed` | Tokens, cost and context percent, on a line of its own under the reply when "Show usage under replies" is on, or after tapping the header or choosing Show Usage; the chat's running totals, never this reply's | `usageFooter` |
 | Context at 80% or more on the latest reply | "This chat is 84% full" with Compact (runs `/compress`) | `contextNotice` |
 | `moa.reference`, `moa.progress`, `moa.aggregating` | "Asking 3 models", which have answered, and which model combines them | `modelsCard` |
 | `btw.complete` (`task_id`, `text`, `question`) | The side answer after the chat, apart from the running turn, with Dismiss | `asideCard` |
@@ -1110,9 +1120,11 @@ Check with the mock: "video links".
 - **Listen** reads the reply in the Bot's own voice (the device's when the gateway has none),
   lighting up the sentence being read, with a mini player above the composer and Now Playing;
   tapping again stops it ([voice.md](voice.md) §3). Talk is in [voice.md](voice.md) §4.
-- **Time separators** (`dateSeparator`): "Today 09:41" before the first message of a day and
-  after a gap of more than an hour. A chat opened with its history dates its first message
-  today too; a chat started here gets none until there is a gap.
+- **Date and time separators** (`dateSeparator`): a date alone before the first message of a day,
+  and at the top of a chat opened with its history: "Today", "Yesterday", the weekday's name
+  within the last week, else the weekday and date. After a gap of more than an hour on the same
+  day, the time alone ("14:28"). A chat started here gets none until there is a gap or a new day,
+  and a date never carries a time: each message shows its own (§1).
 - **Collapsing.** Steps fold behind the header by default. Settings → "Show agent steps while
   working" keeps them open while a turn runs. A folded, finished turn keeps its risk notes in
   view; its diffs are the Changes row under the header. Each step opens to its details (the full
@@ -1411,13 +1423,15 @@ once when the chat's stored rows show the other turn ending.
 
 - The person's bubble reads as one element: "You:", then its skills ("Skill, github-pr-workflow"),
   then the text with its pills spoken by kind.
+- A reply's receipt reads as one element: "Received at 14:32, 38 tokens per second", or the time
+  alone when the gateway sent no speed.
 - The turn header reads its title ("Worked for 14 s · 2 tools") with the hint "Shows the steps"
   or "Hides the steps". Each step row reads as one element with a hint when it opens to details.
 - Diff lines are read as "Added" or "Removed" plus the line (and its number in the Changes
   sheet); the + and − stay visible, so colour is never the only signal. The Changes row reads
-  "Changed 3 files, 106 lines added, 1 removed" with the hint "Shows the changes". Task list items read "Done" or "Not done". Headings and time
-  separators carry the header trait (on the Mac, a finished reply's headings are part of its one
-  text, §3).
+  "Changed 3 files, 106 lines added, 1 removed" with the hint "Shows the changes". Task list
+  items read "Done" or "Not done". Headings and date and time separators carry the header trait
+  (on the Mac, a finished reply's headings are part of its one text, §3).
 - Reduce Motion: no shimmer on the working header, no streaming fade (text appears as it
   arrives), and folds and title changes cross-fade instead of sliding. Turned off mid-reply,
   the blocks it drew (bullets, code, tables) stay drawn: none dims, vanishes or fades in again.
@@ -1457,6 +1471,11 @@ Not built yet:
   shows when it ends.
 - "aside" (server.py) replays a reply written beside a memory save with an empty follow-up: the
   words show as the reply, live and reopened, never in the steps.
+- A finished reply's receipt sits at the end of its action row: the speed just after the actions
+  and the time at the trailing edge; the time alone without a speed, and no receipt while the
+  turn runs. The person's message shows its own time under the bubble.
+- A date separator shows only the date at the start of a day (or when a chat opens), and only the
+  time after a same-day gap; a date never carries a time.
 - Light, dark and Increase Contrast match the design, on iPhone, iPad and Mac.
 
 ## 8. Setup
