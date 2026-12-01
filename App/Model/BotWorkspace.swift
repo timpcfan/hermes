@@ -119,9 +119,12 @@ final class BotWorkspace: Identifiable {
         didSet {
             guard inboxScope != oldValue else { return }
             inboxScope.store(for: id)
-            // The profile filter holds every region: Settled reads its pages again under it
-            // (`docs/inbox.md` §9).
-            if inboxScope.profile != oldValue.profile { settled.refresh() }
+            // The profile filter holds every region: Settled reads its pages again under it,
+            // and Snoozed reads that profile's plugin (`docs/inbox.md` §9).
+            if inboxScope.profile != oldValue.profile {
+                settled.refresh()
+                snoozed.refresh()
+            }
         }
     }
     /// When each chat came back to the top of Main (`InboxReturns`, `docs/inbox.md` §2a). Changes
@@ -215,8 +218,10 @@ final class BotWorkspace: Identifiable {
         didSet {
             if case .session(let key) = selection { lastChatKey = key }
             if selection == nil { lastChatKey = nil }
-            // A settled chat opened from search shows in Settled only while it's the one open.
+            // A settled chat opened from search shows in Settled only while it's the one open;
+            // a snoozed one, in Snoozed the same way.
             if let revealed = settled?.revealed, selection != .session(revealed.stableID) { settled.revealed = nil }
+            if let revealed = snoozed?.revealed, selection != .session(revealed.stableID) { snoozed.revealed = nil }
             navigation.selectionChanged(to: selection, keepsPlace: keepsPlace)
             openSelection()
         }
@@ -392,6 +397,9 @@ final class BotWorkspace: Identifiable {
     private(set) var projects: ProjectsModel!
     /// The inbox's Settled region: Hermes' archived chats (`docs/inbox.md` §2a).
     private(set) var settled: SettledChats!
+    /// The inbox's Snoozed region: chats set aside with the gateway's `hermes-snooze` plugin,
+    /// above Settled and out of Main (`docs/inbox.md` §2a Snoozed).
+    private(set) var snoozed: SnoozedChats!
     @ObservationIgnored private var pinStore: InspectorPins?
     /// Inspector tabs pinned across this gateway's chats (`docs/inspector.md` §1).
     var inspectorPins: InspectorPins {
@@ -616,6 +624,7 @@ final class BotWorkspace: Identifiable {
         draft = ConversationModel(workspace: self)
         projects = ProjectsModel(workspace: self)
         settled = SettledChats(workspace: self)
+        snoozed = SnoozedChats(workspace: self)
         roster?.workspace = self
         unread.workspace = self
         activity.workspace = self
@@ -687,6 +696,7 @@ final class BotWorkspace: Identifiable {
             workingSince = [:]
             workingPhases = [:]
             hasWorkingBaseline = false
+            snoozed.reset()
             SessionsCache.remove(id)
             ModelOptionsCache.remove(id)
             LastLinesCache.remove(id)
@@ -839,7 +849,8 @@ final class BotWorkspace: Identifiable {
         if let existing = conversations[key] { return existing }
         // A waiting chat that's gone (sent, or deleted) has no chat to load under its key.
         if WaitingChat.isKey(key) { return draft }
-        let session = allSessions.first { $0.stableID == key } ?? settled.session(forKey: key) ?? HermesSession.placeholder(forKey: key)
+        let session = allSessions.first { $0.stableID == key } ?? settled.session(forKey: key)
+            ?? snoozed.session(forKey: key) ?? HermesSession.placeholder(forKey: key)
         let conversation = ConversationModel(workspace: self, session: session)
         conversations[key] = conversation
         return conversation
@@ -900,7 +911,7 @@ final class BotWorkspace: Identifiable {
 
     func session(forKey key: String) -> HermesSession? {
         _ = allSessions // whoever asks follows the list, as before
-        return sessionsByKey[key] ?? waitingChats.first { $0.rowKey == key }?.row
+        return sessionsByKey[key] ?? waitingChats.first { $0.rowKey == key }?.row ?? snoozed.session(forKey: key)
     }
 
     func isWorking(sessionKey key: String) -> Bool {
@@ -1075,8 +1086,12 @@ final class BotWorkspace: Identifiable {
         }
         if session.archived {
             // A settled chat stays settled: it shows in Settled while it's open, never in Main
-            // (`docs/inbox.md` §2a S5).
-            settled.revealed = settled.session(forKey: session.stableID) ?? session
+            // (`docs/inbox.md` §2a S5). A snoozed one shows in Snoozed the same way.
+            if snoozed.contains(session.stableID) || snoozed.entry(forKey: session.stableID) != nil {
+                snoozed.revealed = snoozed.session(forKey: session.stableID) ?? session
+            } else {
+                settled.revealed = settled.session(forKey: session.stableID) ?? session
+            }
         } else {
             list(session)
         }
@@ -1618,8 +1633,9 @@ final class BotWorkspace: Identifiable {
         }
         if case .failed = connection { connection = .online(version: nil) }
         prefetchRecent()
-        // The list moved: Settled's count, and its rows while it's open.
+        // The list moved: Settled's count and its rows while it's open, and Snoozed's records.
         settled.refresh()
+        snoozed.refresh()
     }
 
     private func failSessionsRefresh(with failure: HermesError, rawError: any Error) {
@@ -2258,6 +2274,67 @@ final class BotWorkspace: Identifiable {
         }
     }
 
+    // MARK: - Snoozed (`docs/inbox.md` §2a Snoozed)
+
+    /// Sets a chat aside until `until` (nil: until the person brings it back). The plugin's record
+    /// and Hermes' archive are written by `SnoozeWriter`; the row leaves the list only once both
+    /// landed, so a plugin that can't be reached changes nothing.
+    func snooze(_ session: HermesSession, until: Date?) async throws {
+        guard roster != nil || client != nil else { return }
+        try await snoozed.snooze(session, until: until)
+    }
+
+    /// Brings a snoozed chat back to Main: `archived: false`, then the plugin's record.
+    func unSnooze(_ session: HermesSession) async throws {
+        guard roster != nil || client != nil else { return }
+        try await snoozed.unsnooze(session)
+    }
+
+    /// Changes how long a snoozed chat stays aside, leaving it snoozed.
+    func changeSnoozeDuration(_ session: HermesSession, until: Date?) async throws {
+        guard roster != nil || client != nil else { return }
+        try await snoozed.changeDuration(session, until: until)
+    }
+
+    /// The record and its archive landed: the chat leaves the list, like a settle.
+    func noteSnoozed(_ session: HermesSession) {
+        allSessions.removeAll { $0.stableID == session.stableID }
+    }
+
+    /// A snoozed chat's time came (or Un-snooze landed): back at the top of Main.
+    func noteSnoozeRestored(_ session: HermesSession) {
+        var row = session
+        row.archived = false
+        if let index = allSessions.firstIndex(where: { $0.stableID == session.stableID }) {
+            allSessions[index] = row
+        } else {
+            list(row)
+        }
+        noteReturned(row.stableID)
+    }
+
+    /// The `archived` half of a snooze write, through the same revision fence as every sidebar
+    /// edit. The error keeps its 404: a session Hermes no longer holds is not retried.
+    func setArchivedForSnooze(_ session: HermesSession, archived: Bool) async throws {
+        do {
+            if let keyProfile = session.keyProfile {
+                guard let backend = roster?.boardClient ?? roster?.backendClient else {
+                    throw SnoozeEffectError.unavailable
+                }
+                try await backend.editSession(storedSessionID: session.id, profile: keyProfile,
+                                              fields: ["archived": .bool(archived)])
+            } else {
+                _ = try await performSessionRoute(
+                    backend: { _ = try await $0.fencedPatchSession(id: session.id, archived: archived,
+                                                                   profile: self.backendProfile) },
+                    legacy: { _ = try await $0.setSessionFlags(id: session.id, archived: archived) }
+                )
+            }
+        } catch {
+            throw SnoozeEffectError.from(error)
+        }
+    }
+
     func delete(_ session: HermesSession) async throws {
         if let waiting = waitingChat(forKey: session.stableID) {
             await discardWaiting(waiting)
@@ -2276,6 +2353,8 @@ final class BotWorkspace: Identifiable {
             )
         }
         allSessions.removeAll { $0.stableID == session.stableID }
+        // A snoozed chat's record goes with it, without waiting for reconciliation to find it.
+        snoozed.forget(session)
         // Its widgets' sort, filter and step go with the chat (`docs/widgets.md` §4).
         if let shown = conversations[session.stableID]?.widgetFacts.shown { widgets.forgetViews(shown) }
         conversations[session.stableID]?.cancelAll()
@@ -2585,6 +2664,7 @@ final class BotWorkspace: Identifiable {
         for conversation in conversations.values {
             conversation.resumeIfNeeded()
         }
+        snoozed.refresh(forceHydration: true)
         Task {
             if connection.isOnline {
                 await refreshSessions()
@@ -2601,6 +2681,7 @@ final class BotWorkspace: Identifiable {
         for conversation in conversations.values {
             conversation.resumeIfNeeded()
         }
+        snoozed.refresh(forceHydration: true)
         Task {
             if connection.isOnline {
                 await refreshSessions()
@@ -2643,6 +2724,7 @@ final class BotWorkspace: Identifiable {
         backgroundChats.removeAll()
         projects.disconnected()
         settled.tearDown()
+        snoozed.tearDown()
         unread.tearDown()
         activity.tearDown()
         widgets.tearDown()

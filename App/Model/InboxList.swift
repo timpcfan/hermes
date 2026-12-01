@@ -99,7 +99,8 @@ extension BotWorkspace {
         let key = InboxSectionsCache.Key(
             sessions: sessionsRevision, activity: activity.inbox, returns: inboxReturns,
             working: workingSince, lines: unread.linesRevision, scope: inboxScope,
-            filterInputs: inboxScope.unreadOnly ? unread.badgesRevision : 0, waiting: waitingChats.map(\.key)
+            filterInputs: inboxScope.unreadOnly ? unread.badgesRevision : 0, waiting: waitingChats.map(\.key),
+            snoozed: snoozed.revision
         )
         if let sectionsCache, sectionsCache.key == key { return sectionsCache.sections }
         let sections = buildSections(activity: key.activity)
@@ -115,12 +116,23 @@ extension BotWorkspace {
         if scope.shows(.thisApp), !waitingChats.isEmpty {
             rows += WaitingChat.rows(waitingChats, listed: Set(sessions.map(\.stableID)))
         }
+        // Snoozed chats are archived, so the regular list never holds them: their rows come from
+        // the plugin's records and the hydration beside them (`docs/inbox.md` §2a Snoozed).
+        let snoozedKeys = snoozed.visibleKeys
+        let listed = Set(rows.map(\.stableID))
+        rows += snoozed.inboxRows.filter { row in
+            !listed.contains(row.stableID) && scope.holds(row, keep: true, home: bot.profileName)
+        }
         let returns = inboxReturns
         var sections = InboxSections.partition(
             rows, key: \.stableID, pinned: \.pinned, archived: \.archived, activity: activity, returns: returns,
             rowTime: { self.rowTime($0, live: activity.live) },
-            workingSince: { self.workingSince[$0.stableID] }
+            workingSince: { self.workingSince[$0.stableID] },
+            snoozed: snoozedKeys
         )
+        // The plugin's order (`docs/inbox.md` §2a Snoozed): a chat with a time first, soonest on
+        // top, then the ones that stay, most recently set aside first.
+        sections.snoozed = SnoozedList.ordered(sections.snoozed, key: \.stableID, entries: snoozed.list.entries)
         // Unread and Needs You narrow Main only: what's pinned, running or settled stays in view.
         if scope.narrowsMain {
             sections.main = sections.main.filter { session in
@@ -209,30 +221,40 @@ extension BotWorkspace {
 
     // MARK: Settled (`docs/inbox.md` §2a)
 
-    /// Whether the app knows this chat as settled: listed in Settled, opened from search as one,
-    /// or back-filled into the chat list with `archived`.
+    /// Whether the app knows this chat as settled: listed in Settled, snoozed, opened from search
+    /// as one, or back-filled into the chat list with `archived`. A snoozed chat counts: sending in
+    /// it has to bring it back first, record included.
     func isSettled(_ key: String) -> Bool {
-        settled.contains(key) || session(forKey: key)?.archived == true
+        settled.contains(key) || snoozed.contains(key) || session(forKey: key)?.archived == true
     }
 
-    /// The chat being sent in is settled: un-settle it, fire and forget (S3). The send goes ahead
-    /// whatever Hermes answers; a failure leaves it settled.
+    /// The chat being sent in is settled: un-settle (or un-snooze) it, fire and forget (S3). The
+    /// send goes ahead whatever Hermes answers; a failure leaves it settled.
     func unsettleBeforeSend(_ key: String) {
         guard isSettled(key) else { return }
-        let session = settled.session(forKey: key) ?? session(forKey: key) ?? HermesSession.placeholder(forKey: key)
-        Task { try? await unarchive(session) }
+        let session = snoozed.session(forKey: key) ?? settled.session(forKey: key)
+            ?? session(forKey: key) ?? HermesSession.placeholder(forKey: key)
+        Task {
+            if snoozed.contains(key) || snoozed.entry(forKey: key) != nil {
+                try? await unSnooze(session)
+            } else {
+                try? await unarchive(session)
+            }
+        }
     }
 
     /// The chat to settle or un-settle from the menu bar (⇧⌘S): the open one.
     var openSettleTarget: HermesSession? {
         guard case .session(let key) = selection, waitingChat(forKey: key) == nil else { return nil }
-        return session(forKey: key) ?? settled.session(forKey: key)
+        return session(forKey: key) ?? settled.session(forKey: key) ?? snoozed.session(forKey: key)
     }
 
-    /// ⇧⌘S: settles the open chat, or un-settles it when it's settled.
+    /// ⇧⌘S: settles the open chat, or un-settles (or unsnoozes) it when it's settled.
     func toggleOpenChatSettled() async throws {
         guard let session = openSettleTarget else { return }
-        if isSettled(session.stableID) {
+        if snoozed.contains(session.stableID) || snoozed.entry(forKey: session.stableID) != nil {
+            try await unSnooze(session)
+        } else if isSettled(session.stableID) {
             try await unarchive(session)
         } else {
             try await archive(session)

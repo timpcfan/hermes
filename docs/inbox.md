@@ -236,16 +236,24 @@ come back to the top of Main only when they need the person. One List, top to bo
    never moves a row — the one that just started goes to the bottom. The region, header included,
    is absent while nothing runs. It folds with its header ("Working 2 ⌄"), open by default, kept
    on the device (`inbox.workingExpanded`).
-4. **Settled**: chats the person marked finished, which Hermes keeps as `archived`. Folded by
+4. **Snoozed**: chats set aside, which the gateway's `hermes-snooze` plugin records and Hermes
+   keeps archived meanwhile. Open by default, the header counts what the filter holds ("Snoozed
+   2 ⌄"); folded, it keeps the count and a dot when one ran since it was set aside. The rows are
+   Main's three-line rows with the countdown at the line's end ("2h", "Tomorrow", "Indefinitely")
+   in place of the state, soonest back on top; under the pointer a row offers Un-snooze. Kept per
+   gateway (`inbox.snoozedExpanded.<gateway>`). Absent while nothing is set aside, or without the
+   plugin (§2a Snoozed below).
+5. **Settled**: chats the person marked finished, which Hermes keeps as `archived`. Folded by
    default, the header shows how many there are ("Settled 73 ›"); open, the same three-line rows as
    Main — face, title, source and model — ten first, then "Show 25 more" at a time. Under the
    pointer a settled row offers Un-settle where its state was. Kept per gateway
    (`inbox.settledExpanded.<gateway>`). Absent while nothing is settled.
 
-The rules are one function (`InboxSections.region`), in this order: settled (`archived`) wins;
-then waiting on the person goes to Main (never Working); then running goes to Working; then pinned
-goes to Pinned; the rest is Main. Counts, ⌥⌘↓ Next Unread, Mark All as Read and the list all read
-the same result (`BotWorkspace.inboxSections`): Pinned, Main, then Working.
+The rules are one function (`InboxSections.region`), in this order: archived wins, and a
+`hermes-snooze` record splits it into Snoozed or Settled; then waiting on the person goes to Main
+(never Working); then running goes to Working; then pinned goes to Pinned; the rest is Main.
+Counts, ⌥⌘↓ Next Unread, Mark All as Read and the list all read the same result
+(`BotWorkspace.inboxSections`): Pinned, Main, Working, then Snoozed.
 
 **Coming back to the top** (`InboxReturns`): the app records the moment it sees a chat start
 waiting on the person or stop with an error (at once), or finish (after 2 s, so a turn that pauses
@@ -259,9 +267,11 @@ sets from `LiveActivity` (`inbox.live`, `inbox.needsYou`), which change only whe
 stops or starts waiting (never with each streamed word, unlike `lines`), the return times,
 Working's start times (`workingSince`: the moment each chat entered Working; the first look at a
 gateway seeds the chats already running at their own last activity, the prompt behind the turn),
-the last lines' revision and the filter. It never reads the selection, and row times read the live
-set instead of each chat's line. The first frame still lists 40 rows (`ChatListSnapshot`); Working
-and Settled come after them, and older pages load at the very end, below Settled.
+the last lines' revision, the filter, and the Snoozed region's revision (its records and rows, which
+move when one is set aside, changes its countdown, or comes back). It never reads the selection,
+and row times read the live set instead of each chat's line. The first frame still lists 40 rows
+(`ChatListSnapshot`); Working, Snoozed and Settled come after them, and older pages load at the
+very end, below Settled.
 
 **Settled's rows** come from the Dashboard backend only: `GET /api/sessions?archived=only&order=recent`
 with `limit`/`offset`, which answers `total` (`BackendClient.archivedSessions`, `SettledChats`);
@@ -278,6 +288,40 @@ says which side they're on, and a back-filled pin shows once. Without Bot Mode's
 no Settled region; Settle still archives, and search finds the chat. A settled chat whose
 `last_active` moved past the newest one the person saw lights a dot on the folded header (never an
 unread count); opening the region clears it.
+
+**Snoozed** is the other side of `archived`: a chat the person set aside for a while instead of
+finishing it (`SnoozedChats`, `SnoozedList`). Its truth is the gateway's `hermes-snooze` plugin
+(`GET /api/plugins/hermes-snooze/list?profile=`), so it is the same on every device; Hermes itself
+only knows the chat is archived. A row can't be snoozed and settled at once: the plugin's record
+splits the archived chats (`InboxSections.region`). The region lists per profile: with the Profile
+filter on one profile, that profile's list; while the list holds every profile's chats, the
+gateway's own and each roster profile's (§9), each read with its explicit `profile`. Sorting is
+the plugin's: a chat with a time first, soonest back on top, then the ones that stay until the
+person brings them back, most recently set aside first.
+
+The plugin's rows may be older than this device's memory: the app reads each chat the list doesn't
+hold with `GET /api/sessions/{id}?profile=` (four at a time, once per chat), following a
+compression's new id through `latest-descendant` before it gives up on the record. A chat opened
+from search shows under Snoozed even while the region is folded, never in Main. What the app read,
+and the plugin's records, are kept per gateway and profile in Application Support
+(`SnoozedSnapshot`), so a launch with the gateway asleep still draws the region, read-only.
+
+Reconciliation runs after every list: a record whose chat Hermes says is no longer archived, and
+whose last plugin write is more than 30 s old, was un-archived elsewhere (Desktop, another device,
+a script), so the record goes. A write this device is still making is never mistaken for one.
+Deleting a snoozed chat here removes its record at once. A chat whose time has come — on the
+plugin's clock, so a phone with a wrong clock never brings one back early — goes back first
+(`archived: false`, then `unsnooze` with the time it expected): if the plugin answers 409, the app
+takes the record's new time and archives the chat again, so a countdown changed elsewhere wins and
+the chat never silently sinks into Settled. One timer wakes the app for the next such moment while
+it is in front.
+
+**Degradation**: a gateway without the plugin answers 404 (or a schema version this app doesn't
+know): that profile has no Snoozed region and its Snooze and Un-snooze are greyed, while the rest
+of the inbox is unchanged. A gateway that is only away (5xx, timeout, signed out) keeps the last
+snapshot on screen, read-only: the rows draw, the menu waits. Settled leaves the snoozed chats out
+of its count, and its pages read on until enough visible rows are in, so a page full of snoozed
+chats doesn't leave the region short.
 
 **Working's limits**: Working knows what this device runs and what `session.active_list` lists
 (Bot Mode, the gateway process's own sessions). Without Bot Mode only this device's turns show; a
@@ -519,9 +563,10 @@ The design also gives ⌥⌘↓ to "next mention"; in group chats the mention pi
   Upstream's Show and Only (`InboxShow`) stay in HermesKit for its other readers.
 - **Profile** (this fork, while the list holds every profile's chats, §9): All Profiles, or any
   profile Hermes lists (`ProfileScopeFilter`, the gateway's own first). It holds every region,
-  Settled included; Main filters on the device (`InboxScope.holds`), Settled asks the backend for
-  that profile's page (`SettledChats`). The choice is kept with the filter and waits while Bot Mode
-  is away (`InboxScope.withoutProfile`). A picked profile with no chats shows "No chats in <name>"
+  Snoozed and Settled included: Main filters on the device (`InboxScope.holds`), Snoozed asks the
+  plugin's list for that profile (`SnoozedChats`), Settled asks the backend for that profile's
+  page (`SettledChats`). The choice is kept with the filter and waits while Bot Mode is away
+  (`InboxScope.withoutProfile`). A picked profile with no chats shows "No chats in <name>"
   (`CaughtUpState(profile:)`).
 - **Empty lists** (`CaughtUpState`): Unread or Needs You with nothing left shows "You're all caught
   up" or "Nothing needs you"; sources that hold no chat, once every page is in, "No chats from
@@ -545,7 +590,9 @@ The design also gives ⌥⌘↓ to "next mention"; in group chats the mention pi
   gateway's until its call is back and 10 s more (or the gateway agrees), so a busy Mac's list
   read meanwhile doesn't bring a badge back.
 - **Swipes:** from the leading edge Read / Unread (the main one) and Pin; from the trailing edge
-  Settle (a full swipe settles) and Mute; a settled row's trailing swipe is Un-settle. Every list
+  Settle (a full swipe settles) and Mute; a settled row's trailing swipe is Un-settle. A snoozed
+  row has no swipe: its menu is the one place to bring it back or change its countdown
+  (`docs/inbox.md` §2a Snoozed). Every list
   is a `List` and uses the system's swipe actions, on iPhone as on iPad and the Mac. The system
   draws their symbols white on the tint in both modes, so the main action is ink in Light Mode and
   a raised grey in Dark Mode (`Theme.swipeAction`; white ink hid its envelope), the others a
@@ -563,9 +610,22 @@ The design also gives ⌥⌘↓ to "next mention"; in group chats the mention pi
   notification or a link stays settled: it shows in Settled while it's open, even folded, and
   never in Main. On iPad and the Mac, Chat ▸ Settle Chat (⇧⌘S) settles or un-settles the open
   chat.
+- **Snooze** (this fork, `docs/inbox.md` §2a Snoozed): a chat's menu offers Snooze ▸ 1 hour,
+  Tonight, Tomorrow, 3 days, 1 week, Indefinitely, Custom…; a snoozed row's offers Un-snooze and
+  Change Snooze ▸ the same lengths. The write is the plugin's record first, then
+  `archived: true`; a chat leaves the list only when both landed, so a plugin that can't be
+  reached changes nothing. Un-snooze is `archived: false`, then the record (a record that can't go
+  is retried on the next refresh), and sending in a snoozed chat un-snoozes it by itself, like a
+  settled one. The lengths are local: Tonight is 20:00 today, offered only before 19:30 (after
+  that it would come back in minutes, so it is left out rather than moved to tomorrow), Tomorrow is
+  09:00, 3 days and 1 week are now plus 24-hour days, and Custom takes any time more than a minute
+  out. A row's countdown is read on the plugin's clock, so a phone whose clock is off still says
+  the right thing. Every Snooze and Un-snooze greys out while that profile's plugin isn't
+  installed or the gateway is away.
 - **Menus:** Mark as Read / Unread, Pin, Mute ▸ first, then Rename…, Branch, Checkpoints…, Copy
-  Session ID, Settle, Delete…; a settled row: Un-settle, Rename…, Copy Session ID, Delete…. Bot
-  menus: Mark as Read / Unread, Pin, Mute ▸, then Edit Bot…, Routines…, Hide, Copy @handle.
+  Session ID, Snooze ▸, Settle, Delete…; a snoozed row: Un-snooze, Change Snooze ▸, Rename…, Copy
+  Session ID, Delete…; a settled row: Un-settle, Rename…, Copy Session ID, Delete…. Bot menus:
+  Mark as Read / Unread, Pin, Mute ▸, then Edit Bot…, Routines…, Hide, Copy @handle.
 - **Counts outside the list:**
   - iPhone's back button, over a pushed chat: unread chats (not messages) elsewhere, muted and
     open ones left out (`UnreadStore.unreadElsewhere`). Without any it shows the chevron alone.
@@ -640,7 +700,8 @@ loading rows while it's open and loading.
 
 Against the mock (`Tools/mock-hermes/backend.py --gateway-port 18642`, `inbox.py`; add
 `--inbox-demo` for a chat that keeps writing and one waiting on an approval, `--inbox-gtd` for the
-inbox's regions, `--cross-profile` for every profile's chats, §9) and a real Hermes:
+inbox's regions, `--cross-profile` for every profile's chats, §9, `--snoozed` for the Snoozed
+region, `snooze.py`, or `--no-snooze` without its plugin) and a real Hermes:
 
 - A reply that lands while you're away makes the row semibold with a count equal to the replies
   after `last_read_at` (seeded: Release prep 3, Morning briefing 1, Stand-up summary the dot).
@@ -714,6 +775,14 @@ inbox's regions, `--cross-profile` for every profile's chats, §9) and a real He
   "Unread · No Telegram" (no "Filtered:" line above the rows), Main shows only unread chats,
   Pinned and Working stay unchanged, and Show Everything in the Sources menu resets it. Quit and relaunch: Main keeps
   its order.
+- Snoozed (`backend.py --snoozed`): "Swift 6 migration plan" and "Stand-up summary" sit under
+  Snoozed — 2h at the first's line's end, Indefinitely at the second's — and out of Main and
+  Settled. "Release prep" was set aside past its time and is back in Main on the first refresh, its
+  record gone (`[snooze] unsnooze … expected_until`). Snooze a Main chat for 1 hour: it leaves
+  Main, appears under Snoozed saying 1h, and the log shows the record written before the archive;
+  Un-snooze puts it back at the top of Main; Change Snooze → Indefinitely leaves it aside. With
+  `--no-snooze`: no region, and Snooze and Un-snooze are greyed. With the mock stopped, relaunch:
+  the rows still draw from the snapshot, read-only, and the menus wait greyed.
 - Paging on iPhone, iPad and Mac (`backend.py --inbox-gtd --many-chats 150 --busy 4`, more chats
   than a refresh reads): scrolled to the end, nothing stands below "Settled 37" while the older
   chats load, and they still come in above Working, the last ones included. Opened, Settled still
@@ -728,7 +797,10 @@ inbox's regions, `--cross-profile` for every profile's chats, §9) and a real He
   (regions, their order, returns and their grace), `SettledListTests` (Settled's paging and the
   back-fill filter), `InboxScopeTests` (sources, empty chats, the state filters, the stored
   filter), `ProfileRowsTests` (row keys, colliding ids, tagging, badges, the page and its paging,
-  Settled across profiles, read marks, the scope's profile filter).
+  Settled across profiles, read marks, the scope's profile filter), `SnoozedListTests` (records,
+  their order, the plugin's clock, due times, orphans and the snapshot, the degradation), and
+  `SnoozeWriterTests` and `BackendSnoozeTests` (the two-step writes and their compensation,
+  hydration through `latest-descendant`, the plugin's calls).
 - Every profile's chats (`backend.py --cross-profile`, §9): rows from researcher, writer and ops
   beside the gateway's own, each with its profile badge and its repository's name where it ran in
   one; the shared id shows as two rows. Profile → writer holds only writer's rows in every region,
@@ -766,8 +838,8 @@ While Bot Mode is connected, the list holds every profile's chats, not only the 
   the row.
 - **The filter** uses the shared Profile pill (`ProfileScopeFilter`, §5, §10) in both iPhone's Chat
   tab and the Mac/iPad sidebar header: All Profiles by default, one profile at a time, held in
-  `InboxScope.profile` and applied to every region, Settled included (its pages ask the backend
-  for that profile).
+  `InboxScope.profile` and applied to every region: Snoozed asks that profile's plugin list, and
+  Settled asks the backend for that profile's page.
 - **Row actions** go to the backend under the row's profile while Bot Mode is connected:
   rename, pin, settle and delete as `PATCH`/`DELETE /api/sessions/{id}?profile=<name>`
   (`BackendClient.editSession` with its mutation snapshot, one retry on a conflict;

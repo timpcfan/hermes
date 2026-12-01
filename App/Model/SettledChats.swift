@@ -120,21 +120,55 @@ final class SettledChats {
         guard let workspace else { return }
         isLoading = true
         defer { if list.generation == generation { isLoading = false } }
+        var offset = offset
+        var limit = limit
+        var pages = 0
+        var replaces = replacing
         do {
-            let page = try await settledPage(limit: limit, offset: offset, home: workspace.bot.profileName)
-            if !isAvailable { isAvailable = true }
-            if replacing {
-                list.replace(page, limit: limit, generation: generation)
-            } else {
-                list.apply(page, offset: offset, limit: limit, generation: generation)
-            }
-            if offset == 0 {
-                noteNewest(page.sessions.first?.lastActive)
-                noteSeen(newestActivity)
+            while pages < 3 {
+                let page = try await settledPage(limit: limit, offset: offset, home: workspace.bot.profileName)
+                if !isAvailable { isAvailable = true }
+                if replaces, pages == 0 {
+                    list.replace(page, limit: limit, generation: generation)
+                } else {
+                    list.apply(page, offset: offset, limit: limit, generation: generation)
+                }
+                if offset == 0 {
+                    let newest = page.sessions.first { !workspace.snoozed.contains($0.stableID) }
+                    noteNewest(newest?.lastActive)
+                    noteSeen(newestActivity)
+                }
+                pages += 1
+                // A page that was mostly snoozed leaves the open region short: read on, a page
+                // at a time, but never more than three (`docs/inbox.md` §2a Snoozed).
+                let visible = page.sessions.filter { !workspace.snoozed.contains($0.stableID) }
+                guard visible.count < 5, list.hasMore else { break }
+                offset = list.nextOffset
+                limit = SettledList.morePage
+                replaces = false
             }
         } catch {
             noteFailure(error)
         }
+    }
+
+    /// The rows the region shows: a snoozed chat is archived too, and stays in Snoozed only.
+    var rows: [HermesSession] {
+        list.rows.filter { !(workspace?.snoozed.contains($0.stableID) ?? false) }
+    }
+
+    /// How many settled chats there are: Hermes' archived count, less the snoozed ones it also
+    /// counts (`docs/inbox.md` §2a Snoozed).
+    var count: Int {
+        max(0, (list.total ?? 0) - snoozedDeduction)
+    }
+
+    private var snoozedDeduction: Int {
+        guard let workspace else { return 0 }
+        let profile = workspace.listsEveryProfile
+            ? workspace.inboxScope.profile
+            : workspace.snoozed.activeProfiles.first
+        return workspace.snoozed.settledDeduction(profile: profile)
     }
 
     /// A page of settled chats: every profile's while the list holds them all
