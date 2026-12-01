@@ -7,10 +7,13 @@ import Synchronization
 /// that as Xunxin's would be worse than an error.
 public actor MonitoringClient {
     public let connection: MonitoringConnection
+    /// Which range every call asks the service for.
+    public let scope: MonitoringScope
     private let session: URLSession
 
-    public init(connection: MonitoringConnection, session: URLSession? = nil) {
+    public init(connection: MonitoringConnection, scope: MonitoringScope = .xunxin, session: URLSession? = nil) {
         self.connection = connection
+        self.scope = scope
         self.session = session ?? Self.makeSession()
     }
 
@@ -35,7 +38,7 @@ public actor MonitoringClient {
     // MARK: - Calls
 
     public func snapshot() async throws -> MonitoringSnapshot {
-        let request = makeRequest(path: "api/snapshot", query: [URLQueryItem(name: "scope", value: MonitoringSnapshot.scope)])
+        let request = makeRequest(path: "api/snapshot", query: [URLQueryItem(name: "scope", value: scope.rawValue)])
         let (data, response) = try await load(request)
         try checkContentType(response, allowing: ["application/json", "text/json"])
         do {
@@ -46,7 +49,9 @@ public actor MonitoringClient {
     }
 
     public func recent(_ query: MonitoringRequestQuery) async throws -> MonitoringRecentPage {
-        let request = makeRequest(path: "api/recent", query: query.queryItems)
+        var scoped = query
+        scoped.scope = scope
+        let request = makeRequest(path: "api/recent", query: scoped.queryItems)
         let (data, response) = try await load(request)
         try checkContentType(response, allowing: ["application/json", "text/json"])
         do {
@@ -66,7 +71,7 @@ public actor MonitoringClient {
     private nonisolated func openSnapshots() -> (
         stream: AsyncThrowingStream<MonitoringSnapshot, any Error>, cancel: @Sendable () -> Void
     ) {
-        let request = makeRequest(path: "api/stream", query: [URLQueryItem(name: "scope", value: MonitoringSnapshot.scope)],
+        let request = makeRequest(path: "api/stream", query: [URLQueryItem(name: "scope", value: scope.rawValue)],
                                   accept: "text/event-stream", timeout: 30)
         let session = session
         let (stream, continuation) = AsyncThrowingStream<MonitoringSnapshot, any Error>.makeStream()

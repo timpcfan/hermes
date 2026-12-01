@@ -10,6 +10,9 @@ import Observation
 final class MonitoringModel {
     private(set) var settings: MonitoringSettings
     private(set) var hasStoredToken: Bool
+    /// Which range the Stats screen shows: every request the monitor aggregates, or the Xunxin
+    /// link alone. The choice is remembered per install.
+    private(set) var scope: MonitoringScope = MonitoringModel.storedScope
     /// A settings file that couldn't be read. The app keeps running with no connection.
     private(set) var storeError: String?
     private(set) var snapshot: MonitoringSnapshot?
@@ -60,17 +63,19 @@ final class MonitoringModel {
     @ObservationIgnored private let now: @Sendable () -> Date
     @ObservationIgnored private let uptime: @Sendable () -> TimeInterval
     @ObservationIgnored private var snapshotReceivedUptime: TimeInterval?
-    @ObservationIgnored private let makeTransport: @Sendable (MonitoringConnection) -> any MonitoringTransport
-    @ObservationIgnored private let checkConnection: @Sendable (MonitoringConnection, Duration) async -> MonitoringConnectionCheck
+    @ObservationIgnored private let makeTransport: @Sendable (MonitoringConnection, MonitoringScope) -> any MonitoringTransport
+    @ObservationIgnored private let checkConnection: @Sendable (MonitoringConnection, MonitoringScope, Duration) async -> MonitoringConnectionCheck
     @ObservationIgnored private var session: MonitoringSession?
     @ObservationIgnored private var updatesTask: Task<Void, Never>?
 
     init(
         store: MonitoringSettingsStore = .standard(), now: @escaping @Sendable () -> Date = Date.init,
         uptime: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
-        makeTransport: @escaping @Sendable (MonitoringConnection) -> any MonitoringTransport = { MonitoringClient(connection: $0) },
-        checkConnection: @escaping @Sendable (MonitoringConnection, Duration) async -> MonitoringConnectionCheck = {
-            await MonitoringClient(connection: $0).check(timeout: $1)
+        makeTransport: @escaping @Sendable (MonitoringConnection, MonitoringScope) -> any MonitoringTransport = {
+            MonitoringClient(connection: $0, scope: $1)
+        },
+        checkConnection: @escaping @Sendable (MonitoringConnection, MonitoringScope, Duration) async -> MonitoringConnectionCheck = {
+            await MonitoringClient(connection: $0, scope: $1).check(timeout: $2)
         }
     ) {
         self.store = store
@@ -199,7 +204,7 @@ final class MonitoringModel {
             return
         }
         let session = MonitoringSession(
-            transport: makeTransport(connection),
+            transport: makeTransport(connection, scope),
             configuration: MonitoringSessionConfiguration(
                 connection: connection, allowsStreaming: settings.liveUpdates
             ),
@@ -288,6 +293,26 @@ final class MonitoringModel {
         for consumer in requestConsumers { consumer.value?.connectionChanged() }
     }
 
+    /// The saved range choice, defaulting to the all-provider view: the Xunxin-only view hid every
+    /// request outside the four Xunxin providers (local models, other upstreams, direct calls).
+    private static let scopeDefaultsKey = "monitoring.scope"
+
+    private static var storedScope: MonitoringScope {
+        guard let raw = UserDefaults.standard.string(forKey: scopeDefaultsKey),
+              let scope = MonitoringScope(rawValue: raw) else { return .all }
+        return scope
+    }
+
+    /// Switches the Stats screen's range and restarts the link on it. The old snapshot is dropped
+    /// first, so a Xunxin total is never shown under the all-provider title.
+    func setScope(_ scope: MonitoringScope) {
+        guard scope != self.scope else { return }
+        self.scope = scope
+        UserDefaults.standard.set(scope.rawValue, forKey: Self.scopeDefaultsKey)
+        invalidateConnection()
+        reconcileSession()
+    }
+
     // MARK: - Calls
 
     /// A page of the day's requests. The Requests screen owns the query; this only carries it.
@@ -297,7 +322,7 @@ final class MonitoringModel {
             throw MonitoringModelError.notConfigured
         }
         let generation = connectionGeneration
-        let result = try await makeTransport(connection).recent(query)
+        let result = try await makeTransport(connection, scope).recent(query)
         guard generation == connectionGeneration, settings.enabled, !Task.isCancelled else {
             throw CancellationError()
         }
@@ -310,7 +335,7 @@ final class MonitoringModel {
     ) async throws -> MonitoringConnectionCheck {
         let connection = try connection(baseURL: baseURL, auth: auth, typedToken: typedToken)
         let generation = connectionGeneration
-        let result = await checkConnection(connection, timeout)
+        let result = await checkConnection(connection, scope, timeout)
         guard generation == connectionGeneration, !Task.isCancelled else { throw CancellationError() }
         return result
     }

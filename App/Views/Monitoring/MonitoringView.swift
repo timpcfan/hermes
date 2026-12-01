@@ -124,6 +124,7 @@ struct MonitoringView: View {
                 .accessibilityIdentifier("stats.status")
             }
             Spacer(minLength: 0)
+            scopeMenu
             if model.isSnapshotStale {
                 Label(statsString("Stale"), systemImage: "clock.badge.exclamationmark")
                     .font(.caption.weight(.semibold))
@@ -132,6 +133,27 @@ struct MonitoringView: View {
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 10)
+    }
+
+    private var scopeMenu: some View {
+        Menu {
+            Picker(statsString("Scope"), selection: Binding(
+                get: { model.scope },
+                set: { model.setScope($0) }
+            )) {
+                ForEach(MonitoringScope.allCases, id: \.self) { scope in
+                    Text(scope.statsTitle).tag(scope)
+                }
+            }
+            Text(model.scope.statsDetail)
+        } label: {
+            Label(model.scope.statsTitle, systemImage: "line.3.horizontal.decrease.circle")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Theme.secondaryText)
+        }
+        .accessibilityIdentifier("stats.scope")
+        .accessibilityLabel(statsString("Scope"))
+        .accessibilityValue(model.scope.statsTitle)
     }
 
     private var connectionColor: Color {

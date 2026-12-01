@@ -53,6 +53,13 @@ struct MonitoringContractTests {
         #expect(snapshot.recentDay.upto == 34)
     }
 
+    @Test func readsTheAllProvidersSnapshot() throws {
+        let snapshot = try MonitoringSnapshot(data: Data(snapshotJSON(scope: "all").utf8))
+        #expect(snapshot.scope == "all")
+        #expect(snapshot.scopeKind == .all)
+        #expect(snapshot.schemaVersion == 1)
+    }
+
     @Test func refusesAPayloadWithoutSchemaOrScope() {
         #expect(throws: MonitoringContractError.legacyPayload) {
             _ = try MonitoringSnapshot(data: Data(#"{"today":{"requests":5}}"#.utf8))
@@ -209,6 +216,12 @@ struct MonitoringQueryTests {
         #expect(items.contains(URLQueryItem(name: "sort", value: "cost")))
         #expect(items.contains(URLQueryItem(name: "page", value: "2")))
         #expect(items.contains(URLQueryItem(name: "upto", value: "90")))
+    }
+
+    @Test func theAllProvidersQueryAsksForAll() {
+        let query = MonitoringRequestQuery(scope: .all)
+        #expect(query.queryItems.first == URLQueryItem(name: "scope", value: "all"))
+        #expect(query.scope == .all)
     }
 
     @Test func amountsAreNotLocalized() {

@@ -44,6 +44,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 SCOPE = "xunxin"
+SCOPES = ("xunxin", "all")
 SCHEMA_VERSION = 1
 TIMEZONE = "+08:00"
 TZ = datetime.timezone(datetime.timedelta(hours=8))
@@ -70,10 +71,10 @@ def hit_rate(uncached, cache_read, cache_write):
     return round((cache_read or 0) / total, 4) if total else None
 
 
-def model_key(model):
+def model_key(provider, model):
     # The account is part of the key, as the real scoped collector keeps it: a direct
     # request that happens to use the same model name is another key, never merged.
-    return "xunxin-default/" + model
+    return "%s/%s" % (provider or "?", model)
 
 
 class Fixture:
@@ -165,6 +166,26 @@ class Fixture:
                 "_model": model,
                 "_occurred": occurred,
             })
+        # Two requests outside the Xunxin link, so the all-provider range has something the
+        # Xunxin-only range must not show. They have no Xunxin price: cost stays unknown.
+        for offset, (provider, model, served) in enumerate([
+            ("opencsittool", "GLM-5.4", "GLM-5.4"),
+            ("opencode-go", "deepseek-v4.1-flash", "deepseek-v4.1-flash"),
+        ]):
+            occurred = start + span * (offset + 1) / 5
+            rows.append({
+                "id": "req-nx-%d" % (offset + 1), "src": "usage", "t": iso(occurred),
+                "start": occurred - 2.1, "end": occurred, "agent": "hermes",
+                "agent_raw": "hermes", "provider": provider, "pname": provider,
+                "req_model": model, "model": model, "served": served, "effort": "medium",
+                "stop": "end_turn", "done": True, "status": 200, "ok": True, "err": None,
+                "ms": 2100, "ttft": 400, "in": 900, "out": 260, "cache": 500,
+                "cache_write": 20, "reasoning": 0, "hit": hit_rate(900, 500, 20),
+                "cost": None, "cost_mode": None, "cost_parts": None,
+                "tps": 88.0, "tps_floor": False, "tps_now": None, "tps_live": False,
+                "answering": False, "exit": "lab203", "detour": [],
+                "_pos": 1300 + offset, "_model": model, "_occurred": occurred,
+            })
         return rows
 
     def _make_inflight(self, scenario):
@@ -232,9 +253,16 @@ class Fixture:
         with self.lock:
             return list(self.base)
 
-    def snapshot(self):
+    def _rows_for(self, scope):
         with self.lock:
             rows = list(self.base)
+        if scope == "all":
+            return rows
+        return [row for row in rows if str(row.get("provider") or "").startswith("xunxin")]
+
+    def snapshot(self, scope=SCOPE):
+        with self.lock:
+            rows = self._rows_for(scope)
             now = time.time()
             day = datetime.datetime.fromtimestamp(now, TZ).date().isoformat()
             stale = self.scenario == "stale"
@@ -242,12 +270,12 @@ class Fixture:
             usage_at = now - 1200 if stale else now
             view = {
                 "schema_version": SCHEMA_VERSION,
-                "scope": SCOPE,
+                "scope": scope,
                 "day": day,
                 "timezone": TIMEZONE,
                 "snapshot_at": now,
                 "capabilities": ["scoped_snapshot", "scoped_recent", "sse_snapshot",
-                                 "source_freshness"],
+                                 "source_freshness", "scope_all"],
                 "freshness": {
                     "trace": {"ok": True, "last_success_at": freshness_at,
                               "last_attempt_at": freshness_at, "error": None},
@@ -407,7 +435,7 @@ class Fixture:
                     "tps_p90": percentile(bucket_tps, 0.9),
                 })
             items.append({
-                "key": model_key(model), "name": model,
+                "key": model_key(model_rows[0].get("provider"), model), "name": model,
                 "n": len(model_rows),
                 "ok": sum(1 for row in model_rows if row["status"] == 200),
                 "err": sum(1 for row in model_rows if row["status"] not in (200, 499)),
@@ -467,9 +495,9 @@ class Fixture:
 
     # -- /api/recent ------------------------------------------------------
 
-    def recent(self, query):
+    def recent(self, scope, query):
         with self.lock:
-            rows = list(self.base)
+            rows = self._rows_for(scope)
             now = time.time()
             day = datetime.datetime.fromtimestamp(now, TZ).date().isoformat()
             requested_day = query.get("day", [None])[0]
@@ -490,7 +518,7 @@ class Fixture:
             day_costs = [row["cost"] for row in within if row["cost"] is not None]
             view = {
                 "schema_version": SCHEMA_VERSION,
-                "scope": SCOPE,
+                "scope": scope,
                 "timezone": TIMEZONE,
                 "day": day,
                 "n_day": len(within),
@@ -618,22 +646,24 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        if scope not in (None, SCOPE) and self.fixture.scenario not in ("legacy", "wrong-scope"):
+        if scope not in (None,) + SCOPES and self.fixture.scenario not in ("legacy", "wrong-scope"):
             self.send_json({"error": "invalid scope"}, status=400)
             return
-        self.send_json(make(query))
+        resolved = scope if scope in SCOPES else SCOPE
+        self.send_json(make(resolved, query))
 
-    def snapshot(self, query):
-        return self.fixture.snapshot()
+    def snapshot(self, scope, query):
+        return self.fixture.snapshot(scope)
 
-    def recent(self, query):
-        return self.fixture.recent(query)
+    def recent(self, scope, query):
+        return self.fixture.recent(scope, query)
 
     def stream(self, query):
         scope = query.get("scope", [None])[0]
-        if scope not in (None, SCOPE) and self.fixture.scenario not in ("legacy", "wrong-scope"):
+        if scope not in (None,) + SCOPES and self.fixture.scenario not in ("legacy", "wrong-scope"):
             self.send_json({"error": "invalid scope"}, status=400)
             return
+        resolved = scope if scope in SCOPES else SCOPE
         if self.no_sse:
             self.send_json({"error": "live updates are unavailable"}, status=503)
             return
@@ -649,7 +679,7 @@ class Handler(BaseHTTPRequestHandler):
                 if self.fixture.grow and self.fixture.frames >= 2:
                     self.fixture.grow_one()
                 self.fixture.frames += 1
-                payload = json.dumps(self.fixture.snapshot(), ensure_ascii=False)
+                payload = json.dumps(self.fixture.snapshot(resolved), ensure_ascii=False)
                 self.wfile.write(b"event: snapshot\ndata: " + payload.encode("utf-8") + b"\n\n")
                 self.wfile.flush()
                 time.sleep(3)
