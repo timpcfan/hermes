@@ -13,7 +13,11 @@ struct MonitoringModelsView: View {
             if snapshot.models.items.isEmpty {
                 ContentUnavailableView(
                     statsString("No models today"), systemImage: "cpu",
-                    description: Text(statsString("The service hasn't recorded a Xunxin request today."))
+                    description: Text(
+                        snapshot.scopeKind == .xunxin
+                            ? statsString("The service hasn't recorded a Xunxin request today.")
+                            : statsString("The service hasn't recorded a request today.")
+                    )
                 )
                 .listRowBackground(Color.clear)
             } else {
@@ -27,7 +31,9 @@ struct MonitoringModelsView: View {
                         .accessibilityIdentifier("stats.model.\(model.key)")
                     }
                 } header: {
-                    Text(statsString("Today · Xunxin only"))
+                    Text(snapshot.scopeKind == .xunxin
+                         ? statsString("Today · Xunxin only")
+                         : statsString("Today · all requests"))
                 } footer: {
                     Text(statsString("First-token and body-speed percentiles use successful, measurable samples. Missing data shows as —."))
                 }

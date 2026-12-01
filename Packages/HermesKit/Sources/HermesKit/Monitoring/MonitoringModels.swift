@@ -5,11 +5,27 @@ import Foundation
 /// aggregates, the exits' probes, in-flight requests, the day's recent rows and the link's
 /// events.
 ///
+/// Which slice of the monitor service the app is reading: the Xunxin link alone, or every
+/// request the service aggregates (Xunxin, other upstreams, direct connections).
+public enum MonitoringScope: String, Sendable, Equatable, CaseIterable {
+    /// The four Xunxin providers only.
+    case xunxin
+    /// Every provider the service aggregates, in the same scoped payload shape.
+    case all
+}
+
+/// One snapshot of a monitor view (`_brief/INTERFACES.md`, "Monitoring contract v1"): its source
+/// freshness, today's aggregates, the exits' probes, in-flight requests, the day's recent rows and
+/// the link's events. The payload shape is the same for both scopes; only the numbers' range and
+/// the root `scope` value differ.
+///
 /// Every value a person sees is typed here before it reaches a view, and unknown or missing
 /// values stay `nil`: the contract says unknown is JSON null and never a made-up zero. Fields the
 /// app doesn't read are ignored, so a newer service can add to the payload.
 public struct MonitoringSnapshot: Sendable, Equatable {
-    public static let scope = "xunxin"
+    public static let knownScopes = Set(MonitoringScope.allCases.map(\.rawValue))
+    /// The capability a service must advertise before the app offers the all-provider view.
+    public static let allScopeCapability = "scope_all"
     public static let schemaVersion = 1
 
     public var schemaVersion: Int
@@ -53,7 +69,7 @@ public struct MonitoringSnapshot: Sendable, Equatable {
         guard let scope = root["scope"]?.stringValue else {
             throw MonitoringContractError.legacyPayload
         }
-        guard scope == Self.scope else {
+        guard Self.knownScopes.contains(scope) else {
             throw MonitoringContractError.wrongScope(scope)
         }
         try validateMonitoringMetadata(root)
@@ -98,6 +114,10 @@ public struct MonitoringSnapshot: Sendable, Equatable {
 
     /// The server time a snapshot's ages are measured from: `snapshot_at`, else `now`, else nil.
     public var serverTime: Double? { snapshotAt ?? now }
+
+    /// The snapshot's range as an enum; nil only for a scope this app doesn't know (the decoder
+    /// already refuses those).
+    public var scopeKind: MonitoringScope? { MonitoringScope(rawValue: scope) }
 }
 
 /// What the client refuses and why. Each case is a person-facing sentence, because the settings
@@ -120,7 +140,7 @@ public enum MonitoringContractError: Error, Equatable, Sendable, LocalizedError 
         case .unsupportedSchema(let version):
             "This monitor service speaks contract \(version), which this app doesn't know. Update Hermes or the monitor service."
         case .wrongScope(let scope):
-            "That service answered for “\(scope)”, not the Xunxin scope. The app won't show global statistics as Xunxin's."
+            "That service answered for a scope this app doesn't know (“\(scope)”). Update the app or the monitor service."
         case .malformed(let detail):
             "The monitor service answered in a way this app doesn't understand (\(detail))."
         }
@@ -825,7 +845,7 @@ public struct MonitoringRecentPage: Sendable, Equatable {
         guard let scope = root["scope"]?.stringValue else {
             throw MonitoringContractError.legacyPayload
         }
-        guard scope == MonitoringSnapshot.scope else {
+        guard MonitoringSnapshot.knownScopes.contains(scope) else {
             throw MonitoringContractError.wrongScope(scope)
         }
         try validateMonitoringMetadata(root)
