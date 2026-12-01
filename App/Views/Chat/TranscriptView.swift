@@ -178,7 +178,7 @@ struct TranscriptView: View {
         let first = firstShownIndex(in: all)
         let end = windowEnd(in: all, from: first)
         let reachesEnd = end == all.count
-        let separators = Self.separators(in: all, from: first, datesOpening: conversation.openedWithHistory)
+        let separators = TranscriptSeparators.marks(in: all, from: first, datesOpening: conversation.openedWithHistory)
         let rows = all[first..<end].map { DisplayRow(key: conversation.displayID(for: $0), item: $0) }
         // Calls that ended fold into their card (`callSummary`, `docs/voice.md` §4.3).
         let calls = TalkCenter.shared.records(for: conversation.sessionID)
@@ -204,7 +204,7 @@ struct TranscriptView: View {
                 ForEach(rows, id: \.key) { shown in
                     RowEdges(spacing: Self.rowSpacing) {
                         callFolded(shown.item, folds: folds, calls: calls) {
-                            rowView(shown.item, date: separators[shown.item.id], extraTeams: shown.item.id == unclaimed.turnID ? unclaimed.teams : [],
+                            rowView(shown.item, separator: separators[shown.item.id], extraTeams: shown.item.id == unclaimed.turnID ? unclaimed.teams : [],
                                     spokenReplies: spokenReplies, latestReply: latestReply, answers: deliveryReplies[shown.item.id])
                         }
                     }
@@ -1217,10 +1217,10 @@ struct TranscriptView: View {
         if aboveRoom != 0 { aboveRoom = 0 }
     }
 
-    private func rowView(_ item: TranscriptItem, date: Date?, extraTeams: [String], spokenReplies: Set<String>, latestReply: String?, answers: Answering? = nil) -> some View {
+    private func rowView(_ item: TranscriptItem, separator: TranscriptSeparator?, extraTeams: [String], spokenReplies: Set<String>, latestReply: String?, answers: Answering? = nil) -> some View {
         VStack(alignment: .leading, spacing: 30) {
-            if let date {
-                DateSeparator(date: date)
+            if let separator {
+                DateSeparator(kind: separator)
             }
             if let divider, divider.rowID == item.id {
                 NewMessagesDivider(count: divider.count)
@@ -1383,40 +1383,6 @@ struct TranscriptView: View {
             holding
                 ? .asymmetric(insertion: .opacity, removal: .identity)
                 : .asymmetric(insertion: .growIn.combined(with: .opacity), removal: .identity)
-        }
-    }
-
-    /// Time separators (`dateSeparator`): before the first message of each day and after a gap
-    /// of more than an hour.
-    /// - Parameter datesOpening: the first message of today gets one too (a chat opened with its
-    ///   history). A chat started here gets none until a gap, so none appears above it later.
-    /// - Parameter first: only rows from here on (the ones shown) get lines, so a streamed token
-    ///   doesn't walk the whole history.
-    static func separators(in rows: [TranscriptItem], from first: Int = 0, datesOpening: Bool) -> [String: Date] {
-        var result: [String: Date] = [:]
-        let calendar = Calendar.current
-        // The nearest dated row above the window decides the first shown row's line.
-        var previous: Date? = rows[..<min(first, rows.count)].reversed().lazy.compactMap(Self.date(of:)).first
-        for row in rows[min(first, rows.count)...] {
-            guard let date = Self.date(of: row) else { continue }
-            if let previous {
-                if !calendar.isDate(date, inSameDayAs: previous) || date.timeIntervalSince(previous) > 3600 {
-                    result[row.id] = date
-                }
-            } else if !calendar.isDateInToday(date) || datesOpening {
-                result[row.id] = date
-            }
-            previous = date
-        }
-        return result
-    }
-
-    private static func date(of row: TranscriptItem) -> Date? {
-        switch row {
-        case .user(let entry): entry.timestamp
-        case .assistant(let turn): turn.startedAt
-        case .command(let command): command.timestamp
-        case .notice: nil
         }
     }
 
@@ -1699,7 +1665,7 @@ struct TranscriptView: View {
                 FollowUpBubble(text: entry.text, caption: .steerRead(after: nil))
             } else if let caption = conversation.caption(for: entry) {
                 CaptionedUserRow(caption: caption) {
-                    UserBubble(entry: entry, images: conversation.images(for: entry), conversation: conversation.isBotChat ? nil : conversation, reactions: conversation.reactions[entry.id] ?? [])
+                    UserBubble(entry: entry, images: conversation.images(for: entry), conversation: conversation.isBotChat ? nil : conversation, reactions: conversation.reactions[entry.id] ?? [], showsTime: true)
                 }
             } else if let sender = entry.sender {
                 AgentMessageRow(entry: entry, sender: sender, roster: workspace.roster)
@@ -1708,7 +1674,7 @@ struct TranscriptView: View {
             } else if let command = command(in: entry) {
                 CommandBubble(name: command.name, argument: command.argument, isBotChat: conversation.isBotChat)
             } else {
-                UserBubble(entry: entry, images: conversation.images(for: entry), conversation: conversation.isBotChat ? nil : conversation, reactions: conversation.reactions[entry.id] ?? [])
+                UserBubble(entry: entry, images: conversation.images(for: entry), conversation: conversation.isBotChat ? nil : conversation, reactions: conversation.reactions[entry.id] ?? [], showsTime: true)
                     .modifier(SpokenMark(isSpoken: SpokenMessages.shared.isSpoken(entry.id, session: conversation.sessionID)))
             }
         case .assistant(let turn):
@@ -2266,19 +2232,24 @@ extension EnvironmentValues {
     @Entry var quoteActions = QuoteActions(isEnabled: false)
 }
 
-/// "Today 09:41" between turns (`dateSeparator`).
+/// "Today" between days, "14:28" between hours of one day (`dateSeparator`): each message
+/// carries its own time, so a line only says what the messages below it can't.
 private struct DateSeparator: View {
-    let date: Date
+    let kind: TranscriptSeparator
 
     private var label: String {
-        let time = date.formatted(date: .omitted, time: .shortened)
-        let calendar = Calendar.current
-        if calendar.isDateInToday(date) { return String(localized: "Today \(time)") }
-        if calendar.isDateInYesterday(date) { return String(localized: "Yesterday \(time)") }
-        if let days = calendar.dateComponents([.day], from: date, to: .now).day, days < 7 {
-            return date.formatted(.dateTime.weekday(.wide).hour().minute())
+        switch kind {
+        case .gap(let date):
+            return date.formatted(date: .omitted, time: .shortened)
+        case .day(let date):
+            let calendar = Calendar.current
+            if calendar.isDateInToday(date) { return String(localized: "Today") }
+            if calendar.isDateInYesterday(date) { return String(localized: "Yesterday") }
+            if let days = calendar.dateComponents([.day], from: date, to: .now).day, days < 7 {
+                return date.formatted(.dateTime.weekday(.wide))
+            }
+            return date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))
         }
-        return date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute())
     }
 
     var body: some View {

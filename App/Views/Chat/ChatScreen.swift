@@ -8,9 +8,15 @@ struct ChatScreen: View {
     let workspace: BotWorkspace
 
     @Environment(AppModel.self) private var app
+    /// The window's sheets: Stats opens from the in-flight list.
+    @Environment(WindowRouter.self) private var router: WindowRouter?
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @AppStorage(PreferenceKey.haptics) private var hapticsEnabled = true
     @State private var composerFocused = false
+    /// The in-flight list, from the count above the composer.
+    @State private var showsInflight = false
+    /// Keeps the app's monitor session reading while a chat is on screen: the count must be live.
+    @State private var inflightConsumerID = UUID()
     /// The bottom bar's glass: the approval card and error banner grow out of the composer's.
     @Namespace private var bottomGlass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -179,6 +185,15 @@ struct ChatScreen: View {
         #endif
         // Review, Undo, the timeline and the off state (`docs/checkpoints.md`).
         .modifier(CheckpointSheets(model: conversation.checkpoints))
+        // The count above the composer opens every request in flight (`docs/monitoring.md`).
+        .sheet(isPresented: $showsInflight) {
+            InflightRequestsSheet(monitoring: app.monitoring) {
+                router?.sheet = .monitoring
+            }
+        }
+        // The count is live: the app's monitor session reads while a chat is on screen.
+        .onAppear { app.monitoring.setConsumer(inflightConsumerID, active: true) }
+        .onDisappear { app.monitoring.setConsumer(inflightConsumerID, active: false) }
         // A turn's Changes row where the Inspector isn't beside the chat (`docs/chat.md` §1).
         .sheet(item: Binding(get: { conversation.inspector.changesSheet }, set: { conversation.inspector.changesSheet = $0 })) { target in
             TurnChangesSheet(target: target, changes: { conversation.changes(forTurn: $0) }) { path in
@@ -592,12 +607,9 @@ struct ChatScreen: View {
                             .padding(.bottom, 2)
                             .transition(ComposerView.rowAppears)
                     }
-                    // iPhone and iPad portrait: the Inspector's pill (`inspectorPill`) above the composer.
-                    if !usesInspectorPanel, !conversation.inspector.tabs.isEmpty, !conversation.inspector.isPresented {
-                        InspectorPill(inspector: conversation.inspector)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .transition(ComposerView.rowAppears)
-                    }
+                    // iPhone and iPad portrait: the Inspector's pill (`inspectorPill`) above the
+                    // composer, with the in-flight count at the right end of the same row.
+                    inspectorAndInflight
                     ComposerView(conversation: conversation, workspace: workspace, focused: $composerFocused, onVoiceMode: voiceModeAction)
                         .glassEffectID("composer", in: bottomGlass)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
@@ -613,6 +625,29 @@ struct ChatScreen: View {
         .frame(maxWidth: Theme.readableWidth + 40)
         .padding(.horizontal, isWide ? 20 : 10)
         .padding(.bottom, (isWide ? 14 : 6) + lift)
+    }
+
+    /// The row above the composer: the Inspector's pill on the left, the in-flight count at the
+    /// right end. Either can be absent; with both absent the row goes, as it did before.
+    @ViewBuilder private var inspectorAndInflight: some View {
+        let showsPill = !usesInspectorPanel
+            && !conversation.inspector.tabs.isEmpty
+            && !conversation.inspector.isPresented
+        let showsChip = InflightChip.shows(for: app.monitoring)
+        if showsPill || showsChip {
+            HStack(spacing: 10) {
+                if showsPill {
+                    InspectorPill(inspector: conversation.inspector)
+                }
+                Spacer(minLength: 0)
+                if showsChip {
+                    InflightChip(monitoring: app.monitoring) { showsInflight = true }
+                        .accessibilityIdentifier("chat.inflight")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .transition(ComposerView.rowAppears)
+        }
     }
 
     // MARK: Toolbar
