@@ -159,8 +159,6 @@ class Store:
             raw = self.path.read_text(encoding="utf-8-sig")
         except FileNotFoundError:
             return {}
-        except OSError:
-            return {}
         try:
             data = json.loads(raw)
         except ValueError:
@@ -183,10 +181,7 @@ class Store:
         while backup.exists():
             suffix += 1
             backup = self.data_dir / f"{CORRUPT_PREFIX}{stamp}-{suffix}"
-        try:
-            os.replace(self.path, backup)
-        except OSError:
-            return
+        os.replace(self.path, backup)
 
     def _write_locked(self, data: dict[str, dict[str, Any]]) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)
@@ -201,7 +196,10 @@ class Store:
             os.replace(tmp_name, self.path)
             dir_fd = os.open(self.data_dir, os.O_RDONLY)
             try:
-                os.fsync(dir_fd)
+                try:
+                    os.fsync(dir_fd)
+                except OSError:
+                    pass  # the rename is already durable enough on filesystems that refuse this
             finally:
                 os.close(dir_fd)
         except BaseException:
