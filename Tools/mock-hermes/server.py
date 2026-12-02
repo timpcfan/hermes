@@ -77,7 +77,7 @@ def _load_module(alias, filename):
                     raise ImportError(f"{filename} is missing next to the mock server")
                 module = importlib.util.module_from_spec(spec)
                 loader.exec_module(module)
-                sys.modules[alias] = module
+                module = sys.modules.setdefault(alias, module)
     return module
 
 

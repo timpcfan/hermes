@@ -36,6 +36,10 @@ enum PushResponder {
         case unknownGateway, noBackend, expired
         /// A card fill or a flagged command: answered on its card in the app only.
         case answerInApp
+        /// The turn that asked is over or moved on (`stale_generation`): Hermes stopped waiting.
+        case stoppedWaiting
+        /// Hermes refused the answer for another reason, in its words.
+        case refused(String)
     }
 
     /// The bodies the plugin sends before the service extension fills in the notice (the relay
@@ -138,13 +142,20 @@ enum PushResponder {
             return
         }
         let session = notice.answer?.sessionID ?? notice.chatID ?? ""
-        let result = try await withSocket(workspace) { request in
-            try await request("approval.respond", [
-                "session_id": .string(session), "choice": .string(choice.rawValue), "request_id": .string(requestID),
-            ])
+        _ = try await withSocket(workspace) { request in
+            // The session's snapshot says how the approval was asked, so it's answered in that shape:
+            // Hermes Agent 0.23 lists its prompts and takes only their own call, and its answer
+            // counts only from a socket that resumed the session. An older gateway that can't
+            // resume it still takes the answer by request id, as it always has.
+            let snapshot: JSONValue?
+            do {
+                snapshot = try await request("session.resume", resumeParams(notice, session: session))
+            } catch let refusal as GatewayRPCError where refusal.refusalReason == nil {
+                snapshot = nil
+            }
+            try await send(.approval(requestID: requestID, choice: choice, sessionID: session, snapshot: snapshot), request)
+            return .null
         }
-        // `resolved` counts the approvals this settled: 0 means it was already answered or timed out.
-        if let resolved = result["resolved"]?.doubleValue, resolved < 1 { throw Failure.expired }
     }
 
     /// What an Allow from the Live Activity would answer, read back from Hermes: the activity names
@@ -155,57 +166,74 @@ enum PushResponder {
     static func checkActivityApproval(_ notice: PushNotice, center: PushCenter) async throws {
         guard let requestID = notice.requestID else { throw Failure.expired }
         let (workspace, apiKey) = try gateway(for: notice, center: center)
-        let approval: ApprovalRequest?
         if notice.answer?.via == "run", let runID = notice.answer?.runID {
             guard let apiKey, let baseURL = workspace.bot.baseURL else { throw Failure.unknownGateway }
-            approval = try await HermesClient(baseURL: baseURL, apiKey: apiKey).runStatus(runID: runID).approval
-        } else {
-            let session = notice.answer?.sessionID ?? notice.chatID ?? ""
-            let snapshot = try await withSocket(workspace) { request in
-                var resume: [String: JSONValue] = ["session_id": .string(session), "omit_messages": .bool(true)]
-                if let profile = notice.profile { resume["profile"] = .string(profile) }
-                return try await request("session.resume", resume)
-            }
-            guard case .array(let open)? = snapshot["open_requests"] else { throw Failure.expired }
-            approval = open.lazy.compactMap { row -> ApprovalRequest? in
-                guard let id = row["id"]?.stringValue, let method = row["method"]?.stringValue else { return nil }
-                return GatewayTurnDecoder.approval(from: GatewayServerRequest(id: id, method: method, params: row["params"] ?? .object([:])))
-            }.first { $0.requestID == requestID || $0.gatewayRequestID == requestID }
+            let approval = try await HermesClient(baseURL: baseURL, apiKey: apiKey).runStatus(runID: runID).approval
+            guard let approval, approval.requestID == requestID || approval.gatewayRequestID == requestID else { throw Failure.expired }
+            if approval.smartDenied || approval.isPaymentFill { throw Failure.answerInApp }
+            return
         }
-        guard let approval, approval.requestID == requestID || approval.gatewayRequestID == requestID else { throw Failure.expired }
-        if approval.smartDenied || approval.isPaymentFill { throw Failure.answerInApp }
+        let session = notice.answer?.sessionID ?? notice.chatID ?? ""
+        let snapshot = try await withSocket(workspace) { request in
+            try await request("session.resume", resumeParams(notice, session: session))
+        }
+        switch NotificationAnswer.check(requestID: requestID, snapshot: snapshot) {
+        case .allowed: return
+        case .answerInApp: throw Failure.answerInApp
+        case .gone: throw Failure.expired
+        }
     }
 
     // MARK: - Questions
 
-    /// A `clarify` answer: the open request is found through the session's resume snapshot (the
-    /// plugin's request id is the human-input id, not the socket request's), then answered.
+    /// A `clarify` answer: the question is found through the session's resume snapshot (the
+    /// plugin's request id is the human-input id, not the question's), then answered in the shape
+    /// it was asked: `clarify.respond` on Hermes Agent 0.23, `request.answer` before it.
     @MainActor
     static func answerQuestion(_ notice: PushNotice, with text: String, center: PushCenter) async throws {
         if notice.isExpired() { throw Failure.expired }
         let (workspace, _) = try gateway(for: notice, center: center)
         let session = notice.answer?.sessionID ?? notice.chatID ?? ""
         _ = try await withSocket(workspace) { request in
-            var resume: [String: JSONValue] = ["session_id": .string(session), "omit_messages": .bool(true)]
-            if let profile = notice.profile { resume["profile"] = .string(profile) }
-            let snapshot = try await request("session.resume", resume)
-            guard case .array(let open)? = snapshot["open_requests"] else { throw Failure.expired }
-            let questions = open.compactMap { row -> HermesRequest? in
-                guard let id = row["id"]?.stringValue, row["method"]?.stringValue == "clarify" else { return nil }
-                return HermesRequest.parse(GatewayServerRequest(id: id, method: "clarify", params: row["params"] ?? .object([:])))
-            }
+            let snapshot = try await request("session.resume", resumeParams(notice, session: session))
             let wanted = notice.questions.first?.question ?? notice.body
-            guard let target = questions.first(where: { request in
-                if case .clarify(let items) = request.kind { return items.first?.question == wanted }
-                return false
-            }) ?? questions.first, case .clarify(let items) = target.kind else { throw Failure.expired }
-            var answers: [String: JSONValue] = [:]
-            for (index, item) in items.enumerated() {
-                answers[item.id] = index == 0 ? .string(text) : .null
+            try await send(.question(wanted: wanted, answer: text, sessionID: session, snapshot: snapshot), request)
+            return .null
+        }
+    }
+
+    /// `session.resume` for the notice's chat, in the profile it ran in.
+    private static func resumeParams(_ notice: PushNotice, session: String) -> [String: JSONValue] {
+        var resume: [String: JSONValue] = ["session_id": .string(session), "omit_messages": .bool(true)]
+        if let profile = notice.profile { resume["profile"] = .string(profile) }
+        return resume
+    }
+
+    /// Sends the answer and throws unless Hermes took it. A prompt's refusal says why
+    /// (`SessionPrompts.outcome(error:)`); anything else that went wrong reads as not reaching it.
+    @MainActor
+    private static func send(_ answer: NotificationAnswer, _ request: Request) async throws {
+        let outcome: SessionPromptOutcome
+        switch answer {
+        case .gone:
+            outcome = .answeredElsewhere
+        case .request(let method, let params):
+            outcome = answer.outcome(result: try await request(method, params))
+        case .prompt(let call):
+            do {
+                outcome = answer.outcome(result: try await request(call.method, call.params))
+            } catch {
+                let refusal = SessionPrompts.outcome(error: error)
+                if refusal == .notSent { throw error }
+                outcome = refusal
             }
-            let answered = try await request("request.answer", ["id": .string(target.id), "result": .object(["answers": .object(answers)])])
-            if answered["status"]?.stringValue == "expired" { throw Failure.expired }
-            return answered
+        }
+        switch outcome {
+        case .resolved: return
+        case .answeredElsewhere: throw Failure.expired
+        case .stoppedWaiting: throw Failure.stoppedWaiting
+        case .refused(let words): throw Failure.refused(words)
+        case .notSent: throw Failure.expired
         }
     }
 
@@ -253,15 +281,20 @@ enum PushResponder {
         let useBackend = routedProfile != nil || notice.profile != nil || workspace.bot.backend != nil || workspace.roster?.state.isOnline == true
         if useBackend {
             let profile = routedProfile ?? notice.profile ?? workspace.bot.profile
-            _ = try await withSocket(workspace) { request in
-                var resume: [String: JSONValue] = ["session_id": .string(chat), "omit_messages": .bool(true)]
-                if let profile = profile?.trimmingCharacters(in: .whitespacesAndNewlines), !profile.isEmpty {
-                    resume["profile"] = .string(profile)
+            _ = try await withSocket(workspace, submitting: { request, submit in
+                func resume() async throws -> String {
+                    var resume: [String: JSONValue] = ["session_id": .string(chat), "omit_messages": .bool(true)]
+                    if let profile = profile?.trimmingCharacters(in: .whitespacesAndNewlines), !profile.isEmpty {
+                        resume["profile"] = .string(profile)
+                    }
+                    let resumed = try await request("session.resume", resume)
+                    guard let runtime = resumed["session_id"]?.stringValue else { throw Failure.expired }
+                    return runtime
                 }
-                let resumed = try await request("session.resume", resume)
-                guard let runtime = resumed["session_id"]?.stringValue else { throw Failure.expired }
-                return try await request("prompt.submit", ["session_id": .string(runtime), "text": .string(text)])
-            }
+                // One id for the reply, so a resend after a stale session is the same message.
+                let reply = PromptSubmitContract(sessionID: try await resume(), text: text, queued: false)
+                return try await PromptSubmitContract.submittingOnce(reply, send: submit, resume: resume)
+            })
             return
         }
         guard let apiKey, let baseURL = workspace.bot.baseURL else { throw Failure.unknownGateway }
@@ -283,16 +316,35 @@ enum PushResponder {
     }
 
     typealias Request = (_ method: String, _ params: [String: JSONValue]) async throws -> JSONValue
+    /// `prompt.submit` with the params the socket carrying it takes (`PromptSubmitContract`).
+    typealias Submit = (_ submit: PromptSubmitContract) async throws -> JSONValue
 
     /// The gateway's backend socket: the live one if it's up, else a fresh one just for this.
     @MainActor
     static func withSocket(_ workspace: BotWorkspace, _ body: (Request) async throws -> JSONValue) async throws -> JSONValue {
+        try await withSocket(workspace, submitting: { request, _ in try await body(request) })
+    }
+
+    /// `withSocket`, for a body that also sends a message.
+    @MainActor
+    static func withSocket(
+        _ workspace: BotWorkspace,
+        submitting body: (@escaping Request, @escaping Submit) async throws -> JSONValue
+    ) async throws -> JSONValue {
         if let roster = workspace.roster, roster.state.isOnline {
-            return try await body { method, params in try await roster.request(method, params, timeout: .seconds(20)) }
+            return try await body(
+                { method, params in try await roster.request(method, params, timeout: .seconds(20)) },
+                { submit in try await roster.submitPrompt(submit, timeout: .seconds(20)) }
+            )
         }
         let socket = try await makeSocket(workspace)
         defer { Task { await socket.close() } }
-        return try await body { method, params in try await socket.request(method, params, timeout: .seconds(20)) }
+        return try await body(
+            { method, params in try await socket.request(method, params, timeout: .seconds(20)) },
+            { submit in
+                try await socket.request("prompt.submit", submit.params(sessionAuthority: await socket.sessionAuthority), timeout: .seconds(20))
+            }
+        )
     }
 
     /// A one-off connection to the gateway's backend with the saved sign-in (a local backend's
@@ -330,6 +382,12 @@ enum PushResponder {
         } else if case Failure.answerInApp? = error as? Failure {
             content.title = String(localized: "Answer in Hermes")
             content.body = String(localized: "This one is answered on its card in the chat.")
+        } else if case Failure.stoppedWaiting? = error as? Failure {
+            content.title = String(localized: "Hermes stopped waiting")
+            content.body = String(localized: "The turn on \(name) ended before your answer got there.")
+        } else if case Failure.refused(let words)? = error as? Failure {
+            content.title = String(localized: "Couldn't reach \(name)")
+            content.body = words
         } else {
             content.title = String(localized: "Couldn't reach \(name)")
             content.body = notice.kind.needsYou ? String(localized: "Open Hermes to answer.") : String(localized: "Open Hermes to send it.")

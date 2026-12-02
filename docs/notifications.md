@@ -74,8 +74,20 @@ Its state lives in `<Hermes root>/plugin-data/hermes-app-push`.
 
 Plugins can't add gateway RPC methods, so the app calls
 `command.dispatch {name: "app-push", arg: "<command> <json>"}` on the backend socket and reads one
-line of JSON from `output` (`AppPushClient`). Error 4018 means the plugin isn't installed or isn't
-enabled. This needs Bot Mode: without a backend link the gateway shows "Needs Bot Mode" (§5).
+line of JSON from `output` (`AppPushClient`). Error 4018 (4001 `unsupported_command` on the session
+authority) means the plugin isn't installed or isn't enabled. This needs Bot Mode: without a
+backend link the gateway shows "Needs Bot Mode" (§5).
+
+On a socket the session authority serves (Hermes Agent 0.23.3 and newer, `gateway.ready` says
+`session_authority`), every command runs in a session of the profile it names, and one without a
+session is refused 4001 `not_found`. Before, that read as "Can't check". So the socket adds a
+session to a command that has none (`GatewaySocket`, `CommandDispatchSession`): that profile's Bot
+Chat, found by its title (hidden ones too) and resumed, or created hidden with that title as Bot
+Mode creates it, once per socket and profile. No turn runs in it, so no new chat shows. When Hermes
+answers that the session is gone (closed or deleted elsewhere), the socket looks it up again once
+and sends the command once more; a second refusal is the error. A command a chat sends keeps its
+chat, and an older Hermes gets the command without a session, as before. `/app-widgets` and
+`/memory` go the same way.
 
 | Command | Arguments | Answer |
 |---|---|---|
@@ -469,9 +481,17 @@ Rules:
   showed, by id. Allow Once goes only when the notification's text is what this device makes of the
   notice (`PushResponder.showed`): when the service extension didn't run, the text is the relay's,
   and the chat opens instead:
-  - `answer.via: "socket"`: `approval.respond {session_id, choice: "once" | "deny", request_id}`.
-    The gateway falls back from a stale session id to the request id (`tui_gateway/methods_prompt.py`);
-    `resolved: 0` means it was already settled.
+  - `answer.via: "socket"`: the app resumes the session first (`session.resume`) and answers in the
+    shape its snapshot asked in (`NotificationAnswer`), never both:
+    - Hermes Agent 0.23 lists the session's `prompts`, and takes only `approval.respond
+      {session_id, execution_generation, prompt_id, choice: "once" | "deny"}` with exactly those
+      keys, from a socket that resumed the session; `session_id` is the runtime id the snapshot
+      names, `prompt_id` is the notice's request id (`gateway/session_controls.py`). A request
+      the snapshot doesn't list is "Already answered".
+    - An older gateway (no `prompts`, or a resume it refuses with no reason): `approval.respond
+      {session_id, choice: "once" | "deny", request_id}`. The gateway falls back from a stale
+      session id to the request id (`tui_gateway/methods_prompt.py`); `resolved: 0` means it was
+      already settled.
   - `answer.via: "run"` (an API server run): `POST /v1/runs/{run_id}/approval {choice, request_id}`
     with the gateway's key; 409 means already settled.
 - Allow is offered only for a command the notification shows whole (`PushNotice.answersInBanner`):
@@ -492,10 +512,18 @@ Rules:
   when the body shows the whole entry (240 characters, 80 on the Mac; `PushNotice.savesInBanner`).
   A longer entry opens the chat's card.
 - **Question choices** answer `clarify` with that choice; **Reply…**
-  (`UNTextInputNotificationAction`) answers it with the typed text. The app finds the open request
-  in the session's `session.resume` snapshot (`open_requests`, matched by the first question) and
-  calls `request.answer {id, result: {answers}}`; a question with several parts gets the answer for
-  the first and the rest in the app.
+  (`UNTextInputNotificationAction`) answers it with the typed text. The app finds the question in
+  the session's `session.resume` snapshot, matched by its first question (the notice's request id
+  is the plugin's, not the question's), else the first one open:
+  - Hermes Agent 0.23: a `clarify` prompt in `prompts`, answered with `clarify.respond
+    {session_id, execution_generation, prompt_id, answer}`, exactly those keys.
+  - An older gateway: a `clarify` request in `open_requests`, answered with `request.answer {id,
+    result: {answers}}`; a question with several parts gets the answer for the first and the rest
+    in the app.
+- Hermes Agent 0.23 refuses an answer with a reason: `already_resolved` (answered elsewhere or
+  timed out) is "Already answered"; `stale_generation` (the turn that asked ended or moved on) is
+  "Hermes stopped waiting · The turn on Home Server ended before your answer got there."; any other
+  refusal is the quiet failure notification with Hermes's words as its body.
 - **Reply…** on a reply or a message sends a new message: a chat's, Bot Chat's, or another
   profile's chat's over the backend socket with `session.resume` (`omit_messages: true`, passing the
   routed profile from `NoticeRouting` or the notice's/connection's profile when set) and
@@ -524,7 +552,7 @@ Rules:
   connection (`MacNotifier.handle`): Allow Once and Deny answer the approval card, a choice or a
   typed answer answers the question, and Reply… sends a message.
 - Only a failure leaves a notification, a quiet one: "Couldn't reach Home Server · Open Hermes to
-  answer.", or "Already answered" when the request settled first.
+  answer.", "Already answered" when the request settled first, or one of the refusals above.
 - Answering in the background needs the gateway reachable from the device (the same network,
   Tailscale and so on). If it isn't, the failure notification says so; the app shows its offline
   banner when opened.
@@ -549,8 +577,11 @@ Rules:
     `LiveActivityIntent` that needs Face ID or the passcode) show only beside a command on one line
     of at most 50 characters; anything longer opens the app. The app never puts a flagged command's
     request on the activity it starts. Allow first reads the request back from Hermes (the session's
-    `open_requests`, or the run's pending approval): one Hermes no longer lists is "Already
-    answered", and a card fill or a flagged command gets "Answer in Hermes" instead of an answer.
+    `prompts` on Hermes Agent 0.23, else its `open_requests`, or the run's pending approval): one
+    Hermes no longer lists is "Already answered", and a card fill or a flagged command gets "Answer
+    in Hermes" instead of an answer. A 0.23 prompt doesn't say whether the command was flagged, so
+    one that offers neither Allow in This Chat nor Always Allow, or carries an edit, is treated as
+    flagged.
   - **Done:** the result line and whether it succeeded; it ends after 4 minutes.
 - Designs: `liveActivity`, `liveActivityNeedsYou`, `liveActivityDone`, `islandCompact`,
   `islandCompactNeedsYou`, `islandExpanded`. A Bot with a drawn face shows it in the Island; others
