@@ -115,6 +115,12 @@ public struct GatewayRPCError: Error, Sendable, Equatable, LocalizedError {
 
     /// The runtime session id is stale; re-resume by the stored id.
     public var isSessionNotFound: Bool { code == 4001 }
+
+    /// The requested profile doesn't exist on this Hermes backend.
+    public var isProfileNotFound: Bool { code == 4064 }
+
+    /// The gateway doesn't implement this JSON-RPC method (an older Hermes).
+    public var isMethodNotFound: Bool { code == -32601 }
 }
 
 /// A JSON-RPC 2.0 client for the Hermes backend gateway socket (`/api/ws`), the

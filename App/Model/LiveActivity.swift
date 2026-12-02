@@ -28,12 +28,18 @@ final class LiveActivity {
             #endif
         }
     }
-    /// One chat's line, observed alone (`line(for:)`): a row follows its own chat, not every
-    /// chat's line, which changes up to four times a second while one of them writes.
+    /// One chat's line and live-work counts, observed alone (`line(for:)`, `liveWork(for:)`):
+    /// a row follows only its own chat, and each property tracks independently so streaming words
+    /// don't dirty unrelated rows or unchanged live-work chips.
     @Observable final class Slot {
         fileprivate(set) var line: ActivityLine?
+        fileprivate(set) var liveWork: LiveWorkCounts?
     }
     @ObservationIgnored private var slots: [String: Slot] = [:]
+    /// Merged live-work counts per chat key (`subagent.roster` + attached helper/process events),
+    /// populated even while a main turn is running (`.thinking`/`.writing`/`.tool`), written into
+    /// per-row `Slot.liveWork` only when a row's counts change.
+    @ObservationIgnored private var liveWorkByKey: [String: LiveWorkCounts] = [:]
     /// Which chats run and which wait on the person, for the inbox's regions (`docs/inbox.md`
     /// §2a). Unlike `lines` it changes only when a chat starts, stops or starts waiting, never
     /// with each streamed word, so the list isn't rebuilt while a reply streams.
@@ -60,6 +66,15 @@ final class LiveActivity {
     @ObservationIgnored private var lineRefresh: Task<Void, Never>?
     @ObservationIgnored private var pollSoon: Task<Void, Never>?
     @ObservationIgnored private var lastListRefresh = Date.distantPast
+    /// App-wide `subagent.roster` snapshot bucketed per profile, merged with attached events.
+    @ObservationIgnored private var liveWorkRoster = LiveWorkRoster()
+    @ObservationIgnored private var lastRosterPoll = Date.distantPast
+    @ObservationIgnored private var rosterBackoff = LiveWorkRoster.Backoff()
+    @ObservationIgnored private var skippedRosterProfiles: Set<String> = []
+    @ObservationIgnored private var rosterUnsupported = false
+    @ObservationIgnored private var isPollingRoster = false
+    @ObservationIgnored private var rosterGeneration = 0
+    @ObservationIgnored private var rosterTask: Task<Void, Never>?
     #if os(macOS)
     @ObservationIgnored private var activationObserver: (any NSObjectProtocol)?
     #endif
@@ -71,8 +86,7 @@ final class LiveActivity {
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.pollTask != nil else { return }
-                self.startPolling()
+                self?.appBecameActive()
             }
         }
         #endif
@@ -104,12 +118,24 @@ final class LiveActivity {
 
     // MARK: Reading
 
-    func line(for key: String) -> ActivityLine? {
-        if let slot = slots[key] { return slot.line }
+    private func slot(for key: String) -> Slot {
+        if let slot = slots[key] { return slot }
         let slot = Slot()
         slot.line = lines[key]
+        slot.liveWork = liveWorkByKey[key]
         slots[key] = slot
-        return slot.line
+        return slot
+    }
+
+    func line(for key: String) -> ActivityLine? {
+        slot(for: key).line
+    }
+
+    /// Merged running helpers and background processes for one chat key, isolated to that row's
+    /// `Slot` so reading it never observes other rows or streaming text changes. Non-nil even while
+    /// a main turn runs (`.thinking`/`.writing`/`.tool`).
+    func liveWork(for key: String) -> LiveWorkCounts? {
+        slot(for: key).liveWork
     }
 
     // MARK: Lists on screen
@@ -147,7 +173,75 @@ final class LiveActivity {
             try? await Task.sleep(for: .seconds(0.5))
             guard let self, !Task.isCancelled else { return }
             self.pollSoon = nil
-            await self.poll()
+            await self.poll(forceRoster: true)
+        }
+    }
+
+    /// Bot Mode socket opened or reconnected: keep cached buckets (marked unverified) so rows do
+    /// not flash back to Done/ended or falsely trigger `unread.update()`, then immediately read
+    /// `subagent.roster` so the first fresh response replaces them.
+    func rosterConnected() {
+        rosterGeneration &+= 1
+        rosterTask?.cancel()
+        rosterTask = nil
+        isPollingRoster = false
+        rosterUnsupported = false
+        rosterBackoff.reset()
+        skippedRosterProfiles.removeAll()
+        lastRosterPoll = .distantPast
+        liveWorkRoster.markAllUnverified()
+        triggerRosterPoll()
+    }
+
+    /// Bot Mode socket closed: stop any in-flight read and mark cached buckets unverified without
+    /// clearing them, so a brief socket drop never flashes running rows back to Done/ended.
+    func rosterDisconnected() {
+        rosterGeneration &+= 1
+        rosterTask?.cancel()
+        rosterTask = nil
+        isPollingRoster = false
+        rosterUnsupported = false
+        rosterBackoff.reset()
+        skippedRosterProfiles.removeAll()
+        lastRosterPoll = .distantPast
+        liveWorkRoster.markAllUnverified()
+    }
+
+    /// App returned to the foreground: refresh active sessions and `subagent.roster` now.
+    func appBecameActive() {
+        lastRosterPoll = .distantPast
+        if pollTask != nil {
+            startPolling()
+        } else if workspace?.roster?.isConnected == true {
+            triggerRosterPoll()
+        }
+    }
+
+    /// The chat list changed: apply cached roster counts to newly loaded rows and fetch any profile
+    /// that just appeared in the list.
+    func sessionsListUpdated() {
+        if liveWorkRoster.hasLiveWork {
+            refresh()
+        }
+        guard let workspace, workspace.roster?.isConnected == true, !rosterUnsupported else { return }
+        let home = homeProfile(in: workspace)
+        let profiles = rosterProfiles(in: workspace, home: home)
+        if profiles.contains(where: { liveWorkRoster.needsRefresh(for: $0) && !skippedRosterProfiles.contains($0) }) {
+            triggerRosterPoll()
+        }
+    }
+
+    /// An attached conversation's helper store published a change (e.g. background helpers started
+    /// or finished after the main turn ended).
+    func helpersChanged() {
+        refresh()
+    }
+
+    private func triggerRosterPoll() {
+        guard workspace?.roster?.isConnected == true, !rosterUnsupported else { return }
+        rosterTask?.cancel()
+        rosterTask = Task { [weak self] in
+            await self?.pollRosterIfNeeded(force: true)
         }
     }
 
@@ -156,40 +250,131 @@ final class LiveActivity {
         tickTask?.cancel()
         pollSoon?.cancel()
         lineRefresh?.cancel()
+        rosterTask?.cancel()
         pollTask = nil
         tickTask = nil
         pollSoon = nil
         lineRefresh = nil
+        rosterTask = nil
+        rosterGeneration &+= 1
+        isPollingRoster = false
         #if os(macOS)
         if let activationObserver { NotificationCenter.default.removeObserver(activationObserver) }
         activationObserver = nil
         #endif
     }
 
-    private func poll() async {
+    private func poll(forceRoster: Bool = false) async {
         guard let workspace else { return }
         if workspace.projects?.client != nil, workspace.roster?.isConnected == true {
-            guard let active = await workspace.projects.activeSessions() else { return }
-            var seen: Set<String> = []
-            var next: [String: ActivityLine] = [:]
-            for row in active {
-                let key = workspace.unreadKey(forStoredSession: row.sessionKey)
-                seen.insert(key)
-                var tracker = trackers[key] ?? ActivityTracker()
-                tracker.update(status: row.status, preview: row.preview)
-                trackers[key] = tracker
-                if let line = tracker.line { next[key] = line }
+            if let active = await workspace.projects.activeSessions() {
+                var seen: Set<String> = []
+                var next: [String: ActivityLine] = [:]
+                for row in active {
+                    let key = workspace.unreadKey(forStoredSession: row.sessionKey)
+                    seen.insert(key)
+                    var tracker = trackers[key] ?? ActivityTracker()
+                    tracker.update(status: row.status, preview: row.preview)
+                    trackers[key] = tracker
+                    if let line = tracker.line { next[key] = line }
+                }
+                trackers = trackers.filter { seen.contains($0.key) }
+                if next != remote {
+                    remote = next
+                    refresh()
+                }
             }
-            trackers = trackers.filter { seen.contains($0.key) }
-            if next != remote {
-                remote = next
-                refresh()
-            }
+            await pollRosterIfNeeded(force: forceRoster)
         } else if visibleLists > 0, Date.now.timeIntervalSince(lastListRefresh) >= 15 {
             // No change events without Bot Mode: the list itself, now and then.
             lastListRefresh = .now
             await workspace.refreshSessions()
         }
+    }
+
+    /// Reads `subagent.roster` once per profile present in the chat list over the shared Bot Mode
+    /// socket: every 10 s while visible, 30 s while Mac is in the background, or immediately on
+    /// connect / foreground / `sessions.changed` / a new profile appearing. Zero requests without
+    /// a connected Bot Mode socket.
+    private func pollRosterIfNeeded(force: Bool) async {
+        guard let workspace, let roster = workspace.roster, roster.isConnected else { return }
+        guard !rosterUnsupported, !isPollingRoster else { return }
+        let now = Date.now
+        guard rosterBackoff.isAllowed(at: now) else { return }
+        let home = homeProfile(in: workspace)
+        let profiles = rosterProfiles(in: workspace, home: home)
+        guard !profiles.isEmpty else { return }
+        let interval: TimeInterval = AppPresence.isInBack ? 30 : 10
+        let hasMissing = profiles.contains { liveWorkRoster.needsRefresh(for: $0) && !skippedRosterProfiles.contains($0) }
+        guard force || hasMissing || now.timeIntervalSince(lastRosterPoll) >= interval - 0.5 else { return }
+
+        isPollingRoster = true
+        defer { isPollingRoster = false }
+        let generation = rosterGeneration
+        lastRosterPoll = now
+        let client = HelpersClient { method, params in
+            try await roster.request(method, params, timeout: .seconds(10))
+        }
+        var nextRoster = liveWorkRoster
+        var anySuccess = false
+        var hitTransientFailure = false
+
+        for profile in profiles {
+            guard !Task.isCancelled, generation == rosterGeneration, workspace.roster?.isConnected == true else { return }
+            let sentAt = Date.now
+            do {
+                let counts = try await client.roster(profile: profile)
+                guard !Task.isCancelled, generation == rosterGeneration else { return }
+                skippedRosterProfiles.remove(profile)
+                nextRoster.set(profile: profile, at: sentAt, sessions: counts)
+                anySuccess = true
+            } catch let error as GatewayRPCError where error.isMethodNotFound {
+                guard generation == rosterGeneration else { return }
+                rosterUnsupported = true
+                if !liveWorkRoster.buckets.isEmpty {
+                    liveWorkRoster.clearAll()
+                    refresh()
+                }
+                return
+            } catch let error as GatewayRPCError where error.isProfileNotFound {
+                // 4064: authoritative unknown-profile answer — skip and clear only this profile.
+                skippedRosterProfiles.insert(profile)
+                nextRoster.clear(profile: profile)
+                continue
+            } catch {
+                // Transient error (timeout, network, other RPC error): record backoff and keep the
+                // last successful bucket so running rows do not flash back to Done/ended.
+                guard generation == rosterGeneration else { return }
+                rosterBackoff.recordFailure(at: .now)
+                hitTransientFailure = true
+                break
+            }
+        }
+
+        guard !Task.isCancelled, generation == rosterGeneration else { return }
+        if anySuccess, !hitTransientFailure { rosterBackoff.recordSuccess() }
+        let kept = Set(profiles)
+        skippedRosterProfiles.formIntersection(kept)
+        nextRoster.prune(keeping: kept)
+        if nextRoster != liveWorkRoster {
+            liveWorkRoster = nextRoster
+            refresh()
+        }
+    }
+
+    private func homeProfile(in workspace: BotWorkspace) -> String {
+        workspace.bot.profileName
+            ?? workspace.allSessions.first(where: { ($0.keyProfile ?? "").isEmpty })?.profile
+            ?? workspace.roster?.profiles.first(where: \.isDefault)?.name
+            ?? "default"
+    }
+
+    private func rosterProfiles(in workspace: BotWorkspace, home: String) -> [String] {
+        let extra = Set(workspace.allSessions.compactMap(\.keyProfile).filter { !$0.isEmpty && $0 != home })
+        let includesHome = workspace.allSessions.isEmpty || workspace.allSessions.contains { ($0.keyProfile ?? "").isEmpty }
+        var targets: [String] = includesHome ? [home] : []
+        targets.append(contentsOf: extra.sorted())
+        return targets
     }
 
     // MARK: Attached chats
@@ -269,10 +454,10 @@ final class LiveActivity {
     private func refresh() -> Bool {
         guard let workspace else { return false }
         var next = remote
+        var nextLiveWork: [String: LiveWorkCounts] = [:]
         var busy = false
-        for (key, message) in failures where next[key] == nil {
-            next[key] = .failed(message)
-        }
+        let home = homeProfile(in: workspace)
+        let sessionsByKey = workspace.sessionsByKey
         let attached = workspace.attachedConversations
         let attachedKeys = Set(attached.map(\.0))
         lastLineVersions = lastLineVersions.filter { attachedKeys.contains($0.key) }
@@ -285,13 +470,41 @@ final class LiveActivity {
                 let (line, asOf) = conversation.rowLastLine
                 workspace.unread.noteLastLine(key, line, asOf: asOf)
             }
+            let snapshot = liveWorkRoster.read(forKey: key, sessionsByKey: sessionsByKey, homeProfile: home)
+            let mergedWork = LiveWorkRoster.merge(
+                eventSubagents: conversation.helpersIfLoaded?.liveWorkEventState,
+                eventProcesses: conversation.liveWorkProcessEventState,
+                roster: snapshot
+            )
+            if !mergedWork.isEmpty { nextLiveWork[key] = mergedWork }
             if let line = Self.line(for: conversation) {
                 next[key] = line
                 if conversation.isWorking { busy = true }
-            } else if remote[key] != nil, !conversation.isWorking, conversation.loadState == .loaded {
-                // Here it finished; the gateway's list may lag behind by a poll.
-                next[key] = nil
+            } else {
+                if remote[key] != nil, !conversation.isWorking, conversation.loadState == .loaded {
+                    // Here it finished; the gateway's list may lag behind by a poll.
+                    next[key] = nil
+                }
+                if next[key] == nil, !mergedWork.isEmpty {
+                    next[key] = .liveWork(mergedWork)
+                }
             }
+        }
+        // Unattached rows with helpers or background processes still running (`subagent.roster`):
+        // always populate `nextLiveWork` (even while a main turn runs in `remote`), and promote
+        // idle-main-turn rows to `.liveWork` so they enter the Working section.
+        if liveWorkRoster.hasLiveWork {
+            for session in workspace.allSessions {
+                let key = session.stableID
+                guard !attachedKeys.contains(key) else { continue }
+                let counts = liveWorkRoster.counts(for: session, homeProfile: home)
+                guard !counts.isEmpty else { continue }
+                nextLiveWork[key] = counts
+                if next[key] == nil { next[key] = .liveWork(counts) }
+            }
+        }
+        for (key, message) in failures where next[key] == nil {
+            next[key] = .failed(message)
         }
         // A Bot answering another Bot in Hermes's one-shot process: no events, no `active_list`
         // row, only its stored rows (`ElsewhereTurn`). Its call when one is open, else thinking.
@@ -303,6 +516,12 @@ final class LiveActivity {
                 next[key] = .tool(symbol: descriptor.symbol, title: descriptor.activeTitle, progress: nil)
             } else {
                 next[key] = .thinking
+            }
+        }
+        if nextLiveWork != liveWorkByKey {
+            liveWorkByKey = nextLiveWork
+            for (key, slot) in slots where slot.liveWork != liveWorkByKey[key] {
+                slot.liveWork = liveWorkByKey[key]
             }
         }
         if next != lines {
@@ -335,8 +554,8 @@ final class LiveActivity {
             let descriptor = ToolDescriptor.describe(tool.name)
             return .tool(symbol: descriptor.symbol, title: toolTitle(descriptor, preview: tool.preview), progress: progress)
         }
-        let helpers = conversation.helpers.tracker.orderedTeams.reduce(0) { $0 + $1.runningCount }
-        if helpers > 0 { return .helpers(helpers) }
+        let helpers = conversation.helpersIfLoaded?.tracker.orderedTeams.reduce(0) { $0 + $1.runningCount } ?? 0
+        if helpers > 0 { return .liveWork(LiveWorkCounts(subagents: helpers, processes: conversation.runningProcessCount)) }
         let words = live.pendingText.isEmpty ? live.turn.answer : live.pendingText
         if !words.isEmpty { return .writing(ActivityLine.writingTail(words)) }
         return .thinking

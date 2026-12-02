@@ -101,14 +101,20 @@ struct IOSChatRow: View {
                 .foregroundStyle(Theme.secondaryText)
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
-            if let modelLine = row.modelLine {
+            if row.modelLine != nil || row.liveWork != nil {
                 Spacer(minLength: 8)
+            }
+            if let modelLine = row.modelLine {
                 Text(modelLine)
                     .font(.footnote)
                     .foregroundStyle(Theme.tertiaryText)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .accessibilityHidden(true)
+            }
+            if let liveWork = row.liveWork {
+                LiveWorkChip(counts: liveWork, font: .footnote)
+                    .layoutPriority(1)
             }
         }
     }
