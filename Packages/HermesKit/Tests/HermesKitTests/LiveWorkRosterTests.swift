@@ -159,6 +159,35 @@ struct LiveWorkRosterTests {
         #expect(roster.bucket(for: "default") != nil)
     }
 
+    @Test func unverifiedBucketsPreserveCountsAcrossDisconnectUntilReplaced() {
+        var roster = LiveWorkRoster()
+        let chat = session(id: "sess_live")
+        #expect(roster.needsRefresh(for: "default"))
+
+        roster.set(profile: "default", at: t0, sessions: [
+            "sess_live": LiveWorkCounts(subagents: 2, processes: 1),
+        ])
+        #expect(!roster.needsRefresh(for: "default"))
+        #expect(roster.bucket(for: "default")?.verified == true)
+
+        // Disconnect/reconnect marks buckets unverified without clearing counts, so rows do not
+        // flash back to Done or falsely trigger unread recounts while reconnecting.
+        roster.markAllUnverified()
+        #expect(roster.needsRefresh(for: "default"))
+        #expect(roster.bucket(for: "default")?.verified == false)
+        #expect(roster.counts(for: chat, homeProfile: "default") == LiveWorkCounts(subagents: 2, processes: 1))
+        #expect(roster.read(for: chat, homeProfile: "default") == LiveWorkRoster.Snapshot(
+            counts: LiveWorkCounts(subagents: 2, processes: 1), at: t0
+        ))
+
+        // First successful read after reconnect replaces the bucket and restores verified state.
+        let t1 = t0.addingTimeInterval(15)
+        roster.set(profile: "default", at: t1, sessions: [:])
+        #expect(!roster.needsRefresh(for: "default"))
+        #expect(roster.bucket(for: "default")?.verified == true)
+        #expect(roster.counts(for: chat, homeProfile: "default") == .zero)
+    }
+
     @Test func backoffCapsAtFiveMinutesAndResetsOnSuccess() {
         var backoff = LiveWorkRoster.Backoff()
         #expect(backoff.isAllowed(at: t0))

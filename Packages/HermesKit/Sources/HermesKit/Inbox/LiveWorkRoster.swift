@@ -33,10 +33,14 @@ public struct LiveWorkRoster: Equatable, Sendable {
         public var at: Date
         /// Stored session id → non-empty counts.
         public var sessions: [String: LiveWorkCounts]
+        /// False after a socket disconnect/reconnect until a fresh read replaces this bucket.
+        /// Counts stay readable while unverified so rows never flash back to Done on brief drops.
+        public var verified: Bool
 
-        public init(at: Date, sessions: [String: LiveWorkCounts]) {
+        public init(at: Date, sessions: [String: LiveWorkCounts], verified: Bool = true) {
             self.at = at
             self.sessions = sessions
+            self.verified = verified
         }
     }
 
@@ -107,18 +111,33 @@ public struct LiveWorkRoster: Equatable, Sendable {
         buckets[Self.bucketKey(profile)]
     }
 
+    /// True when `profile` has never been read or its cached bucket was marked unverified after a
+    /// disconnect/reconnect and awaits replacement by a fresh read.
+    public func needsRefresh(for profile: String) -> Bool {
+        guard let bucket = buckets[Self.bucketKey(profile)] else { return true }
+        return !bucket.verified
+    }
+
     /// Replaces one profile's bucket with the non-empty counts from a read sent at `at`.
     public mutating func set(profile: String, at: Date, sessions: [String: LiveWorkCounts]) {
         let nonEmpty = sessions.filter { !$0.value.isEmpty }
-        buckets[Self.bucketKey(profile)] = Bucket(at: at, sessions: nonEmpty)
+        buckets[Self.bucketKey(profile)] = Bucket(at: at, sessions: nonEmpty, verified: true)
     }
 
-    /// Drops one profile's bucket (e.g. after `4064` or a transient failure).
+    /// Marks every bucket unverified (e.g. on socket disconnect or reconnect) while keeping the
+    /// last known counts intact so rows do not flash back to Done/ended before the next read lands.
+    public mutating func markAllUnverified() {
+        for key in buckets.keys {
+            buckets[key]?.verified = false
+        }
+    }
+
+    /// Drops one profile's bucket (e.g. after an authoritative `4064` unknown-profile response).
     public mutating func clear(profile: String) {
         buckets.removeValue(forKey: Self.bucketKey(profile))
     }
 
-    /// Drops every bucket (e.g. when the backend socket disconnects or reconnects).
+    /// Drops every bucket (e.g. when the gateway reports `-32601` unsupported method).
     public mutating func clearAll() {
         buckets.removeAll()
     }
