@@ -70,11 +70,14 @@ struct BackendAuthTests {
         #expect(results.count == 5)
         #expect(startPageHits.withLock { $0 } == 1)
         #expect(skills200Hits.withLock { $0 } == 5)
-        #expect(skills401Hits.withLock { $0 } >= 5)
+        // Once the first 401 latches `isRefused` and starts the single-flight re-read, remaining
+        // tasks wait for that re-read instead of sending extra 401 requests.
+        let initial401s = skills401Hits.withLock { $0 }
+        #expect(initial401s >= 1 && initial401s <= 5)
         #expect(await client.credential == .sessionToken("fresh-loopback-token"))
 
         let diag = await client.authDiagnostics()
-        #expect(diag.cookieRefreshes == 1)
+        #expect(diag.cookieRefreshes == 0)
         #expect(diag.loopbackRefreshes == 1)
     }
 
@@ -160,8 +163,8 @@ struct BackendAuthTests {
             _ = try await client.skills()
         }
 
-        // 1 initial attempt + 1 cookie-stage retry + 1 loopback-token retry = 3 total hits (2 retries max).
-        #expect(apiHits.withLock { $0 } == 3)
+        // 1 initial attempt + 1 loopback-token retry = 2 total hits (no cookie rotation on 401).
+        #expect(apiHits.withLock { $0 } == 2)
         #expect(startPageHits.withLock { $0 } == 1)
     }
 
@@ -190,8 +193,8 @@ struct BackendAuthTests {
             _ = try await client.skills()
         }
 
-        // 1 initial attempt + 1 cookie-stage retry = 2 total hits; never falls back to start page.
-        #expect(apiHits.withLock { $0 } == 2)
+        // 1 initial attempt; no rotated Set-Cookie was absorbed, so it stops at the first refusal.
+        #expect(apiHits.withLock { $0 } == 1)
         #expect(startPageHits.withLock { $0 } == 0)
     }
 

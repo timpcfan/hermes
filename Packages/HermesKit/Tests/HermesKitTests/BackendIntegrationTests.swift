@@ -690,3 +690,127 @@ struct RealBackendReadOnlyTests {
         #expect(!rows.isEmpty)
     }
 }
+
+/// Bot Mode's password sign-in (`docs/connecting-and-voice.md` §1) against `backend.py --password`,
+/// given as `HERMES_MOCK_BACKEND_PASSWORD`. With `--webapp-gateway`, given as
+/// `HERMES_MOCK_BACKEND_WEBAPP`, it signs in as the gateway's Webapp: suffixed cookies and a binding.
+@Suite("Mock backend sign-in", .enabled(if: ProcessInfo.processInfo.environment["HERMES_MOCK_BACKEND"] != nil
+    && ProcessInfo.processInfo.environment["HERMES_MOCK_BACKEND_PASSWORD"] != nil))
+struct BackendSignInIntegrationTests {
+    private let environment = ProcessInfo.processInfo.environment
+    private var baseURL: URL { URL(string: environment["HERMES_MOCK_BACKEND"]!)! }
+    private var password: String { environment["HERMES_MOCK_BACKEND_PASSWORD"]! }
+
+    private var expectedNames: Set<String> {
+        guard let gateway = environment["HERMES_MOCK_BACKEND_WEBAPP"] else { return ["hermes_session_at", "hermes_session_rt"] }
+        let names = ["hermes_session_at", "hermes_session_rt", "hermes_session_provider", "hermes_webapp_signin"]
+        return Set(names.map { "\($0)_\(gateway)" })
+    }
+
+    private func savedCookies(_ client: BackendClient) async -> [String: String] {
+        guard case .cookies(let cookies)? = await client.credential else {
+            Issue.record("no cookies saved")
+            return [:]
+        }
+        return cookies
+    }
+
+    @Test func signingInStartsASessionAndSigningInAgainReplacesIt() async throws {
+        // Cookies from an earlier sign-in, another prefix and names from before the Webapp.
+        let earlier = ["hermes_session_at": "earlier", "hermes_session_rt": "earlier", "__Host-hermes_session_at": "earlier"]
+        let client = BackendClient(baseURL: baseURL, credential: .cookies(earlier))
+        try await client.signIn(username: "admin", password: password)
+        let first = await savedCookies(client)
+        #expect(Set(first.keys) == expectedNames)
+
+        // Signed in: the socket's ticket is minted with the cookies and the socket opens with it.
+        let socket = GatewaySocket(url: try await client.gatewaySocketURL())
+        try await socket.connect()
+        defer { Task { await socket.close() } }
+        #expect(!(try await socket.request("profiles.list")["profiles"].items.isEmpty))
+
+        try await client.signIn(username: "admin", password: password)
+        let second = await savedCookies(client)
+        #expect(Set(second.keys) == expectedNames)
+        let access = try #require(first.keys.first { $0.hasPrefix("hermes_session_at") })
+        #expect(second[access] != first[access])
+        _ = try await client.gatewaySocketURL()
+    }
+
+    @Test func aWrongPasswordIsRefused() async throws {
+        let client = BackendClient(baseURL: baseURL, credential: nil)
+        await #expect(throws: BackendClient.Failure.invalidCredentials) {
+            try await client.signIn(username: "admin", password: "not-" + password)
+        }
+        #expect(await client.credential == nil)
+    }
+}
+
+/// An Automatic link against a mock whose session token changes under it
+/// (`/api/mock/rotate-token`, `docs/setup.md` §4.1). The rotation is the whole mock's, so these run
+/// only against a mock of their own, given as `HERMES_MOCK_BACKEND_ROTATION`, and one at a time.
+@Suite("Mock backend token rotation", .serialized,
+       .enabled(if: ProcessInfo.processInfo.environment["HERMES_MOCK_BACKEND_ROTATION"] != nil))
+struct BackendRotationIntegrationTests {
+    private var baseURL: URL { URL(string: ProcessInfo.processInfo.environment["HERMES_MOCK_BACKEND_ROTATION"]!)! }
+
+    private func rotate(_ body: [String: Any]) async throws {
+        var request = URLRequest(url: baseURL.appending(path: "api/mock/rotate-token"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (_, response) = try await URLSession.shared.data(for: request)
+        #expect((response as? HTTPURLResponse)?.statusCode == 200)
+    }
+
+    /// A client signed in with the page's token as it stands now.
+    private func signedIn(rereads: Bool) async throws -> BackendClient {
+        let reader = BackendClient(baseURL: baseURL, credential: nil)
+        let token = try await reader.discoverSessionToken()
+        return BackendClient(baseURL: baseURL, credential: .sessionToken(token), rereadsSessionToken: rereads)
+    }
+
+    @Test func aRestartedBackendsNewTokenIsReadAgain() async throws {
+        let client = try await signedIn(rereads: true)
+        let before = await client.credential
+        try await rotate([:])
+
+        _ = try await client.recentSessions(profile: nil)
+        #expect(await client.isRefused == false)
+        #expect(await client.credential != before)
+    }
+
+    @Test func aPassingRefusalWithTheSameTokenGetsThrough() async throws {
+        let client = try await signedIn(rereads: true)
+        let before = await client.credential
+        try await rotate(["blips": 1])
+
+        _ = try await client.recentSessions(profile: nil)
+        #expect(await client.isRefused == false)
+        #expect(await client.credential == before)
+    }
+
+    @Test func aRealRefusalStopsAfterOneRetry() async throws {
+        let client = try await signedIn(rereads: true)
+        try await rotate(["refuse": true])
+
+        await #expect(throws: BackendClient.Failure.signInRequired) {
+            _ = try await client.recentSessions(profile: nil)
+        }
+        #expect(await client.isRefused)
+        try await rotate(["refuse": false])
+    }
+
+    /// A pasted token isn't the page's to change: a new one on the backend is a refusal.
+    @Test func aPastedTokenIsNotReadAgain() async throws {
+        let client = try await signedIn(rereads: false)
+        let before = await client.credential
+        try await rotate([:])
+
+        await #expect(throws: BackendClient.Failure.signInRequired) {
+            _ = try await client.recentSessions(profile: nil)
+        }
+        #expect(await client.isRefused)
+        #expect(await client.credential == before)
+    }
+}

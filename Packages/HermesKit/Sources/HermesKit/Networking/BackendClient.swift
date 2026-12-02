@@ -5,8 +5,9 @@ import os
 public enum BackendCredential: Sendable, Equatable, Codable {
     /// Ungated (loopback) backend: the per-start session token.
     case sessionToken(String)
-    /// Gated backend: the dashboard login session cookies (`hermes_session_at` / `_rt`,
-    /// possibly `__Host-`/`__Secure-` prefixed), refreshed by the server on use.
+    /// Gated backend: the sign-in cookies the backend reads back (`BackendSessionCookie`:
+    /// `hermes_session_at` / `_rt` and the rest, prefixed and suffixed as Hermes names them),
+    /// refreshed by the server on use.
     case cookies([String: String])
 }
 
@@ -122,11 +123,37 @@ public actor BackendClient {
     private let authCoordinator: BackendAuthCoordinator
     private let onCredentialChange: (@Sendable (BackendCredential) -> Void)?
     private static let authLogger = Logger(subsystem: "co.caffeinatedcode.hermes", category: "backend-auth")
+    /// An Automatic link: the session token comes from the backend's start page, and Hermes mints
+    /// a new one each time `hermes serve` starts. A signed-in 401 reads the page again and asks
+    /// once more before it counts as a refusal (`docs/setup.md` §4.1).
+    private let rereadsSessionToken: Bool
+    /// How many page re-reads have finished, so a 401 to a request sent before the last one
+    /// doesn't stop requests the new token is already making.
+    private var tokenRereads = 0
+    /// How many times `absorbCookies` changed the saved cookie jar, so a 401 that carried a
+    /// rotated `Set-Cookie` retries once while an unchanged refusal stops immediately.
+    private var cookieUpdates = 0
+    /// The re-read in flight: every refusal that arrives meanwhile waits for this one.
+    private var tokenReread: Task<Bool, Never>?
+    /// No signed-in call has succeeded since the last re-read, so a 401 now refuses the token it
+    /// found and is no reason to read the page again. False at launch, so the first 401 still
+    /// re-reads after a restart that rotated the token.
+    private var rereadAwaitsSuccess = false
+
+    /// How a signed-in request was turned away, for `send` to decide whether a rotated cookie or
+    /// a re-read of the session token gets it one more try. Never leaves this type.
+    private enum Refusal: Error {
+        /// Held back by the stop without reaching the backend.
+        case latched
+        /// The backend answered 401 to a request sent after `sentAt` re-reads.
+        case answered(sentAt: Int, cookiesChanged: Bool)
+    }
 
     public init(
         baseURL: URL,
         credential: BackendCredential?,
         signInMode: BackendLink.SignIn? = nil,
+        rereadsSessionToken: Bool? = nil,
         onCredentialChange: (@Sendable (BackendCredential) -> Void)? = nil
     ) {
         let configuration = URLSessionConfiguration.ephemeral
@@ -143,6 +170,7 @@ public actor BackendClient {
             credential: credential,
             session: session,
             signInMode: signInMode,
+            rereadsSessionToken: rereadsSessionToken,
             onCredentialChange: onCredentialChange
         )
     }
@@ -152,11 +180,13 @@ public actor BackendClient {
         credential: BackendCredential?,
         session: URLSession,
         signInMode: BackendLink.SignIn? = nil,
+        rereadsSessionToken: Bool? = nil,
         authCoordinator: BackendAuthCoordinator = BackendAuthCoordinator(),
         onCredentialChange: (@Sendable (BackendCredential) -> Void)? = nil
     ) {
         self.baseURL = baseURL
         self.signInMode = signInMode ?? Self.inferredSignInMode(baseURL: baseURL, credential: credential)
+        self.rereadsSessionToken = rereadsSessionToken ?? (signInMode == .automatic && Self.isLoopbackURL(baseURL))
         self.credential = credential
         self.authCoordinator = authCoordinator
         self.onCredentialChange = onCredentialChange
@@ -218,6 +248,7 @@ public actor BackendClient {
     /// person asked for.
     public func allowRequests() {
         isRefused = false
+        rereadAwaitsSuccess = false
     }
 
     /// Holds signed-in requests back as a refusal would: the address turned out not to be a
@@ -301,7 +332,8 @@ public actor BackendClient {
         ])
         do {
             let (_, response) = try await send(path: "auth/password-login", method: "POST", body: body, authenticated: false, captureCookies: true)
-            guard case .cookies(let cookies)? = credential, cookies.keys.contains(where: { $0.hasSuffix("hermes_session_at") }) else {
+            // This answer's own cookies decide it: a session saved earlier must not pass for one.
+            guard BackendSessionCookie.startsSession(Self.cookies(in: response)) else {
                 throw Failure.http(response.statusCode, "Signed in, but the backend didn't start a session.")
             }
             await authCoordinator.recordSignInSuccess()
@@ -1142,95 +1174,102 @@ public actor BackendClient {
         component.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? component
     }
 
-    /// A read that came back 502, 503 or 504 (the dashboard was too busy to answer its proxy in
-    /// time) is asked again after 2 s and then 5 s before it fails.
+    /// A signed-in request the backend refused is asked once more after the session token is
+    /// read again, on an Automatic link only; a second refusal stops (`docs/setup.md` §4.1).
+    /// Hermes checks the token before the route runs, so a refused request did nothing.
     private func send(
         path: String, method: String = "GET", query: [URLQueryItem] = [], body: JSONValue? = nil,
         authenticated: Bool = true, accept: String = "application/json", captureCookies: Bool = false,
         timeout: TimeInterval? = nil, headers: [String: String] = [:]
     ) async throws -> (Data, HTTPURLResponse) {
+        func attempt() async throws -> (Data, HTTPURLResponse) {
+            try await sendRetryingBusy(path: path, method: method, query: query, body: body, authenticated: authenticated,
+                                       accept: accept, captureCookies: captureCookies, timeout: timeout, headers: headers)
+        }
+        let initialGeneration = await authCoordinator.currentGeneration
+        do {
+            return try await attempt()
+        } catch let refusal as Refusal {
+            if case .answered(_, let cookiesChanged) = refusal, cookiesChanged {
+                let cookieRefresh = await authCoordinator.refresh(stage: .cookies, failedGeneration: initialGeneration) {
+                    await self.reloadAbsorbedCookies()
+                }
+                try Task.checkCancellation()
+                guard cookieRefresh.shouldRetry else { throw Failure.signInRequired }
+            } else {
+                guard rereadsSessionToken, await rereadSessionToken(after: refusal) else { throw Failure.signInRequired }
+            }
+        }
+        do {
+            return try await attempt()
+        } catch is Refusal {
+            throw Failure.signInRequired
+        }
+    }
+
+    /// Whether a refused request is worth one more try: the session token was read again since
+    /// it was sent, by this call or by another refusal's re-read. Concurrent refusals share one
+    /// page read, and a refusal after a re-read that nothing has succeeded with since starts no
+    /// other. A read that finds the same token still lifts the stop, since a 401 can pass (a
+    /// backend restarting with a fixed token); one that finds no token keeps it.
+    private func rereadSessionToken(after refusal: Refusal) async -> Bool {
+        if let tokenReread { return await tokenReread.value }
+        switch refusal {
+        case .latched:
+            return false
+        case .answered(let sentAt, _) where sentAt != tokenRereads:
+            return !isRefused
+        case .answered where rereadAwaitsSuccess:
+            return false
+        case .answered:
+            let reread = Task { await self.readSessionTokenAgain() }
+            tokenReread = reread
+            return await reread.value
+        }
+    }
+
+    private func readSessionTokenAgain() async -> Bool {
+        defer {
+            tokenRereads += 1
+            tokenReread = nil
+            rereadAwaitsSuccess = true
+        }
+        let currentGeneration = await authCoordinator.currentGeneration
+        let result = await authCoordinator.refresh(stage: .loopbackToken, failedGeneration: currentGeneration) {
+            await self.discoverSessionTokenForReread()
+        }
+        return result.shouldRetry
+    }
+
+    private func discoverSessionTokenForReread() async -> Bool {
+        do {
+            _ = try await discoverSessionToken()
+            // `discoverSessionToken` lifts the stop only when the token changed.
+            isRefused = false
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// A read that came back 502, 503 or 504 (the dashboard was too busy to answer its proxy in
+    /// time) is asked again after 2 s and then 5 s before it fails.
+    private func sendRetryingBusy(
+        path: String, method: String, query: [URLQueryItem], body: JSONValue?,
+        authenticated: Bool, accept: String, captureCookies: Bool,
+        timeout: TimeInterval?, headers: [String: String]
+    ) async throws -> (Data, HTTPURLResponse) {
         let rereadable = method == "GET" || method == "HEAD"
         for wait in rereadable ? [2.0, 5.0] : [] {
             do {
-                return try await sendOnce(path: path, method: method, query: query, body: body, authenticated: authenticated,
-                                          accept: accept, captureCookies: captureCookies, timeout: timeout, headers: headers)
+                return try await executeHTTP(path: path, method: method, query: query, body: body, authenticated: authenticated,
+                                             accept: accept, captureCookies: captureCookies, timeout: timeout, headers: headers)
             } catch Failure.http(let status, _) where Failure.busyStatuses.contains(status) {
                 try await Task.sleep(for: .seconds(wait))
             }
         }
-        return try await sendOnce(path: path, method: method, query: query, body: body, authenticated: authenticated,
-                                  accept: accept, captureCookies: captureCookies, timeout: timeout, headers: headers)
-    }
-
-    /// Sends one logical request, coalescing concurrent 401s through `authCoordinator`:
-    /// 1. First 401: single-flight re-read of absorbed `Set-Cookie` session cookies -> retry once.
-    /// 2. Still 401: if `.automatic` on loopback, single-flight `discoverSessionToken()` + `useSessionToken`
-    ///    -> retry once; otherwise throw `Failure.unauthorized`.
-    /// 3. Strictly bounded to at most two retries (never loops infinitely).
-    private func sendOnce(
-        path: String, method: String, query: [URLQueryItem], body: JSONValue?,
-        authenticated: Bool, accept: String, captureCookies: Bool, timeout: TimeInterval? = nil,
-        headers: [String: String] = [:]
-    ) async throws -> (Data, HTTPURLResponse) {
-        guard authenticated else {
-            return try await executeHTTP(
-                path: path, method: method, query: query, body: body,
-                authenticated: false, accept: accept, captureCookies: captureCookies, timeout: timeout, headers: headers
-            )
-        }
-        if isRefused { throw Failure.signInRequired }
-        guard credential != nil else { throw Failure.unauthorized }
-
-        let initialGeneration = await authCoordinator.currentGeneration
-        do {
-            return try await executeHTTP(
-                path: path, method: method, query: query, body: body,
-                authenticated: true, accept: accept, captureCookies: captureCookies, timeout: timeout, headers: headers
-            )
-        } catch Failure.signInRequired {
-            // Stage 1: single-flight re-read of absorbed Set-Cookie cookies, then retry once.
-            let cookieRefresh = await authCoordinator.refresh(stage: .cookies, failedGeneration: initialGeneration) {
-                await self.reloadAbsorbedCookies()
-            }
-            try Task.checkCancellation()
-            guard cookieRefresh.shouldRetry else {
-                isRefused = true
-                Self.authLogger.warning("401 recovery aborted at cookie stage; sign-in required")
-                throw Failure.unauthorized
-            }
-            do {
-                return try await executeHTTP(
-                    path: path, method: method, query: query, body: body,
-                    authenticated: true, accept: accept, captureCookies: captureCookies, timeout: timeout, headers: headers
-                )
-            } catch Failure.signInRequired {
-                // Stage 2: only `.automatic` on loopback may re-read the start-page session token.
-                guard canAutoDiscoverLoopbackToken else {
-                    isRefused = true
-                    Self.authLogger.warning("401 persisted after cookie retry (non-automatic/non-loopback); sign-in required")
-                    throw Failure.unauthorized
-                }
-                let tokenRefresh = await authCoordinator.refresh(stage: .loopbackToken, failedGeneration: cookieRefresh.generation) {
-                    await self.refreshLoopbackSessionToken()
-                }
-                try Task.checkCancellation()
-                guard tokenRefresh.shouldRetry else {
-                    isRefused = true
-                    Self.authLogger.warning("401 persisted and loopback token refresh failed; sign-in required")
-                    throw Failure.unauthorized
-                }
-                do {
-                    return try await executeHTTP(
-                        path: path, method: method, query: query, body: body,
-                        authenticated: true, accept: accept, captureCookies: captureCookies, timeout: timeout, headers: headers
-                    )
-                } catch Failure.signInRequired {
-                    isRefused = true
-                    Self.authLogger.warning("401 persisted after maximum 2 retries; sign-in required")
-                    throw Failure.unauthorized
-                }
-            }
-        }
+        return try await executeHTTP(path: path, method: method, query: query, body: body, authenticated: authenticated,
+                                     accept: accept, captureCookies: captureCookies, timeout: timeout, headers: headers)
     }
 
     private func reloadAbsorbedCookies() -> Bool {
@@ -1269,7 +1308,10 @@ public actor BackendClient {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONEncoder().encode(body)
         }
+        let sentAt = tokenRereads
+        let sentCookieGen = cookieUpdates
         if authenticated {
+            if isRefused { throw Refusal.latched }
             switch credential {
             case .sessionToken(let token):
                 request.setValue(token, forHTTPHeaderField: "X-Hermes-Session-Token")
@@ -1298,10 +1340,17 @@ public actor BackendClient {
 
         switch http.statusCode {
         case 200..<300:
+            // Only a call sent with the token the last re-read found vouches for it.
+            if authenticated, sentAt == tokenRereads { rereadAwaitsSuccess = false }
             return (data, http)
         case 401:
             if path == "auth/password-login" { throw Failure.invalidCredentials }
-            throw Failure.unauthorized
+            guard authenticated else { throw Failure.signInRequired }
+            let cookiesChanged = cookieUpdates != sentCookieGen
+            // After `absorbCookies`, whose cleared cookies would otherwise lift the stop at once.
+            // A 401 that rotated cookies or used a token since read again does not stop newer calls.
+            if !cookiesChanged, sentAt == tokenRereads { isRefused = true }
+            throw Refusal.answered(sentAt: sentAt, cookiesChanged: cookiesChanged)
         case 429:
             throw Failure.rateLimited
         default:
@@ -1311,25 +1360,23 @@ public actor BackendClient {
         }
     }
 
-    /// Keeps the session cookies current: the gate refreshes the access cookie in place.
+    /// Keeps the session cookies current: the gate refreshes them in place, and a sign-in
+    /// (`force`) replaces the saved set with the one it started.
     private func absorbCookies(from response: HTTPURLResponse, force: Bool) {
-        guard let url = response.url else { return }
+        var saved: [String: String] = [:]
+        if case .cookies(let existing)? = credential { saved = existing } else if !force { return }
+        guard let cookies = BackendSessionCookie.updated(saved, with: Self.cookies(in: response), signingIn: force) else { return }
+        let next: BackendCredential = .cookies(cookies)
+        if next != credential { cookieUpdates += 1 }
+        updateCredential(next)
+    }
+
+    private static func cookies(in response: HTTPURLResponse) -> [HTTPCookie] {
+        guard let url = response.url else { return [] }
         let headers = response.allHeaderFields.reduce(into: [String: String]()) { result, pair in
             if let key = pair.key as? String, let value = pair.value as? String { result[key] = value }
         }
-        let fresh = HTTPCookie.cookies(withResponseHeaderFields: headers, for: url)
-            .filter { $0.name.contains("hermes_session_") }
-        guard !fresh.isEmpty else { return }
-        var cookies: [String: String] = [:]
-        if case .cookies(let existing)? = credential { cookies = existing } else if !force { return }
-        for cookie in fresh {
-            if cookie.value.isEmpty || (cookie.expiresDate.map { $0 < .now } ?? false) {
-                cookies[cookie.name] = nil
-            } else {
-                cookies[cookie.name] = cookie.value
-            }
-        }
-        updateCredential(.cookies(cookies))
+        return HTTPCookie.cookies(withResponseHeaderFields: headers, for: url)
     }
 
     private func updateCredential(_ new: BackendCredential) {
