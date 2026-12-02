@@ -153,6 +153,10 @@ CRON = {}          # profile -> {job_id: job}
 PENDING = {}       # srq id -> {"event": Event, "result": dict | None, "sid": str}
 CURRENT = threading.local()  # .peer: the socket whose request a METHODS handler is answering
 CLIENTS = set()    # connected WebSocket peers
+LIVE_WORK_SEED = {}  # profile -> {stored_session_id: {"subagents": int, "background": int}}
+LIVE_WORK_STATE = {"enabled": False, "finish_after": 0.0, "started": 0.0, "cleared": False}
+MOCK_HELPERS = []    # helpers.py module when --gateway-port is active
+MOCK_PROCESSES = []  # processes.py module
 DROP = {"settle": 0, "refuse_until": 0.0}  # /api/mock/drop-sockets: resumes answered 4009, sockets refused
 HISTORY_DOWN = {"until": 0.0, "status": 502}  # /api/mock/history-down: stored chats' messages refused meanwhile
 TICKETS = {}       # ws ticket -> expiry
@@ -2876,6 +2880,106 @@ class RPCError(Exception):
         self.data = data  # e.g. {"reason": "NEEDS_NOUS_AUTH"} on connector errors
 
 
+def _live_work_default_seed():
+    """Default-profile seed for `--live-work`: 2 helper-only chats, 1 background-process chat,
+    1 mixed chat; all other chats have 0."""
+    return {
+        "api_1760_welcome": {"subagents": 2, "background": 0},
+        "api_1760_long": {"subagents": 3, "background": 0},
+        "tg_88213": {"subagents": 0, "background": 1},
+        "cli_release_prep": {"subagents": 2, "background": 1},
+    }
+
+
+def _schedule_live_work_finish(finish_after, started):
+    if finish_after <= 0:
+        return
+
+    def _finish():
+        time.sleep(finish_after)
+        with LOCK:
+            if LIVE_WORK_STATE["started"] == started and not LIVE_WORK_STATE["cleared"]:
+                LIVE_WORK_STATE["cleared"] = True
+
+    threading.Thread(target=_finish, daemon=True).start()
+
+
+def seed_live_work(finish_after=0.0):
+    started = time.time()
+    with LOCK:
+        LIVE_WORK_SEED.clear()
+        LIVE_WORK_SEED["default"] = _live_work_default_seed()
+        LIVE_WORK_STATE.update(enabled=True, finish_after=max(0.0, float(finish_after or 0.0)),
+                               started=started, cleared=False)
+    _schedule_live_work_finish(LIVE_WORK_STATE["finish_after"], started)
+
+
+def _profile_session_ids(profile):
+    """Stored session ids belonging to `profile`, mirroring `methods_subagents._stored_owner`."""
+    ids = set()
+    with LOCK:
+        for sid, row in STORED.items():
+            if row.get("profile") == profile:
+                ids.add(sid)
+        ids.update(LIVE_WORK_SEED.get(profile, {}).keys())
+    if profile == "default" and GATEWAY:
+        gateway = GATEWAY[0]
+        with gateway.LOCK:
+            ids.update(gateway.SESSIONS.keys())
+    return ids
+
+
+def method_subagent_roster(params):
+    """`subagent.roster` (tui_gateway/methods_subagents.py): per-conversation counts of live
+    top-level helpers and running background processes scoped to one profile."""
+    params = params or {}
+    profile = str(params.get("profile") or "").strip() or "default"
+    if profile not in PROFILES:
+        raise RPCError(4064, f"Profile '{profile}' does not exist.")
+    allowed = _profile_session_ids(profile)
+    counts = {}
+
+    def bump(sid, kind, amount=1):
+        if not sid or amount <= 0 or sid not in allowed:
+            return
+        entry = counts.setdefault(sid, {"subagents": 0, "background": 0})
+        entry[kind] += amount
+
+    now = time.time()
+    with LOCK:
+        finish_after = LIVE_WORK_STATE["finish_after"]
+        expired = LIVE_WORK_STATE["cleared"] or (finish_after > 0 and now - LIVE_WORK_STATE["started"] >= finish_after)
+        if expired and not LIVE_WORK_STATE["cleared"]:
+            LIVE_WORK_STATE["cleared"] = True
+        seeded = {} if expired else {sid: dict(c) for sid, c in LIVE_WORK_SEED.get(profile, {}).items()}
+    for sid, c in seeded.items():
+        bump(sid, "subagents", int(c.get("subagents") or 0))
+        bump(sid, "background", int(c.get("background") or 0))
+
+    if MOCK_HELPERS:
+        mod = MOCK_HELPERS[0]
+        with mod.LOCK:
+            live_helpers = [h["stored"] for h in mod.HELPERS.values()
+                            if h.get("status") == "running" and not h.get("depth")]
+        for sid in live_helpers:
+            bump(sid, "subagents", 1)
+
+    if MOCK_PROCESSES:
+        mod = MOCK_PROCESSES[0]
+        with mod.LOCK:
+            live_procs = [p["stored"] for p in mod.PROCS.values() if p.get("running")]
+        for sid in live_procs:
+            bump(sid, "background", 1)
+
+    return {
+        "sessions": [
+            {"session_id": sid, "subagents": c["subagents"], "background": c["background"]}
+            for sid, c in counts.items()
+            if c["subagents"] > 0 or c["background"] > 0
+        ]
+    }
+
+
 METHODS = {
     "profiles.list": method_profiles_list,
     "profiles.get_asset": method_profiles_get_asset,
@@ -2897,6 +3001,7 @@ METHODS = {
     "pdf.attach": method_pdf_attach,
     "session.redirect": method_session_redirect,
     "session.steer": method_session_steer,
+    "subagent.roster": method_subagent_roster,
     "config.get": method_config_get,
     "cron.manage": method_cron_manage,
     "gateway.ping": lambda params: {"pong": True},
@@ -4083,6 +4188,31 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/mock/held-notice":
             # Mock-only: Hermes's own turn in a held Bot Chat, refused once taken.
             return self.send_json(200, {"ok": True, "clients": held_notice(body.get("profile") or "researcher")})
+        if url.path == "/api/mock/live-work":
+            # Mock-only: inspect, clear, reset or override `subagent.roster` seed entries.
+            if body.get("clear"):
+                with LOCK:
+                    LIVE_WORK_STATE["cleared"] = True
+                return self.send_json(200, {"ok": True, "cleared": True})
+            if body.get("reset"):
+                seed_live_work(finish_after=float(body.get("finish_after") or 0.0))
+                return self.send_json(200, {"ok": True, "cleared": False, "finish_after": LIVE_WORK_STATE["finish_after"]})
+            profile = str(body.get("profile") or "default").strip() or "default"
+            if profile not in PROFILES:
+                return self.send_json(404, {"detail": f"Profile '{profile}' does not exist."})
+            if isinstance(body.get("sessions"), dict):
+                started = time.time()
+                finish_after = max(0.0, float(body.get("finish_after") or 0.0))
+                with LOCK:
+                    LIVE_WORK_SEED[profile] = {
+                        str(sid): {"subagents": max(0, int((c or {}).get("subagents") or 0)),
+                                   "background": max(0, int((c or {}).get("background") or 0))}
+                        for sid, c in body["sessions"].items()
+                        if isinstance(c, dict)
+                    }
+                    LIVE_WORK_STATE.update(enabled=True, finish_after=finish_after, started=started, cleared=False)
+                _schedule_live_work_finish(finish_after, started)
+            return self.send_json(200, {"ok": True, "roster": method_subagent_roster({"profile": profile})})
         self.send_json(404, {"detail": "Not Found"})
 
     def pattern_route(self, method, path, query, body):
@@ -4288,6 +4418,12 @@ def main():
     parser.add_argument("--inbox-gtd", action="store_true",
                         help="the inbox's regions: settled chats, every source, and a deploy that works, then waits "
                              "for an approval, then finishes, on a 2-minute cycle: inbox.py")
+    parser.add_argument("--live-work", action="store_true",
+                        help="seed subagent.roster with 2 helper-only chats, 1 background-process chat, and 1 mixed "
+                             "chat (the rest at 0)")
+    parser.add_argument("--live-work-finish", type=float, default=0, metavar="SECONDS",
+                        help="with --live-work: clear the seeded live-work entries after SECONDS seconds so rows "
+                             "return to idle/done within one poll")
     parser.add_argument("--cross-profile", action="store_true",
                         help="every profile's chats in one list (/api/profiles/sessions): chats in other profiles, "
                              "one sharing its id with a gateway chat, read marks and project roots: inbox.py")
@@ -4430,6 +4566,7 @@ def main():
         helpers = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(helpers)
         helpers.install(globals(), gateway, chats)
+        MOCK_HELPERS.append(helpers)
         spec = importlib.util.spec_from_file_location("mock_connections", here / "connections.py")
         connections = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(connections)
@@ -4495,6 +4632,9 @@ def main():
     _processes = _util.module_from_spec(_spec)
     _spec.loader.exec_module(_processes)
     _processes.install(globals(), gateway if args.gateway_port else None, chats if args.gateway_port else None)
+    MOCK_PROCESSES.append(_processes)
+    if args.live_work:
+        seed_live_work(finish_after=args.live_work_finish)
     # Passwords (docs/web.md §3): the vault.* methods on the socket.
     _spec = _util.spec_from_file_location("mock_vault", _pathlib.Path(__file__).resolve().parent / "vault.py")
     _vault = _util.module_from_spec(_spec)
