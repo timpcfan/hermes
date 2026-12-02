@@ -656,8 +656,12 @@ struct ChatScreen: View {
                 }
                 Spacer(minLength: 0)
                 if showsChip {
-                    InflightChip(monitoring: app.monitoring) { showsInflight = true }
-                        .accessibilityIdentifier("chat.inflight")
+                    InflightChip(monitoring: app.monitoring) {
+                        // The click that opens the panel must not also dismiss it: it takes the
+                        // next runloop turn, after this click has been delivered.
+                        Task { @MainActor in showsInflight = true }
+                    }
+                    .accessibilityIdentifier("chat.inflight")
                         #if os(macOS)
                         // The Mac reads it by the button, not over the whole window.
                         .popover(isPresented: $showsInflight, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
