@@ -37,7 +37,7 @@ extension ActivityLine {
     /// doesn't say Done over a message that is still on its way.
     public var chatRowState: ChatRowState {
         switch self {
-        case .starting, .thinking, .writing, .tool, .helpers, .liveWork, .routine, .sending:
+        case .starting, .thinking, .writing, .tool, .helpers, .routine, .sending:
             .running
         case .waiting:
             .needsYou

@@ -11,8 +11,7 @@ struct ChatRowPresentationTests {
         let running: [ActivityLine] = [
             .starting, .thinking, .writing("hello"),
             .tool(symbol: "terminal", title: "Running a command", progress: nil),
-            .helpers(2), .liveWork(LiveWorkCounts(subagents: 2, processes: 1)),
-            .routine("Daily digest"), .sending(gateway: "studio"),
+            .helpers(2), .routine("Daily digest"), .sending(gateway: "studio"),
         ]
         for line in running {
             #expect(line.chatRowState == .running, "\(line)")
