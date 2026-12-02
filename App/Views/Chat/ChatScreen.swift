@@ -650,18 +650,23 @@ struct ChatScreen: View {
             && !conversation.inspector.isPresented
         let showsChip = InflightChip.shows(for: app.monitoring)
         if showsPill || showsChip {
-            HStack(spacing: 10) {
-                if showsPill {
-                    InspectorPill(inspector: conversation.inspector)
-                }
-                Spacer(minLength: 0)
-                if showsChip {
-                    InflightChip(monitoring: app.monitoring) {
-                        // The click that opens the panel must not also dismiss it: it takes the
-                        // next runloop turn, after this click has been delivered.
-                        Task { @MainActor in showsInflight = true }
+            // Its own glass container. Inside the composer's, this row sits within the
+            // container's merge distance of the composer, and the container draws the row's
+            // glyphs into the merged glass: both pills come out soft, their outlines sharp
+            // (measured on iOS 27 — the same capsules are crisp one container out).
+            GlassEffectContainer(spacing: 0) {
+                HStack(spacing: 10) {
+                    if showsPill {
+                        InspectorPill(inspector: conversation.inspector)
                     }
-                    .accessibilityIdentifier("chat.inflight")
+                    Spacer(minLength: 0)
+                    if showsChip {
+                        InflightChip(monitoring: app.monitoring) {
+                            // The click that opens the panel must not also dismiss it: it takes
+                            // the next runloop turn, after this click has been delivered.
+                            Task { @MainActor in showsInflight = true }
+                        }
+                        .accessibilityIdentifier("chat.inflight")
                         #if os(macOS)
                         // The Mac reads it by the button, not over the whole window.
                         .popover(isPresented: $showsInflight, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
@@ -672,9 +677,10 @@ struct ChatScreen: View {
                             )
                         }
                         #endif
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
             .transition(ComposerView.rowAppears)
         }
     }
