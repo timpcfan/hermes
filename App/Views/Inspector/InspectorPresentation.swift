@@ -337,7 +337,10 @@ struct InspectorPillLabel: View {
         .foregroundStyle(Theme.primaryText)
         .padding(.horizontal, 12)
         .frame(height: 36)
-        .glassEffect(.regular.interactive(), in: Capsule())
+        // The glass goes behind the glyphs, not around them: on iOS 27 a glass effect on the
+        // view that holds the content draws that content into the glass pass, so the glyph and
+        // the title come out soft (the in-flight chip had the same fault).
+        .background { Capsule().glassEffect(.regular.interactive(), in: Capsule()) }
     }
 }
 

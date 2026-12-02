@@ -44,7 +44,11 @@ struct InflightChip: View {
             .fill(.regularMaterial)
             .overlay(Capsule().strokeBorder(.separator.opacity(0.45), lineWidth: 0.5))
         #else
-        Color.clear
+        // A shaped host, never `Color.clear`: a glass effect on a clear fill composites the
+        // chip's own glyphs into the glass pass, so the bolt and the count come out soft and
+        // nearly invisible (measured on iOS 27: 2–3/255 of contrast left, and the edges blurred
+        // to a sixth of their sharpness). A Capsule host draws the glass behind the glyphs.
+        Capsule()
             .glassEffect(.regular.interactive(), in: Capsule())
         #endif
     }
