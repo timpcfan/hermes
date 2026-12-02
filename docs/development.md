@@ -70,6 +70,9 @@ cd Packages/HermesKit && swift test
 # plus a round trip over a real WebSocket against the mock backend, started as Hermes Agent 0.23.4
 # (--hermes-version 0.23.4 --session-authority; without them approvalsAreSessionEvents fails):
 HERMES_MOCK_BACKEND=http://127.0.0.1:19119 swift test --filter BackendIntegrationTests
+# Bot Mode's password sign-in, against a backend started with --password pw (and --webapp-gateway):
+HERMES_MOCK_BACKEND=http://127.0.0.1:19119 HERMES_MOCK_BACKEND_PASSWORD=pw \
+  HERMES_MOCK_BACKEND_WEBAPP=0123456789abcdef swift test --filter BackendSignInIntegrationTests
 # how long a 50 KB reply takes to parse and tint as it streams, in release (about 80 s):
 HERMES_STREAMING_TIMING=1 swift test -c release -Xswiftc -enable-testing --filter StreamingTiming
 ```
@@ -401,6 +404,7 @@ an active worker and a routine that posts every couple of minutes):
 ```bash
 python3 Tools/mock-hermes/backend.py --port 19119            # ungated: Automatic sign-in
 python3 Tools/mock-hermes/backend.py --port 19119 --password pw   # gated: admin / pw
+python3 Tools/mock-hermes/backend.py --port 19119 --password pw --webapp-gateway 0123456789abcdef
 python3 Tools/mock-hermes/backend.py --port 19119 --auth-providers session-token
 python3 Tools/mock-hermes/backend.py --port 19119 --api-server-only
 ```
@@ -415,6 +419,16 @@ token in Edit Gateway, and count the log's `401` lines and `socket refused` line
 one or two, a stopped Bot Mode sends nothing until something changes. The same holds when the
 address stops being a backend mid-session: sign in to a `--password` backend, then restart it on
 the same port with `--api-server-only`, and the refused lines stop after the first one or two.
+
+`--webapp-gateway <id>` (with `--password`) signs in as a gateway's Webapp does from 0.23.0 on: the
+id is 16 lowercase hex characters, every sign-in cookie is named `<name>_<id>`
+(`hermes_session_at_<id>`, `_rt_`, `_provider_` and the `hermes_webapp_signin_<id>` binding), and
+`X-Forwarded-Proto: https` adds the `__Host-` prefix (`__Secure-` with `X-Forwarded-Prefix`). A
+request without the binding is refused 401 `signed_out`, without the access cookie `no_cookie`, in
+Hermes's JSON. The log names the cookies the app sends whenever they change, never their values.
+To see a new sign-in replace the old cookies, sign in to a `--password` backend, restart it on the
+same port with `--webapp-gateway`, sign in again, and the next `cookies sent:` line names only the
+suffixed cookies.
 
 and turn on **Bot Mode** for the gateway with `127.0.0.1:19119`, or add
 `HERMES_BOOTSTRAP_BACKEND=http://127.0.0.1:19119` to the Debug launch environment. "approve",
@@ -504,6 +518,13 @@ checks included (`health: "prompt"` keeps those quick), until the process gets a
 of CPU every `gap` seconds (5–30 by default), when everything waiting goes out at once. It is what
 Hermes did at load 500 on 2026-10-19, and how the app tells busy from offline
 ([connecting-and-voice.md](connecting-and-voice.md) §8); `{"seconds": 0}` ends it.
+`POST /api/mock/rotate-token` on the backend mock changes the session token in place, as a
+`hermes serve` restart does: the start page carries the new one and the old one gets 401
+(`{"token": "..."}` picks it). `{"blips": n}` refuses the next n signed-in calls that carry the
+right token, a passing hiccup, and `{"refuse": true}` refuses every token from then on, a
+backend that never takes the sign-in (`false` lifts it). Once the route is used, the mock logs
+each start page read and each refused call by path, never the token, so a refusal's cost can be
+counted ([setup.md](setup.md) §4.1).
 `--token-flush SECONDS` on either mock holds each chat-list read (`GET /api/sessions`) that long
 while any run is under way, as Hermes does while it writes a running reply's token counts
 (`flush_for_read`, up to 5 s): the person's own turns then slow the chat list, which must never
@@ -1125,23 +1146,28 @@ and does nothing), and `remove gateway <name>` removes a gateway as Remove in Se
 does once its alert is confirmed, without the alert; it removes only a gateway at 127.0.0.1,
 localhost or ::1 and logs a refusal for any other, so a drive can't remove a real gateway from the
 shared Hermes Dev preferences. `stopnotifications gateway <name>` does what Stop Notifications on
-that gateway's notification page does once confirmed, for the same local gateways only. Each step
-logs `HERMES_MAC_DRIVE` with the Settings window's title, so the page shown can be checked without a
-screenshot (`App/Support/MacDebugDriver.swift`), on standard output and in `-HERMES_MAC_DRIVE_LOG
-<file>` when it's given; `tabs` logs how many Settings tabs show, of how many, and `maintabs` which
-of the chats window's toolbar items show. Capture with
-`screencapture -x -o -l <window id>`. `-HERMES_SETTINGS_TABS_START <width>` starts the Settings
-tabs' width too narrow, to watch the toolbar check widen it. `-HERMES_LAUNCH_AGENTS_DIR <folder>`
-points Run at Full Priority (Setup → Priority) at a stand-in LaunchAgents folder and only logs its
-`launchctl` calls (`HERMES_LAUNCHCTL …`); the mock's `throttled-here` and `priority-here` states
-use `build/mock-launch-agents`. `-HERMES_GALLERY priority` shows the update's result for the
-connected gateway; `priority:update` updates Hermes first, and `priority:update:fix` then runs Run
-at Full Priority (docs/setup.md §4.17). With `priority-here`, `priority:update` shows the app
-putting the gateway back at full priority by itself, and `priority:restart` does the same after
-Plugins' Restart Gateway (the mock's plist in `build/mock-launch-agents` says Interactive again;
-pointed at another folder, it stays without). `-appearance light` or `dark` picks the gallery's
-look, `-HERMES_GALLERY_LOOK light+contrast` or `dark+contrast` adds Increase Contrast, and
-`+reducemotion` (`light+reducemotion`) Reduce Motion.
+that gateway's notification page does once confirmed, and `setup gateway <name>` what Set Up… on its
+row does (it clears the stop and checks again), for the same local gateways only. `checkagain
+gateway <name>` does what Check Again on such a row does and returns at once, so the `push` steps
+after it show the row checking, then its answer; it acts on local gateways only. `push` logs each
+gateway's notification state, whether its stop is kept, the badge's count and the Dock's label, and
+`look light|dark|system` sets the app's appearance for that run without touching the Appearance
+setting, so one run can show a page both ways. Each step (`App/Support/MacDebugDriver.swift`) logs
+`HERMES_MAC_DRIVE` with the Settings window's title, so the page shown can be checked without a
+screenshot, on standard output and in `-HERMES_MAC_DRIVE_LOG <file>` when it's given; `tabs` logs
+how many Settings tabs show, of how many, and `maintabs` which of the chats window's toolbar items
+show. Capture with `screencapture -x -o -l <window id>`. `-HERMES_SETTINGS_TABS_START <width>`
+starts the Settings tabs' width too narrow, to watch the toolbar check widen it.
+`-HERMES_LAUNCH_AGENTS_DIR <folder>` points Run at Full Priority (Setup → Priority) at a stand-in
+LaunchAgents folder and only logs its `launchctl` calls (`HERMES_LAUNCHCTL …`); the mock's
+`throttled-here` and `priority-here` states use `build/mock-launch-agents`. `-HERMES_GALLERY
+priority` shows the update's result for the connected gateway; `priority:update` updates Hermes
+first, and `priority:update:fix` then runs Run at Full Priority (docs/setup.md §4.17). With
+`priority-here`, `priority:update` shows the app putting the gateway back at full priority by
+itself, and `priority:restart` does the same after Plugins' Restart Gateway (the mock's plist in
+`build/mock-launch-agents` says Interactive again; pointed at another folder, it stays without).
+`-appearance light` or `dark` picks the gallery's look, `-HERMES_GALLERY_LOOK light+contrast` or
+`dark+contrast` adds Increase Contrast, and `+reducemotion` (`light+reducemotion`) Reduce Motion.
 
 A Mac window that isn't on screen (the screen locked, another Space, behind other windows) lays
 out differently: AppKit solves its split view's constraints from each column's minimum size, and a

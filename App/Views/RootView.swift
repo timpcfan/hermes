@@ -1,4 +1,5 @@
 import HermesKit
+import HermesPush
 import SwiftUI
 #if os(iOS)
 import UIKit
@@ -187,7 +188,7 @@ struct RootView: View {
             Text(app.storageError ?? "")
         }
         .onOpenURL { url in
-            if !ignoresBoardLink(url) { router.open(url) }
+            if !openChatLink(url), !ignoresBoardLink(url) { router.open(url) }
         }
         #if os(macOS)
         // Settings → Apps & Tools opens in the Settings window, with a plugin link's review there
@@ -340,6 +341,25 @@ struct RootView: View {
                 .presentationSizing(.page)
                 #endif
         }
+    }
+
+    /// `hermesapp://chat?gateway=<id>&session=<id>` (a Live Activity's tap, `docs/notifications.md`
+    /// §4): opens that chat on that gateway, a Bot's own chat as its Bot Chat. Any app can send it,
+    /// so it only shows a chat the app knows; an unknown gateway or chat lands on the chat list.
+    private func openChatLink(_ url: URL) -> Bool {
+        guard let link = ChatLink(url: url, acceptedSchemes: PairingLink.acceptedSchemes) else { return false }
+        guard app.workspaces[link.gateway] != nil else {
+            windowWorkspace?.showChatList()
+            return true
+        }
+        app.select(link.gateway, in: router.windowID)
+        guard let workspace = windowWorkspace else { return true }
+        #if HERMES_PUSH
+        PushCenter.shared.show(link, in: workspace)
+        #else
+        workspace.showChatList()
+        #endif
+        return true
     }
 
     /// `hermesapp://board/…` (a card's Copy Link or push): this build has no Board screen
@@ -942,6 +962,17 @@ struct MainView: View {
         // to the list.
         .onChange(of: workspace.navigation.pops) {
             compactColumn = .sidebar
+        }
+        // A link asked for the chat list (`docs/notifications.md` §4): a sidebar put away comes
+        // out, as its button would bring it, and what was open stays beside it.
+        .onChange(of: workspace.chatListRequests) {
+            #if os(macOS)
+            if router?.layout.showsSidebar == false { router?.toggleSidebar() }
+            #else
+            if horizontalSizeClass != .compact, columnVisibility == .detailOnly {
+                withAnimation(Theme.snappy) { columnVisibility = .all }
+            }
+            #endif
         }
         #if os(iOS)
         // Back on the list (iPhone), the chat under it isn't open: its replies count as unread.

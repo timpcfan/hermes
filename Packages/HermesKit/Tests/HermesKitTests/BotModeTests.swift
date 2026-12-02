@@ -757,25 +757,25 @@ struct BackendCheckServerTests {
         await #expect(throws: BackendClient.Failure.signInRequired) { try await client.recentSessions(profile: nil) }
         #expect(await client.isRefused)
         let afterFirst = asked()
-        // One initial attempt + one bounded Stage-1 cookie refresh retry before marking refused.
-        #expect(afterFirst == 2)
+        // Stops at the first refusal when no rotated cookies were absorbed.
+        #expect(afterFirst == 1)
         for _ in 0..<3 {
             await #expect(throws: BackendClient.Failure.signInRequired) { try await client.recentSessions(profile: nil) }
         }
         #expect(asked() == afterFirst)
 
-        // Check Again lets one more logical attempt through.
+        // Check Again lets one more attempt through.
         await client.allowRequests()
         _ = try? await client.recentSessions(profile: nil)
         let afterAllow = asked()
-        #expect(afterAllow == afterFirst + 2)
+        #expect(afterAllow == afterFirst + 1)
 
         // So does a new sign-in.
         await client.useSessionToken("another")
         #expect(await !client.isRefused)
         _ = try? await client.recentSessions(profile: nil)
         let afterNewToken = asked()
-        #expect(afterNewToken == afterAllow + 2)
+        #expect(afterNewToken == afterAllow + 1)
 
         // A wrong address holds requests back the same way.
         await client.refuse()
