@@ -13,6 +13,13 @@ struct ChatRowReading {
 
     var line: ActivityLine? { workspace.activity.line(for: key) }
 
+    /// Running helpers and/or background processes for this chat (`subagent.roster` merged with
+    /// attached events), isolated to this row's `Slot` (`docs/inbox.md` §2, §10).
+    var liveWork: LiveWorkCounts? {
+        guard let counts = workspace.activity.liveWork(for: key), !counts.isEmpty else { return nil }
+        return counts
+    }
+
     var isWaiting: Bool { workspace.waitingChat(forKey: key) != nil }
 
     var state: ChatRowState {
@@ -79,7 +86,53 @@ struct ChatRowReading {
             parts.append(String(localized: "failed"))
             parts.append(reason)
         }
+        if let liveWork {
+            if liveWork.subagents > 0 {
+                parts.append(liveWork.subagents == 1
+                    ? String(localized: "1 helper")
+                    : String(localized: "\(liveWork.subagents) helpers"))
+            }
+            if liveWork.processes > 0 {
+                parts.append(liveWork.processes == 1
+                    ? String(localized: "1 background process")
+                    : String(localized: "\(liveWork.processes) background processes"))
+            }
+        }
         return parts.joined(separator: ", ")
+    }
+}
+
+/// Running helpers (`person.2`) and background processes (`apple.terminal`) at a chat row's
+/// trailing end (`docs/inbox.md` §2, §10): working blue, monospaced digits, fixed width so a long
+/// model name beside it truncates first. Renders nothing when both counts are zero.
+struct LiveWorkChip: View {
+    let counts: LiveWorkCounts
+    var font: Font = .footnote
+
+    var body: some View {
+        if !counts.isEmpty {
+            HStack(spacing: 6) {
+                if counts.subagents > 0 {
+                    badge(symbol: "person.2", count: counts.subagents)
+                }
+                if counts.processes > 0 {
+                    badge(symbol: "apple.terminal", count: counts.processes)
+                }
+            }
+            .font(font)
+            .foregroundStyle(Theme.working)
+            .fixedSize()
+            .accessibilityHidden(true)
+        }
+    }
+
+    private func badge(symbol: String, count: Int) -> some View {
+        HStack(spacing: 3) {
+            Image(systemName: symbol)
+                .imageScale(.small)
+            Text("\(count)")
+                .monospacedDigit()
+        }
     }
 }
 
