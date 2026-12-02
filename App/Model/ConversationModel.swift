@@ -849,6 +849,12 @@ final class ConversationModel: Identifiable {
         helperStore = store
         return store
     }
+    /// The helper store only when already created, so idle rows never allocate one.
+    var helpersIfLoaded: HelperStore? { helperStore }
+
+    func helpersChanged() {
+        workspace?.activity.helpersChanged()
+    }
 
     // MARK: Search (docs/search.md)
 

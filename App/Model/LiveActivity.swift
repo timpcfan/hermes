@@ -60,6 +60,15 @@ final class LiveActivity {
     @ObservationIgnored private var lineRefresh: Task<Void, Never>?
     @ObservationIgnored private var pollSoon: Task<Void, Never>?
     @ObservationIgnored private var lastListRefresh = Date.distantPast
+    /// App-wide `subagent.roster` snapshot bucketed per profile, merged with attached events.
+    @ObservationIgnored private var liveWorkRoster = LiveWorkRoster()
+    @ObservationIgnored private var lastRosterPoll = Date.distantPast
+    @ObservationIgnored private var rosterBackoff = LiveWorkRoster.Backoff()
+    @ObservationIgnored private var skippedRosterProfiles: Set<String> = []
+    @ObservationIgnored private var rosterUnsupported = false
+    @ObservationIgnored private var isPollingRoster = false
+    @ObservationIgnored private var rosterGeneration = 0
+    @ObservationIgnored private var rosterTask: Task<Void, Never>?
     #if os(macOS)
     @ObservationIgnored private var activationObserver: (any NSObjectProtocol)?
     #endif
@@ -71,8 +80,7 @@ final class LiveActivity {
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.pollTask != nil else { return }
-                self.startPolling()
+                self?.appBecameActive()
             }
         }
         #endif
@@ -147,7 +155,79 @@ final class LiveActivity {
             try? await Task.sleep(for: .seconds(0.5))
             guard let self, !Task.isCancelled else { return }
             self.pollSoon = nil
-            await self.poll()
+            await self.poll(forceRoster: true)
+        }
+    }
+
+    /// Bot Mode socket opened or reconnected: drop unverified buckets and read `subagent.roster`
+    /// once on the fresh connection.
+    func rosterConnected() {
+        rosterGeneration &+= 1
+        rosterTask?.cancel()
+        rosterTask = nil
+        isPollingRoster = false
+        rosterUnsupported = false
+        rosterBackoff.reset()
+        skippedRosterProfiles.removeAll()
+        lastRosterPoll = .distantPast
+        if liveWorkRoster.hasLiveWork || !liveWorkRoster.buckets.isEmpty {
+            liveWorkRoster.clearAll()
+            refresh()
+        }
+        triggerRosterPoll()
+    }
+
+    /// Bot Mode socket closed: stop any in-flight read and clear unverified roster counts.
+    func rosterDisconnected() {
+        rosterGeneration &+= 1
+        rosterTask?.cancel()
+        rosterTask = nil
+        isPollingRoster = false
+        rosterUnsupported = false
+        rosterBackoff.reset()
+        skippedRosterProfiles.removeAll()
+        lastRosterPoll = .distantPast
+        if liveWorkRoster.hasLiveWork || !liveWorkRoster.buckets.isEmpty {
+            liveWorkRoster.clearAll()
+            refresh()
+        }
+    }
+
+    /// App returned to the foreground: refresh active sessions and `subagent.roster` now.
+    func appBecameActive() {
+        lastRosterPoll = .distantPast
+        if pollTask != nil {
+            startPolling()
+        } else if workspace?.roster?.isConnected == true {
+            triggerRosterPoll()
+        }
+    }
+
+    /// The chat list changed: apply cached roster counts to newly loaded rows and fetch any profile
+    /// that just appeared in the list.
+    func sessionsListUpdated() {
+        if liveWorkRoster.hasLiveWork {
+            refresh()
+        }
+        guard let workspace, workspace.roster?.isConnected == true, !rosterUnsupported else { return }
+        let home = homeProfile(in: workspace)
+        let profiles = rosterProfiles(in: workspace, home: home)
+        if profiles.contains(where: { liveWorkRoster.bucket(for: $0) == nil && !skippedRosterProfiles.contains($0) }) {
+            triggerRosterPoll()
+        }
+    }
+
+    /// An attached conversation's helper store published a change (e.g. background helpers started
+    /// or finished after the main turn ended).
+    func helpersChanged() {
+        refresh()
+    }
+
+    private func triggerRosterPoll() {
+        guard workspace?.roster?.isConnected == true, !rosterUnsupported else { return }
+        rosterTask?.cancel()
+        rosterTask = Task { [weak self] in
+            await self?.pollRosterIfNeeded(force: true)
         }
     }
 
@@ -156,40 +236,130 @@ final class LiveActivity {
         tickTask?.cancel()
         pollSoon?.cancel()
         lineRefresh?.cancel()
+        rosterTask?.cancel()
         pollTask = nil
         tickTask = nil
         pollSoon = nil
         lineRefresh = nil
+        rosterTask = nil
+        rosterGeneration &+= 1
+        isPollingRoster = false
         #if os(macOS)
         if let activationObserver { NotificationCenter.default.removeObserver(activationObserver) }
         activationObserver = nil
         #endif
     }
 
-    private func poll() async {
+    private func poll(forceRoster: Bool = false) async {
         guard let workspace else { return }
         if workspace.projects?.client != nil, workspace.roster?.isConnected == true {
-            guard let active = await workspace.projects.activeSessions() else { return }
-            var seen: Set<String> = []
-            var next: [String: ActivityLine] = [:]
-            for row in active {
-                let key = workspace.unreadKey(forStoredSession: row.sessionKey)
-                seen.insert(key)
-                var tracker = trackers[key] ?? ActivityTracker()
-                tracker.update(status: row.status, preview: row.preview)
-                trackers[key] = tracker
-                if let line = tracker.line { next[key] = line }
+            if let active = await workspace.projects.activeSessions() {
+                var seen: Set<String> = []
+                var next: [String: ActivityLine] = [:]
+                for row in active {
+                    let key = workspace.unreadKey(forStoredSession: row.sessionKey)
+                    seen.insert(key)
+                    var tracker = trackers[key] ?? ActivityTracker()
+                    tracker.update(status: row.status, preview: row.preview)
+                    trackers[key] = tracker
+                    if let line = tracker.line { next[key] = line }
+                }
+                trackers = trackers.filter { seen.contains($0.key) }
+                if next != remote {
+                    remote = next
+                    refresh()
+                }
             }
-            trackers = trackers.filter { seen.contains($0.key) }
-            if next != remote {
-                remote = next
-                refresh()
-            }
+            await pollRosterIfNeeded(force: forceRoster)
         } else if visibleLists > 0, Date.now.timeIntervalSince(lastListRefresh) >= 15 {
             // No change events without Bot Mode: the list itself, now and then.
             lastListRefresh = .now
             await workspace.refreshSessions()
         }
+    }
+
+    /// Reads `subagent.roster` once per profile present in the chat list over the shared Bot Mode
+    /// socket: every 10 s while visible, 30 s while Mac is in the background, or immediately on
+    /// connect / foreground / `sessions.changed` / a new profile appearing. Zero requests without
+    /// a connected Bot Mode socket.
+    private func pollRosterIfNeeded(force: Bool) async {
+        guard let workspace, let roster = workspace.roster, roster.isConnected else { return }
+        guard !rosterUnsupported, !isPollingRoster else { return }
+        let now = Date.now
+        guard rosterBackoff.isAllowed(at: now) else { return }
+        let home = homeProfile(in: workspace)
+        let profiles = rosterProfiles(in: workspace, home: home)
+        guard !profiles.isEmpty else { return }
+        let interval: TimeInterval = AppPresence.isInBack ? 30 : 10
+        let hasMissing = profiles.contains { liveWorkRoster.bucket(for: $0) == nil && !skippedRosterProfiles.contains($0) }
+        guard force || hasMissing || now.timeIntervalSince(lastRosterPoll) >= interval - 0.5 else { return }
+
+        isPollingRoster = true
+        defer { isPollingRoster = false }
+        let generation = rosterGeneration
+        lastRosterPoll = now
+        let client = HelpersClient { method, params in
+            try await roster.request(method, params, timeout: .seconds(10))
+        }
+        var nextRoster = liveWorkRoster
+        var anySuccess = false
+        var hitTransientFailure = false
+
+        for profile in profiles {
+            guard !Task.isCancelled, generation == rosterGeneration, workspace.roster?.isConnected == true else { return }
+            let sentAt = Date.now
+            do {
+                let counts = try await client.roster(profile: profile)
+                guard !Task.isCancelled, generation == rosterGeneration else { return }
+                skippedRosterProfiles.remove(profile)
+                nextRoster.set(profile: profile, at: sentAt, sessions: counts)
+                anySuccess = true
+            } catch let error as GatewayRPCError where error.isMethodNotFound {
+                guard generation == rosterGeneration else { return }
+                rosterUnsupported = true
+                if !liveWorkRoster.buckets.isEmpty {
+                    liveWorkRoster.clearAll()
+                    refresh()
+                }
+                return
+            } catch let error as GatewayRPCError where error.isProfileNotFound {
+                // 4064: profile doesn't exist on this backend — skip it for this round.
+                skippedRosterProfiles.insert(profile)
+                nextRoster.clear(profile: profile)
+                continue
+            } catch {
+                guard generation == rosterGeneration else { return }
+                nextRoster.clear(profile: profile)
+                rosterBackoff.recordFailure(at: .now)
+                hitTransientFailure = true
+                break
+            }
+        }
+
+        guard !Task.isCancelled, generation == rosterGeneration else { return }
+        if anySuccess, !hitTransientFailure { rosterBackoff.recordSuccess() }
+        let kept = Set(profiles)
+        skippedRosterProfiles.formIntersection(kept)
+        nextRoster.prune(keeping: kept)
+        if nextRoster != liveWorkRoster {
+            liveWorkRoster = nextRoster
+            refresh()
+        }
+    }
+
+    private func homeProfile(in workspace: BotWorkspace) -> String {
+        workspace.bot.profileName
+            ?? workspace.allSessions.first(where: { ($0.keyProfile ?? "").isEmpty })?.profile
+            ?? workspace.roster?.profiles.first(where: \.isDefault)?.name
+            ?? "default"
+    }
+
+    private func rosterProfiles(in workspace: BotWorkspace, home: String) -> [String] {
+        let extra = Set(workspace.allSessions.compactMap(\.keyProfile).filter { !$0.isEmpty && $0 != home })
+        let includesHome = workspace.allSessions.isEmpty || workspace.allSessions.contains { ($0.keyProfile ?? "").isEmpty }
+        var targets: [String] = includesHome ? [home] : []
+        targets.append(contentsOf: extra.sorted())
+        return targets
     }
 
     // MARK: Attached chats
@@ -270,9 +440,8 @@ final class LiveActivity {
         guard let workspace else { return false }
         var next = remote
         var busy = false
-        for (key, message) in failures where next[key] == nil {
-            next[key] = .failed(message)
-        }
+        let home = homeProfile(in: workspace)
+        let sessionsByKey = workspace.sessionsByKey
         let attached = workspace.attachedConversations
         let attachedKeys = Set(attached.map(\.0))
         lastLineVersions = lastLineVersions.filter { attachedKeys.contains($0.key) }
@@ -288,10 +457,32 @@ final class LiveActivity {
             if let line = Self.line(for: conversation) {
                 next[key] = line
                 if conversation.isWorking { busy = true }
-            } else if remote[key] != nil, !conversation.isWorking, conversation.loadState == .loaded {
-                // Here it finished; the gateway's list may lag behind by a poll.
-                next[key] = nil
+            } else {
+                if remote[key] != nil, !conversation.isWorking, conversation.loadState == .loaded {
+                    // Here it finished; the gateway's list may lag behind by a poll.
+                    next[key] = nil
+                }
+                if next[key] == nil {
+                    let snapshot = liveWorkRoster.read(forKey: key, sessionsByKey: sessionsByKey, homeProfile: home)
+                    let counts = LiveWorkRoster.merge(
+                        eventSubagents: conversation.helpersIfLoaded?.liveWorkEventState,
+                        roster: snapshot
+                    )
+                    if !counts.isEmpty { next[key] = .liveWork(counts) }
+                }
             }
+        }
+        // Unattached rows with helpers or background processes still running (`subagent.roster`).
+        if liveWorkRoster.hasLiveWork {
+            for session in workspace.allSessions {
+                let key = session.stableID
+                guard !attachedKeys.contains(key), next[key] == nil else { continue }
+                let counts = liveWorkRoster.counts(for: session, homeProfile: home)
+                if !counts.isEmpty { next[key] = .liveWork(counts) }
+            }
+        }
+        for (key, message) in failures where next[key] == nil {
+            next[key] = .failed(message)
         }
         // A Bot answering another Bot in Hermes's one-shot process: no events, no `active_list`
         // row, only its stored rows (`ElsewhereTurn`). Its call when one is open, else thinking.
@@ -335,8 +526,8 @@ final class LiveActivity {
             let descriptor = ToolDescriptor.describe(tool.name)
             return .tool(symbol: descriptor.symbol, title: toolTitle(descriptor, preview: tool.preview), progress: progress)
         }
-        let helpers = conversation.helpers.tracker.orderedTeams.reduce(0) { $0 + $1.runningCount }
-        if helpers > 0 { return .helpers(helpers) }
+        let helpers = conversation.helpersIfLoaded?.tracker.orderedTeams.reduce(0) { $0 + $1.runningCount } ?? 0
+        if helpers > 0 { return .liveWork(LiveWorkCounts(subagents: helpers, processes: 0)) }
         let words = live.pendingText.isEmpty ? live.turn.answer : live.pendingText
         if !words.isEmpty { return .writing(ActivityLine.writingTail(words)) }
         return .thinking

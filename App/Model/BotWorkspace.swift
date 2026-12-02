@@ -69,6 +69,7 @@ final class BotWorkspace: Identifiable {
             sessionsByKey = Dictionary(allSessions.map { ($0.stableID, $0) }, uniquingKeysWith: { first, _ in first })
             sessionsRevision &+= 1
             unread.update()
+            activity.sessionsListUpdated()
             keepSessions()
         }
     }
@@ -96,7 +97,7 @@ final class BotWorkspace: Identifiable {
     }
     /// `allSessions` by stable key: rows ask for theirs as they draw, and a walk through a few
     /// hundred chats per row added up.
-    @ObservationIgnored private var sessionsByKey: [String: HermesSession] = [:]
+    @ObservationIgnored private(set) var sessionsByKey: [String: HermesSession] = [:]
     /// What's new in this gateway's chats and Bots (`docs/inbox.md` §1).
     let unread: UnreadStore
     /// What they're doing right now (`docs/inbox.md` §2).
@@ -2678,6 +2679,7 @@ final class BotWorkspace: Identifiable {
     func didBecomeActive() {
         keepConnected()
         roster?.didBecomeActive()
+        activity.appBecameActive()
         for conversation in conversations.values {
             conversation.resumeIfNeeded()
         }
