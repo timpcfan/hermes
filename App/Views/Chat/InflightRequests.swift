@@ -36,21 +36,16 @@ struct InflightChip: View {
         .accessibilityHint(Text("Shows the requests in flight"))
     }
 
-    /// The Mac's interactive glass swallows some clicks and never shows a press: a plain
-    /// material capsule there answers every click and follows the pointer instead.
-    @ViewBuilder private var chipBackground: some View {
-        #if os(macOS)
+    /// A material capsule, not glass. The row it sits in lives inside the composer's
+    /// `GlassEffectContainer`, one merge distance away from it, and the container draws a glass
+    /// chip's own glyphs into the merged glass: the bolt and the count came out soft and nearly
+    /// invisible (measured on iOS 27 — a material capsule renders the same pixels as no backdrop
+    /// at all, while glass loses four fifths of the text's pixels to the dimming). The Mac also
+    /// needs it: its interactive glass swallows clicks and never shows a press.
+    private var chipBackground: some View {
         Capsule()
             .fill(.regularMaterial)
             .overlay(Capsule().strokeBorder(.separator.opacity(0.45), lineWidth: 0.5))
-        #else
-        // A shaped host, never `Color.clear`: a glass effect on a clear fill composites the
-        // chip's own glyphs into the glass pass, so the bolt and the count come out soft and
-        // nearly invisible (measured on iOS 27: 2–3/255 of contrast left, and the edges blurred
-        // to a sixth of their sharpness). A Capsule host draws the glass behind the glyphs.
-        Capsule()
-            .glassEffect(.regular.interactive(), in: Capsule())
-        #endif
     }
 
     /// Nil: the monitor hasn't reported yet; the count reads “—” rather than a made-up zero.
