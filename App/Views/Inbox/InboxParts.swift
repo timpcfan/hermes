@@ -164,6 +164,7 @@ extension ActivityLine {
         case .tool(_, let title, let progress?): String(localized: "\(title) · \(progress.done) of \(progress.total)")
         case .tool(_, let title, nil): title
         case .helpers(let count): count == 1 ? String(localized: "1 helper working") : String(localized: "\(count) helpers working")
+        case .liveWork(let counts): Self.liveWorkText(counts)
         case .waiting(.approval): String(localized: "Waiting for your approval")
         case .waiting(.question): String(localized: "Has a question")
         case .waiting(.key): String(localized: "Needs a key")
@@ -179,7 +180,7 @@ extension ActivityLine {
         case .starting, .thinking, .routine: String(localized: "Hermes is thinking")
         case .writing: String(localized: "Hermes is writing")
         case .tool(_, let title, _): String(localized: "Hermes: \(title)")
-        case .helpers: text
+        case .helpers, .liveWork: text
         case .waiting(.approval): String(localized: "waiting for your approval")
         case .waiting(.question): String(localized: "has a question")
         case .waiting(.key): String(localized: "needs a key")
@@ -191,6 +192,7 @@ extension ActivityLine {
         switch self {
         case .tool(let symbol, _, _): symbol
         case .helpers: "person.2"
+        case .liveWork(let counts): counts.subagents > 0 ? "person.2" : "apple.terminal"
         case .waiting: "hand.raised.fill"
         case .failed: "exclamationmark.triangle.fill"
         case .sending: "clock"
@@ -209,6 +211,21 @@ extension ActivityLine {
     var needsYou: Bool {
         if case .waiting = self { return true }
         return false
+    }
+
+    private static func liveWorkText(_ counts: LiveWorkCounts) -> String {
+        var parts: [String] = []
+        if counts.subagents > 0 {
+            parts.append(counts.subagents == 1
+                ? String(localized: "1 helper working")
+                : String(localized: "\(counts.subagents) helpers working"))
+        }
+        if counts.processes > 0 {
+            parts.append(counts.processes == 1
+                ? String(localized: "1 background process")
+                : String(localized: "\(counts.processes) background processes"))
+        }
+        return parts.isEmpty ? String(localized: "Working…") : parts.joined(separator: " · ")
     }
 }
 

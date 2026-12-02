@@ -558,6 +558,7 @@ final class BotRoster {
             LaunchTrace.mark("Bot Mode socket open")
             // Even when `state` didn't change (a reconnect from online): what waits goes now.
             resumeConnectedWaiters()
+            workspace?.activity.rosterConnected()
             // Once per backend run: a restart (a new replay epoch) may be a new version.
             let epoch = await socket.replayEpoch
             if version == nil || epoch != versionEpoch { readVersion(generation: generation, epoch: epoch) }
@@ -925,6 +926,7 @@ final class BotRoster {
         #endif
         workspace?.projects.disconnected()
         workspace?.unread.disconnected()
+        workspace?.activity.rosterDisconnected()
         verificationGeneration += 1
         verification?.cancel()
         verification = nil
@@ -1226,6 +1228,7 @@ final class BotRoster {
         isReplacingSocket = false
         workspace?.projects.disconnected()
         workspace?.unread.disconnected()
+        workspace?.activity.rosterDisconnected()
         pumpTask?.cancel()
         pumpTask = nil
         pollTask?.cancel()
@@ -1428,6 +1431,7 @@ final class BotRoster {
         }
         socket = nil
         droppedAt = .now
+        workspace?.activity.rosterDisconnected()
         pumpTask?.cancel()
         pollTask?.cancel()
         photoTasks.values.forEach { $0.cancel() }

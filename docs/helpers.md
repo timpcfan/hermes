@@ -21,9 +21,9 @@ Design component names: `helperBadge*`, `helperRow*` (running, done, failed, wai
 ## 1. Data
 
 Hermes names come from the gateway source: `tui_gateway/contracts/events.py`
-(`SubagentEventPayload`), `methods_subagents.py` (`subagent.list`, `subagent.interrupt`,
-`subagent.tail`) and `methods_session.py` (`delegation.status`, `delegation.pause`,
-`subagent.steer`, `spawn_tree.*`).
+(`SubagentEventPayload`), `methods_subagents.py` (`subagent.list`, `subagent.roster`,
+`subagent.interrupt`, `subagent.tail`) and `methods_session.py` (`delegation.status`,
+`delegation.pause`, `subagent.steer`, `spawn_tree.*`).
 
 | Need | Source | Fields used |
 |---|---|---|
@@ -33,6 +33,7 @@ Hermes names come from the gateway source: `tui_gateway/contracts/events.py`
 | Thinking | `subagent.thinking` | `text`; a running row's live line when no tool is running, and part of the saved tree |
 | Finished | `subagent.complete` | `status` (completed / failed / error / timeout / interrupted), `summary`, `text` (the reason when it failed), `duration_seconds`, `input_tokens`, `output_tokens`, `reasoning_tokens`, `api_calls`, `files_read`, `files_written`, `output_tail[]` (`tool`, `preview`, `is_error`) |
 | Snapshot on open or resume | `subagent.list {session_id}` | `subagents[]`: live helpers (`status`, `started_at`, `tool_count`, `last_tool`, `accepting_steer`); `delegations[]`: failed background delegations of the last day (`delegation_id`, `task_index`, `goal`, `status`, `error`, `dispatched_at`, `completed_at`) |
+| Sidebar live-work counts | `subagent.roster {profile}` | `sessions[]` (`session_id`, `subagents`, `background`): per-conversation counts of running top-level helpers and background processes in one profile, polled by `LiveActivity` (`LiveWorkRoster`) without an attached session |
 | Live transcript | `subagent.tail {session_id, subagent_id}` | `available`, `text` (the last 16 KB, may start mid-line), `truncated`. Polled every 2 s while a live helper's detail is open |
 | Stop or cancel one | `subagent.interrupt {session_id, subagent_id}` | `found: false` means it had already finished: the app says "It had already finished." |
 | Steer one | `subagent.steer {session_id, subagent_id, text}` | `status`: `queued` or `rejected` (§4) |

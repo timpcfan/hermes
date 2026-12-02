@@ -14,6 +14,9 @@ final class HelperStore {
     private(set) var tracker = HelperTracker()
     @ObservationIgnored private var staged = HelperTracker()
     @ObservationIgnored private var publishTask: Task<Void, Never>?
+    /// When this store last heard helper state from Hermes (`subagent.*` or `subagent.list`), for
+    /// `LiveWorkRoster.merge` (`docs/inbox.md` §2).
+    @ObservationIgnored private var lastEventAt: Date?
 
     /// Gateway-wide pause switch and limits (`delegation.status`).
     private(set) var delegation: DelegationStatus?
@@ -87,6 +90,13 @@ final class HelperStore {
     var teams: [HelperTeam] { tracker.orderedTeams }
     var hasLiveHelpers: Bool { tracker.hasLiveHelpers }
 
+    /// Event-fed running helper count and when Hermes last confirmed it, for `LiveWorkRoster.merge`.
+    var liveWorkEventState: (count: Int, at: Date)? {
+        guard let lastEventAt else { return nil }
+        let count = tracker.orderedTeams.reduce(0) { $0 + $1.runningCount }
+        return (count, lastEventAt)
+    }
+
     func team(forCall callID: String) -> HelperTeam? { tracker.team(forCall: callID) }
     func team(id: String) -> HelperTeam? { tracker.team(id: id) }
     func team(containing helperID: String) -> HelperTeam? { tracker.team(containing: helperID) }
@@ -116,6 +126,7 @@ final class HelperStore {
     func receive(_ event: GatewayEvent) {
         let helperID = event.payload["subagent_id"]?.stringValue
         guard staged.apply(type: event.type, payload: event.payload, sessionID: event.sessionID.isEmpty ? sessionID : event.sessionID) else { return }
+        lastEventAt = .now
         if let helperID { updateNotes(helperID: helperID, type: event.type) }
         schedulePublish()
         if let team = staged.team(containing: helperID ?? ""), team.isFinished { save(team) }
@@ -141,6 +152,7 @@ final class HelperStore {
             if self.tracker != self.staged {
                 withAnimation(Theme.snappy) { self.tracker = self.staged }
                 self.updateKeys()
+                self.conversation?.helpersChanged()
             }
         }
     }
@@ -151,6 +163,7 @@ final class HelperStore {
         if tracker != staged {
             tracker = staged
             updateKeys()
+            conversation?.helpersChanged()
         }
     }
 
@@ -190,6 +203,7 @@ final class HelperStore {
         do {
             let list = try await client.list(sessionID: sessionID)
             staged.reconcile(list: list, sessionID: sessionID)
+            lastEventAt = .now
             publishNow()
             for team in staged.orderedTeams where team.isFinished { save(team) }
         } catch {
