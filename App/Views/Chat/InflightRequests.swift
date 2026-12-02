@@ -7,6 +7,8 @@ struct InflightChip: View {
     let monitoring: MonitoringModel
     let action: () -> Void
 
+    @State private var hovering = false
+
     /// Not set up, or switched off: there is nothing to count, so there is nothing to show.
     static func shows(for monitoring: MonitoringModel) -> Bool {
         monitoring.settings.enabled && monitoring.isConfigured
@@ -23,11 +25,28 @@ struct InflightChip: View {
             .foregroundStyle(tint)
             .padding(.horizontal, 12)
             .frame(height: 36)
-            .glassEffect(.regular.interactive(), in: Capsule())
+            .background { chipBackground }
+            .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableChipStyle())
+        .onHover { hovering = $0 }
+        .scaleEffect(hovering ? 1.03 : 1)
+        .animation(.snappy(duration: 0.15), value: hovering)
         .accessibilityLabel(Text("In flight: \(countText)"))
         .accessibilityHint(Text("Shows the requests in flight"))
+    }
+
+    /// The Mac's interactive glass swallows some clicks and never shows a press: a plain
+    /// material capsule there answers every click and follows the pointer instead.
+    @ViewBuilder private var chipBackground: some View {
+        #if os(macOS)
+        Capsule()
+            .fill(.regularMaterial)
+            .overlay(Capsule().strokeBorder(.separator.opacity(0.45), lineWidth: 0.5))
+        #else
+        Color.clear
+            .glassEffect(.regular.interactive(), in: Capsule())
+        #endif
     }
 
     /// Nil: the monitor hasn't reported yet; the count reads “—” rather than a made-up zero.
@@ -39,6 +58,16 @@ struct InflightChip: View {
     private var tint: Color {
         guard let inflight = monitoring.snapshot?.inflight else { return Theme.tertiaryText }
         return inflight.isEmpty ? Theme.secondaryText : Theme.success
+    }
+}
+
+/// A press answers at once: the chip shrinks a little and dims, on both platforms.
+struct PressableChipStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.96 : 1)
+            .opacity(configuration.isPressed ? 0.82 : 1)
+            .animation(.snappy(duration: 0.12), value: configuration.isPressed)
     }
 }
 
