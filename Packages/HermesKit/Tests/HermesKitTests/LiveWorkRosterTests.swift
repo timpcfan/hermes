@@ -273,20 +273,4 @@ struct LiveWorkRosterTests {
         #expect(recorded[2].0 == "subagent.roster")
         #expect(recorded[2].1.isEmpty)
     }
-
-    @Test func activityLineLiveWorkIsLiveShimmersAndWorks() {
-        let counts = LiveWorkCounts(subagents: 2, processes: 1)
-        let line = ActivityLine.liveWork(counts)
-        #expect(line.isLive)
-        #expect(line.shimmers)
-        #expect(line.chatRowState == .running)
-        #expect(line.liveWorkCounts == counts)
-        #expect(ActivityLine.faceMood(for: line, justReplied: false, muted: false, otherwise: .idle) == .working)
-
-        // Existing `.helpers` stays intact and maps cleanly to `liveWorkCounts`.
-        let helpersLine = ActivityLine.helpers(2)
-        #expect(helpersLine.isLive && helpersLine.shimmers && helpersLine.chatRowState == .running)
-        #expect(helpersLine.liveWorkCounts == LiveWorkCounts(subagents: 2, processes: 0))
-        #expect(ActivityLine.liveWork(.zero).liveWorkCounts == nil)
-    }
 }

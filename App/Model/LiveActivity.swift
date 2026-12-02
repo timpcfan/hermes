@@ -480,19 +480,14 @@ final class LiveActivity {
             if let line = Self.line(for: conversation) {
                 next[key] = line
                 if conversation.isWorking { busy = true }
-            } else {
-                if remote[key] != nil, !conversation.isWorking, conversation.loadState == .loaded {
-                    // Here it finished; the gateway's list may lag behind by a poll.
-                    next[key] = nil
-                }
-                if next[key] == nil, !mergedWork.isEmpty {
-                    next[key] = .liveWork(mergedWork)
-                }
+            } else if remote[key] != nil, !conversation.isWorking, conversation.loadState == .loaded {
+                // Here it finished; the gateway's list may lag behind by a poll.
+                next[key] = nil
             }
         }
         // Unattached rows with helpers or background processes still running (`subagent.roster`):
-        // always populate `nextLiveWork` (even while a main turn runs in `remote`), and promote
-        // idle-main-turn rows to `.liveWork` so they enter the Working section.
+        // only populate `nextLiveWork` for the trailing chips without touching `next[key]`, so
+        // whether a row sits in Working is still decided by its main turn alone.
         if liveWorkRoster.hasLiveWork {
             for session in workspace.allSessions {
                 let key = session.stableID
@@ -500,7 +495,6 @@ final class LiveActivity {
                 let counts = liveWorkRoster.counts(for: session, homeProfile: home)
                 guard !counts.isEmpty else { continue }
                 nextLiveWork[key] = counts
-                if next[key] == nil { next[key] = .liveWork(counts) }
             }
         }
         for (key, message) in failures where next[key] == nil {
@@ -555,7 +549,7 @@ final class LiveActivity {
             return .tool(symbol: descriptor.symbol, title: toolTitle(descriptor, preview: tool.preview), progress: progress)
         }
         let helpers = conversation.helpersIfLoaded?.tracker.orderedTeams.reduce(0) { $0 + $1.runningCount } ?? 0
-        if helpers > 0 { return .liveWork(LiveWorkCounts(subagents: helpers, processes: conversation.runningProcessCount)) }
+        if helpers > 0 { return .helpers(helpers) }
         let words = live.pendingText.isEmpty ? live.turn.answer : live.pendingText
         if !words.isEmpty { return .writing(ActivityLine.writingTail(words)) }
         return .thinking

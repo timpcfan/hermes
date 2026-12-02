@@ -207,7 +207,7 @@ Activity's first state; a chat's row shows only its state (§2, §10).
 | `working`, preview moved on | Writing: “the newest ~40 characters” |
 | A tool running (chats the app is attached to) | The tool's glyph and what it does ("Running swift test"), with the plan's progress ("· 2 of 3") |
 | Helpers running (`subagent.*`, attached chats) | "3 helpers working" |
-| Helpers or background processes running (`subagent.roster`, merged with attached `subagent.*` / `process.list`) | Keeps the row in Working (`.liveWork(LiveWorkCounts)`) when the main turn is idle; `LiveActivity.liveWork(for:)` feeds `LiveWorkChip` even while a main turn is streaming |
+| Helpers or background processes running (`subagent.roster`, merged with attached `subagent.*` / `process.list`) | Shows the chips at the end of the row. The row's section and ring follow the main turn only: once the turn ends the chat returns to Main with Done or its time, and the chips stay until the work ends |
 | `waiting`, or an approval, question or key in an attached chat | Orange hand + "Waiting for your approval" / "Has a question" / "Needs a key" |
 | The last turn failed (an attached chat's error, or a `failed_turn` row seen while counting) | Red triangle + "Stopped: …" until opened |
 | A Bot answering another Bot (Hermes's one-shot `hermes -p <bot> chat`, not in `session.active_list`; read from its Bot Chat's stored rows, `BotRoster.runningElsewhere`) | The open call's glyph and what it does ("Running a command"), else "Thinking…" ([chat.md](chat.md), a turn going on elsewhere) |
@@ -230,9 +230,10 @@ Activity's first state; a chat's row shows only its state (§2, §10).
   still match. Each bucket stamps when its read was **sent**: attached helper/process events newer
   than that stamp win, while older event state yields to the fresher roster read. Cached buckets
   stay visible across transient errors (exponential backoff up to 5 minutes) and socket
-  disconnects/reconnects until a fresh read replaces them, so running rows never flash back to
-  Done; `-32601` stops polling for the connection, and `4064` skips and clears only that profile.
-  Merged counts are exposed per row through `Slot`-isolated `LiveActivity.liveWork(for:)`.
+  disconnects/reconnects until a fresh read replaces them, so live-work chips never flicker away;
+  `-32601` stops polling for the connection, and `4064` skips and clears only that profile.
+  Merged counts are exposed per row through `Slot`-isolated `LiveActivity.liveWork(for:)` and drive
+  only `LiveWorkChip`; the row's section and running ring still follow the main turn alone.
 - There is no `tool.progress` event and no step counts in Hermes' events: "212 of 240" isn't
   available; the plan's progress is.
 - Attached chats update at most 4 times a second.
