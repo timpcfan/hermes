@@ -15,6 +15,8 @@ struct ChatScreen: View {
     @State private var composerFocused = false
     /// The in-flight list, from the count above the composer.
     @State private var showsInflight = false
+    /// The request opened from that list, after the list has gone.
+    @State private var selectedInflight: MonitoringFlight?
     /// Keeps the app's monitor session reading while a chat is on screen: the count must be live.
     @State private var inflightConsumerID = UUID()
     /// The bottom bar's glass: the approval card and error banner grow out of the composer's.
@@ -185,11 +187,24 @@ struct ChatScreen: View {
         #endif
         // Review, Undo, the timeline and the off state (`docs/checkpoints.md`).
         .modifier(CheckpointSheets(model: conversation.checkpoints))
-        // The count above the composer opens every request in flight (`docs/monitoring.md`).
+        // The count above the composer opens every request in flight (`docs/monitoring.md`):
+        // a sheet on iPhone, a popover hanging from the chip on the Mac.
+        #if os(iOS)
         .sheet(isPresented: $showsInflight) {
-            InflightRequestsSheet(monitoring: app.monitoring) {
-                router?.sheet = .monitoring
-            }
+            InflightPanel(
+                monitoring: app.monitoring, onRequest: openInflightRequest, onOpenStats: openStatsFromInflight
+            )
+            .presentationDetents([.height(InflightPanel.height(for: app.monitoring)), .large])
+            .presentationDragIndicator(.visible)
+        }
+        #endif
+        .sheet(item: $selectedInflight) { flight in
+            MonitoringRequestDetailView(
+                flight: flight, timezone: app.monitoring.snapshot?.timezone ?? "+00:00"
+            )
+            #if os(macOS)
+            .frame(width: 540, height: 620)
+            #endif
         }
         // The count is live: the app's monitor session reads while a chat is on screen.
         .onAppear { app.monitoring.setConsumer(inflightConsumerID, active: true) }
@@ -635,10 +650,37 @@ struct ChatScreen: View {
                 if showsChip {
                     InflightChip(monitoring: app.monitoring) { showsInflight = true }
                         .accessibilityIdentifier("chat.inflight")
+                        #if os(macOS)
+                        // The Mac reads it by the button, not over the whole window.
+                        .popover(isPresented: $showsInflight, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+                            InflightPanel(
+                                monitoring: app.monitoring,
+                                onRequest: openInflightRequest,
+                                onOpenStats: openStatsFromInflight
+                            )
+                        }
+                        #endif
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .transition(ComposerView.rowAppears)
+        }
+    }
+
+    /// A row in the panel: the panel goes first, then the request's own page.
+    private func openInflightRequest(_ flight: MonitoringFlight) {
+        showsInflight = false
+        Task {
+            try? await Task.sleep(for: .milliseconds(200))
+            selectedInflight = flight
+        }
+    }
+
+    private func openStatsFromInflight() {
+        showsInflight = false
+        Task {
+            try? await Task.sleep(for: .milliseconds(200))
+            router?.sheet = .monitoring
         }
     }
 

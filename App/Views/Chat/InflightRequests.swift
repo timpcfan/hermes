@@ -42,94 +42,58 @@ struct InflightChip: View {
     }
 }
 
-/// What the chip opens: every request in flight, in Stats' order, each opening its own details.
-struct InflightRequestsSheet: View {
+/// What the chip opens: the same compact card in the Mac's popover and the iPhone's sheet.
+/// No navigation chrome and no sheet title bar, so the rows start right under the count.
+struct InflightPanel: View {
     let monitoring: MonitoringModel
+    let onRequest: (MonitoringFlight) -> Void
     let onOpenStats: () -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var selected: MonitoringFlight?
+
+    /// Wide enough for the row's three lines, narrow enough to hang from the chip.
+    static let width: CGFloat = 360
+    /// How tall the rows can grow before the list scrolls.
+    private static let rowsMaxHeight: CGFloat = 340
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    content
-                }
-            }
-            #if os(iOS)
-            .listStyle(.insetGrouped)
-            #else
-            .listStyle(.inset)
-            #endif
-            .navigationTitle(title)
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .safeAreaInset(edge: .bottom) {
-                footer
-            }
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            Divider()
+            rows
+            Divider()
+            footer
         }
-        #if os(iOS)
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-        #endif
-        .sheet(item: $selected) { flight in
-            MonitoringRequestDetailView(
-                flight: flight, timezone: monitoring.snapshot?.timezone ?? "+00:00"
-            )
-        }
+        .frame(width: Self.width)
     }
 
-    /// The range and age, then the two ways out: both stay under the list, never behind it.
-    private var footer: some View {
-        VStack(spacing: 8) {
-            Text(footerText)
+    /// The height the panel wants as a sheet: header + rows + footer, no more.
+    static func height(for monitoring: MonitoringModel) -> CGFloat {
+        let rows = min(monitoring.snapshot?.inflight.count ?? 0, 5)
+        return min(540, 132 + CGFloat(rows) * 68)
+    }
+
+    private var header: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text("In flight")
+                .font(.headline)
+                .foregroundStyle(Theme.primaryText)
+            if let count {
+                Text("\(count)")
+                    .font(.headline.monospacedDigit())
+                    .foregroundStyle(Theme.secondaryText)
+            }
+            Spacer(minLength: 8)
+            Text(scopeName)
                 .font(.caption2)
                 .foregroundStyle(Theme.tertiaryText)
-            actions
         }
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, 16)
-        .padding(.top, 6)
-        .padding(.bottom, 10)
-        .background(.bar)
+        .padding(.horizontal, 14)
+        .padding(.top, 13)
+        .padding(.bottom, 9)
     }
 
-    private var count: Int? { monitoring.snapshot?.inflight.count }
-
-    private var title: String {
-        guard let count else { return "In flight" }
-        return "In flight · \(count)"
-    }
-
-    /// The two ways out, at the bottom as the sketch had them.
-    private var actions: some View {
-        HStack(spacing: 10) {
-            Button {
-                dismiss()
-            } label: {
-                Text("Close")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.bordered)
-
-            Button {
-                dismiss()
-                onOpenStats()
-            } label: {
-                Text("Open Stats")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-        }
-        .controlSize(.large)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(.bar)
-    }
-
-    @ViewBuilder private var content: some View {
+    @ViewBuilder private var rows: some View {
         if let snapshot = monitoring.snapshot {
             let flights = snapshot.inflight.sorted {
                 ($0.start ?? .greatestFiniteMagnitude, $0.id)
@@ -139,22 +103,70 @@ struct InflightRequestsSheet: View {
                 Text(emptyText)
                     .font(.callout)
                     .foregroundStyle(Theme.secondaryText)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                ForEach(flights) { flight in
-                    Button { selected = flight } label: {
-                        MonitoringInflightRow(flight: flight, now: snapshot.now)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(flights) { flight in
+                            Button { onRequest(flight) } label: {
+                                MonitoringInflightRow(flight: flight, now: snapshot.now)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            if flight.id != flights.last?.id {
+                                Divider().padding(.leading, 14)
+                            }
+                        }
                     }
-                    .buttonStyle(.plain)
                 }
+                .frame(maxHeight: Self.rowsMaxHeight)
             }
         } else {
             Text("Stats hasn't reported yet.")
                 .font(.callout)
                 .foregroundStyle(Theme.secondaryText)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 16)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
+
+    private var footer: some View {
+        VStack(spacing: 7) {
+            Text(footerText)
+                .font(.caption2)
+                .foregroundStyle(Theme.tertiaryText)
+            HStack(spacing: 8) {
+                Button {
+                    dismiss()
+                } label: {
+                    Text("Close")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+
+                Button {
+                    dismiss()
+                    onOpenStats()
+                } label: {
+                    Text("Open Stats")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 14)
+        .padding(.top, 8)
+        .padding(.bottom, 11)
+    }
+
+    private var count: Int? { monitoring.snapshot?.inflight.count }
 
     /// A zero only when the trace is current: stale or missing trace can't claim "none".
     private var emptyText: String {
