@@ -14,6 +14,8 @@ public enum ActivityLine: Hashable, Sendable {
     case tool(symbol: String, title: String, progress: PlanProgress?)
     /// Helpers out working (`subagent.*`).
     case helpers(Int)
+    /// Helpers and/or background processes still running (`subagent.roster` or attached events).
+    case liveWork(LiveWorkCounts)
     /// Hermes waits for the person.
     case waiting(NeedsYou)
     /// The last turn stopped: the reason, until the chat is opened.
@@ -54,11 +56,20 @@ public enum ActivityLine: Hashable, Sendable {
         return self
     }
 
+    /// The live-work counts carried by this line, if any.
+    public var liveWorkCounts: LiveWorkCounts? {
+        switch self {
+        case .liveWork(let counts) where !counts.isEmpty: counts
+        case .helpers(let count) where count > 0: LiveWorkCounts(subagents: count, processes: 0)
+        default: nil
+        }
+    }
+
     /// The words shimmer while Hermes works (`docs/chat.md` §4a). Waiting for the person or the
     /// gateway, and a stop, stay solid and still: nothing is working.
     public var shimmers: Bool {
         switch self {
-        case .starting, .thinking, .writing, .tool, .helpers, .routine: true
+        case .starting, .thinking, .writing, .tool, .helpers, .liveWork, .routine: true
         case .waiting, .failed, .sending: false
         }
     }
@@ -92,7 +103,7 @@ extension ActivityLine {
         switch line {
         case .waiting?: return .listening
         case .starting?, .thinking?, .routine?: return .thinking
-        case .tool?, .helpers?, .writing?: return .working
+        case .tool?, .helpers?, .liveWork?, .writing?: return .working
         // Nothing works on a message the gateway hasn't taken: the face rests.
         case .failed?, .sending?, nil: return muted && otherwise == .idle ? .sleeping : otherwise
         }
