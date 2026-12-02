@@ -28,12 +28,18 @@ final class LiveActivity {
             #endif
         }
     }
-    /// One chat's line, observed alone (`line(for:)`): a row follows its own chat, not every
-    /// chat's line, which changes up to four times a second while one of them writes.
+    /// One chat's line and live-work counts, observed alone (`line(for:)`, `liveWork(for:)`):
+    /// a row follows only its own chat, and each property tracks independently so streaming words
+    /// don't dirty unrelated rows or unchanged live-work chips.
     @Observable final class Slot {
         fileprivate(set) var line: ActivityLine?
+        fileprivate(set) var liveWork: LiveWorkCounts?
     }
     @ObservationIgnored private var slots: [String: Slot] = [:]
+    /// Merged live-work counts per chat key (`subagent.roster` + attached helper/process events),
+    /// populated even while a main turn is running (`.thinking`/`.writing`/`.tool`), written into
+    /// per-row `Slot.liveWork` only when a row's counts change.
+    @ObservationIgnored private var liveWorkByKey: [String: LiveWorkCounts] = [:]
     /// Which chats run and which wait on the person, for the inbox's regions (`docs/inbox.md`
     /// §2a). Unlike `lines` it changes only when a chat starts, stops or starts waiting, never
     /// with each streamed word, so the list isn't rebuilt while a reply streams.
@@ -112,12 +118,24 @@ final class LiveActivity {
 
     // MARK: Reading
 
-    func line(for key: String) -> ActivityLine? {
-        if let slot = slots[key] { return slot.line }
+    private func slot(for key: String) -> Slot {
+        if let slot = slots[key] { return slot }
         let slot = Slot()
         slot.line = lines[key]
+        slot.liveWork = liveWorkByKey[key]
         slots[key] = slot
-        return slot.line
+        return slot
+    }
+
+    func line(for key: String) -> ActivityLine? {
+        slot(for: key).line
+    }
+
+    /// Merged running helpers and background processes for one chat key, isolated to that row's
+    /// `Slot` so reading it never observes other rows or streaming text changes. Non-nil even while
+    /// a main turn runs (`.thinking`/`.writing`/`.tool`).
+    func liveWork(for key: String) -> LiveWorkCounts? {
+        slot(for: key).liveWork
     }
 
     // MARK: Lists on screen
@@ -159,8 +177,9 @@ final class LiveActivity {
         }
     }
 
-    /// Bot Mode socket opened or reconnected: drop unverified buckets and read `subagent.roster`
-    /// once on the fresh connection.
+    /// Bot Mode socket opened or reconnected: keep cached buckets (marked unverified) so rows do
+    /// not flash back to Done/ended or falsely trigger `unread.update()`, then immediately read
+    /// `subagent.roster` so the first fresh response replaces them.
     func rosterConnected() {
         rosterGeneration &+= 1
         rosterTask?.cancel()
@@ -170,14 +189,12 @@ final class LiveActivity {
         rosterBackoff.reset()
         skippedRosterProfiles.removeAll()
         lastRosterPoll = .distantPast
-        if liveWorkRoster.hasLiveWork || !liveWorkRoster.buckets.isEmpty {
-            liveWorkRoster.clearAll()
-            refresh()
-        }
+        liveWorkRoster.markAllUnverified()
         triggerRosterPoll()
     }
 
-    /// Bot Mode socket closed: stop any in-flight read and clear unverified roster counts.
+    /// Bot Mode socket closed: stop any in-flight read and mark cached buckets unverified without
+    /// clearing them, so a brief socket drop never flashes running rows back to Done/ended.
     func rosterDisconnected() {
         rosterGeneration &+= 1
         rosterTask?.cancel()
@@ -187,10 +204,7 @@ final class LiveActivity {
         rosterBackoff.reset()
         skippedRosterProfiles.removeAll()
         lastRosterPoll = .distantPast
-        if liveWorkRoster.hasLiveWork || !liveWorkRoster.buckets.isEmpty {
-            liveWorkRoster.clearAll()
-            refresh()
-        }
+        liveWorkRoster.markAllUnverified()
     }
 
     /// App returned to the foreground: refresh active sessions and `subagent.roster` now.
@@ -212,7 +226,7 @@ final class LiveActivity {
         guard let workspace, workspace.roster?.isConnected == true, !rosterUnsupported else { return }
         let home = homeProfile(in: workspace)
         let profiles = rosterProfiles(in: workspace, home: home)
-        if profiles.contains(where: { liveWorkRoster.bucket(for: $0) == nil && !skippedRosterProfiles.contains($0) }) {
+        if profiles.contains(where: { liveWorkRoster.needsRefresh(for: $0) && !skippedRosterProfiles.contains($0) }) {
             triggerRosterPoll()
         }
     }
@@ -291,7 +305,7 @@ final class LiveActivity {
         let profiles = rosterProfiles(in: workspace, home: home)
         guard !profiles.isEmpty else { return }
         let interval: TimeInterval = AppPresence.isInBack ? 30 : 10
-        let hasMissing = profiles.contains { liveWorkRoster.bucket(for: $0) == nil && !skippedRosterProfiles.contains($0) }
+        let hasMissing = profiles.contains { liveWorkRoster.needsRefresh(for: $0) && !skippedRosterProfiles.contains($0) }
         guard force || hasMissing || now.timeIntervalSince(lastRosterPoll) >= interval - 0.5 else { return }
 
         isPollingRoster = true
@@ -323,13 +337,14 @@ final class LiveActivity {
                 }
                 return
             } catch let error as GatewayRPCError where error.isProfileNotFound {
-                // 4064: profile doesn't exist on this backend — skip it for this round.
+                // 4064: authoritative unknown-profile answer — skip and clear only this profile.
                 skippedRosterProfiles.insert(profile)
                 nextRoster.clear(profile: profile)
                 continue
             } catch {
+                // Transient error (timeout, network, other RPC error): record backoff and keep the
+                // last successful bucket so running rows do not flash back to Done/ended.
                 guard generation == rosterGeneration else { return }
-                nextRoster.clear(profile: profile)
                 rosterBackoff.recordFailure(at: .now)
                 hitTransientFailure = true
                 break
@@ -439,6 +454,7 @@ final class LiveActivity {
     private func refresh() -> Bool {
         guard let workspace else { return false }
         var next = remote
+        var nextLiveWork: [String: LiveWorkCounts] = [:]
         var busy = false
         let home = homeProfile(in: workspace)
         let sessionsByKey = workspace.sessionsByKey
@@ -454,6 +470,13 @@ final class LiveActivity {
                 let (line, asOf) = conversation.rowLastLine
                 workspace.unread.noteLastLine(key, line, asOf: asOf)
             }
+            let snapshot = liveWorkRoster.read(forKey: key, sessionsByKey: sessionsByKey, homeProfile: home)
+            let mergedWork = LiveWorkRoster.merge(
+                eventSubagents: conversation.helpersIfLoaded?.liveWorkEventState,
+                eventProcesses: conversation.liveWorkProcessEventState,
+                roster: snapshot
+            )
+            if !mergedWork.isEmpty { nextLiveWork[key] = mergedWork }
             if let line = Self.line(for: conversation) {
                 next[key] = line
                 if conversation.isWorking { busy = true }
@@ -462,23 +485,22 @@ final class LiveActivity {
                     // Here it finished; the gateway's list may lag behind by a poll.
                     next[key] = nil
                 }
-                if next[key] == nil {
-                    let snapshot = liveWorkRoster.read(forKey: key, sessionsByKey: sessionsByKey, homeProfile: home)
-                    let counts = LiveWorkRoster.merge(
-                        eventSubagents: conversation.helpersIfLoaded?.liveWorkEventState,
-                        roster: snapshot
-                    )
-                    if !counts.isEmpty { next[key] = .liveWork(counts) }
+                if next[key] == nil, !mergedWork.isEmpty {
+                    next[key] = .liveWork(mergedWork)
                 }
             }
         }
-        // Unattached rows with helpers or background processes still running (`subagent.roster`).
+        // Unattached rows with helpers or background processes still running (`subagent.roster`):
+        // always populate `nextLiveWork` (even while a main turn runs in `remote`), and promote
+        // idle-main-turn rows to `.liveWork` so they enter the Working section.
         if liveWorkRoster.hasLiveWork {
             for session in workspace.allSessions {
                 let key = session.stableID
-                guard !attachedKeys.contains(key), next[key] == nil else { continue }
+                guard !attachedKeys.contains(key) else { continue }
                 let counts = liveWorkRoster.counts(for: session, homeProfile: home)
-                if !counts.isEmpty { next[key] = .liveWork(counts) }
+                guard !counts.isEmpty else { continue }
+                nextLiveWork[key] = counts
+                if next[key] == nil { next[key] = .liveWork(counts) }
             }
         }
         for (key, message) in failures where next[key] == nil {
@@ -494,6 +516,12 @@ final class LiveActivity {
                 next[key] = .tool(symbol: descriptor.symbol, title: descriptor.activeTitle, progress: nil)
             } else {
                 next[key] = .thinking
+            }
+        }
+        if nextLiveWork != liveWorkByKey {
+            liveWorkByKey = nextLiveWork
+            for (key, slot) in slots where slot.liveWork != liveWorkByKey[key] {
+                slot.liveWork = liveWorkByKey[key]
             }
         }
         if next != lines {
@@ -527,7 +555,7 @@ final class LiveActivity {
             return .tool(symbol: descriptor.symbol, title: toolTitle(descriptor, preview: tool.preview), progress: progress)
         }
         let helpers = conversation.helpersIfLoaded?.tracker.orderedTeams.reduce(0) { $0 + $1.runningCount } ?? 0
-        if helpers > 0 { return .liveWork(LiveWorkCounts(subagents: helpers, processes: 0)) }
+        if helpers > 0 { return .liveWork(LiveWorkCounts(subagents: helpers, processes: conversation.runningProcessCount)) }
         let words = live.pendingText.isEmpty ? live.turn.answer : live.pendingText
         if !words.isEmpty { return .writing(ActivityLine.writingTail(words)) }
         return .thinking

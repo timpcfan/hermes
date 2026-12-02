@@ -309,6 +309,21 @@ final class ConversationModel: Identifiable {
     /// for them at most ten.
     @ObservationIgnored private var pendingOutput: [String: String] = [:]
     @ObservationIgnored private var outputFlush: Task<Void, Never>?
+    /// When `process.list` or a background-starting `tool.complete` last updated `processTracker`,
+    /// for `LiveWorkRoster.merge`.
+    @ObservationIgnored private var lastProcessListAt: Date?
+    @ObservationIgnored private var lastNotifiedProcessCount = 0
+
+    /// Running background processes known to this chat (`process.list` / `tool.complete`).
+    var runningProcessCount: Int {
+        processTracker.processes.filter(\.isRunning).count
+    }
+
+    /// Event-fed background process count and when Hermes last confirmed it, for `LiveWorkRoster.merge`.
+    var liveWorkProcessEventState: (count: Int, at: Date)? {
+        guard let lastProcessListAt else { return nil }
+        return (runningProcessCount, lastProcessListAt)
+    }
 
     private func flushOutput() {
         outputFlush?.cancel()
@@ -2752,6 +2767,7 @@ final class ConversationModel: Identifiable {
         tracker.rename(botName: { self.botTitle($0) })
         let endings = tracker.apply(list: rows, ignoring: clearedProcesses, botName: { self.botTitle($0) })
         processTracker = tracker
+        lastProcessListAt = .now
         workspace?.noteDeliveries(tracker.processes)
         for ending in endings where ending.state == .finished { showJustFinished(ending.id) }
         if endings.contains(where: { $0.state == .failed }) { failureFeedback() }
@@ -2831,6 +2847,11 @@ final class ConversationModel: Identifiable {
             processesPublishedAt = .now
             if processes != processTracker.processes { processes = processTracker.processes }
             updateProcessChip()
+            let running = runningProcessCount
+            if running != lastNotifiedProcessCount {
+                lastNotifiedProcessCount = running
+                workspace?.activity.helpersChanged()
+            }
             return
         }
         guard processesPublish == nil else { return }
@@ -2919,6 +2940,7 @@ final class ConversationModel: Identifiable {
         guard let id = tool.startedProcessID else { return }
         processTracker.link(id, turnID: live?.turn.id, toolCallID: tool.callID, name: tool.startedProcessName,
                             command: tool.startedCommand, started: true, botName: { self.botTitle($0) })
+        lastProcessListAt = .now
         publishProcesses(force: true)
         Task { await refreshProcesses() }
     }
