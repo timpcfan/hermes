@@ -21,6 +21,27 @@ public struct HelpersClient: Sendable {
         try await transport("subagent.list", ["session_id": .string(sessionID)])
     }
 
+    /// Per-conversation counts of live top-level helpers and running background processes stored in
+    /// one profile (`subagent.roster`, `tui_gateway/methods_subagents.py`). When `profile` is nil
+    /// or empty, Hermes answers for its launch profile. Throws `GatewayRPCError` on refusal (e.g.
+    /// `4064` for an unknown profile, `-32601` on an older gateway).
+    public func roster(profile: String? = nil) async throws -> [String: LiveWorkCounts] {
+        var params: [String: JSONValue] = [:]
+        if let profile = profile?.trimmingCharacters(in: .whitespacesAndNewlines), !profile.isEmpty {
+            params["profile"] = .string(profile)
+        }
+        let result = try await transport("subagent.roster", params)
+        guard case .array(let rows)? = result["sessions"] else { return [:] }
+        var counts: [String: LiveWorkCounts] = [:]
+        for row in rows {
+            guard let sessionID = row["session_id"]?.stringValue, !sessionID.isEmpty else { continue }
+            let subagents = max(0, row["subagents"]?.truncatedIntValue ?? 0)
+            let processes = max(0, row["background"]?.truncatedIntValue ?? 0)
+            counts[sessionID] = LiveWorkCounts(subagents: subagents, processes: processes)
+        }
+        return counts
+    }
+
     /// The last 16 KB of a live helper's transcript.
     public func tail(sessionID: String, helperID: String) async throws -> HelperTail {
         let result = try await transport("subagent.tail", ["session_id": .string(sessionID), "subagent_id": .string(helperID)])

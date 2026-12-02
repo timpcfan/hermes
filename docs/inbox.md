@@ -8,7 +8,7 @@ Telegram and Grok's Bots. The design's components live in `blocks/inbox.elyx`; t
 
 | Code | What it is |
 |---|---|
-| `HermesKit/Inbox` | The rules, with tests: `ReadMark`, `UnreadCounter`, `NewMessagesMarker`, `MuteList`, `JumpPill`, `InboxTime`, `ActivityLine` / `ActivityTracker`, `LastLine`, `QuotedReply` |
+| `HermesKit/Inbox` | The rules, with tests: `ReadMark`, `UnreadCounter`, `NewMessagesMarker`, `MuteList`, `JumpPill`, `InboxTime`, `ActivityLine` / `ActivityTracker`, `LiveWorkRoster`, `LastLine`, `QuotedReply` |
 | `UnreadStore` | One per gateway: each row's badge, Hermes' read marks, counts, mutes, how far each chat was read and where it was left |
 | `LiveActivity` | One per gateway: each chat's activity line |
 | `ReadRecheck` | When to ask Hermes again about read marks, shared by the chats and the Bots (`BotRoster`) |
@@ -137,10 +137,14 @@ all three lines without the face taking a column of its own; only a long model n
 - Line three's left: the source's glyph, then just the source — "app", "terminal", "telegram"
   (`ChatRowSubtitle.platformName`); it's short enough to never truncate. Hermes' model closes the
   line flush right in tertiary text at the same 12 pt (`ChatRowSubtitle.modelLine`); the provider
-  prefix goes, the reasoning level is not shown, and without a model the line ends at the source. At
-  240 pt "app" and "claude-sonnet-4.6" fit whole; behind the longer "terminal" the model name is cut
-  at the tail, so the source word keeps its letters. The project (`git_repo_root`'s folder name) has
-  no line of its own in the sidebar.
+  prefix goes, the reasoning level is not shown, and without a model the line ends at the source.
+  When the chat has running helpers or background processes, `LiveWorkChip` follows the model at
+  the line's end in `Theme.working` (`person.2` and `apple.terminal` with monospaced digits, side
+  by side when both are non-zero); idle rows are unchanged. At 240 pt "app" and
+  "claude-sonnet-4.6" fit whole; behind a longer source or beside `LiveWorkChip`, the model name is
+  cut at the tail so the source word and live-work counts keep their full width. VoiceOver appends
+  the helper and background-process counts to the row (`ChatRowReading.spoken`). The project
+  (`git_repo_root`'s folder name) has no line of its own in the sidebar.
 - The state (`ChatRowState`, §10's trailing state): a dashed blue ring (`Theme.working`) with the
   word "Working" before the running time on the Mac, an orange mark and Needs you, or a red mark,
   Failed and the reason in red on its own line; an unread chat that finished is a green check and
@@ -203,6 +207,7 @@ Activity's first state; a chat's row shows only its state (§2, §10).
 | `working`, preview moved on | Writing: “the newest ~40 characters” |
 | A tool running (chats the app is attached to) | The tool's glyph and what it does ("Running swift test"), with the plan's progress ("· 2 of 3") |
 | Helpers running (`subagent.*`, attached chats) | "3 helpers working" |
+| Helpers or background processes running (`subagent.roster`, merged with attached `subagent.*` / `process.list`) | Keeps the row in Working (`.liveWork(LiveWorkCounts)`) when the main turn is idle; `LiveActivity.liveWork(for:)` feeds `LiveWorkChip` even while a main turn is streaming |
 | `waiting`, or an approval, question or key in an attached chat | Orange hand + "Waiting for your approval" / "Has a question" / "Needs a key" |
 | The last turn failed (an attached chat's error, or a `failed_turn` row seen while counting) | Red triangle + "Stopped: …" until opened |
 | A Bot answering another Bot (Hermes's one-shot `hermes -p <bot> chat`, not in `session.active_list`; read from its Bot Chat's stored rows, `BotRoster.runningElsewhere`) | The open call's glyph and what it does ("Running a command"), else "Thinking…" ([chat.md](chat.md), a turn going on elsewhere) |
@@ -216,6 +221,18 @@ Activity's first state; a chat's row shows only its state (§2, §10).
   every 30 s and not on changes (its list never leaves the screen, and the dashboard is often the
   busy process on that Mac); coming to the front asks at once. Hermes' `preview` is the prompt
   until the first words, then the reply; `ActivityTracker` tells them apart by watching it move.
+- `subagent.roster` answers which stored conversations in a profile still have top-level helpers or
+  running background processes outside their main turn (`LiveWorkRoster`, `HelpersClient.roster`).
+  Over a connected Bot Mode socket (zero requests without Bot Mode), `LiveActivity` asks once per
+  listed profile on connect, on returning to the foreground, after `sessions.changed`, when a new
+  profile enters the list, and every 10 s while a list is on screen (30 s while the Mac app is in
+  the back). Stored ids align against both `HermesSession.id` and `lineageID` so compacted chats
+  still match. Each bucket stamps when its read was **sent**: attached helper/process events newer
+  than that stamp win, while older event state yields to the fresher roster read. Cached buckets
+  stay visible across transient errors (exponential backoff up to 5 minutes) and socket
+  disconnects/reconnects until a fresh read replaces them, so running rows never flash back to
+  Done; `-32601` stops polling for the connection, and `4064` skips and clears only that profile.
+  Merged counts are exposed per row through `Slot`-isolated `LiveActivity.liveWork(for:)`.
 - There is no `tool.progress` event and no step counts in Hermes' events: "212 of 240" isn't
   available; the plan's progress is.
 - Attached chats update at most 4 times a second.
@@ -939,7 +956,10 @@ result or a link opens the same chat here as there.
   model, its name ends the second line in `.footnote` tertiary text
   (`ChatRowSubtitle.modelLine`); the reasoning level is not shown (it read as noise beside the
   profile), the provider prefix goes, a long model name is cut, and without a model the line ends at
-  the profile.
+  the profile. Running helpers or background processes append `LiveWorkChip` at the line's trailing
+  edge (`Theme.working`, `person.2` / `apple.terminal`, fixed width so a long model name truncates
+  first; VoiceOver reads the counts in `ChatRowReading.spoken`), and rows with no live work stay
+  unchanged.
 - **The trailing state** (`ChatRowState`) is a dashed blue ring (`Theme.working`) and the running
   time — the Mac's sidebar writes "Working" before it ("Working · 4m"), iPad and iPhone the time
   alone — an orange
@@ -1001,4 +1021,5 @@ result or a link opens the same chat here as there.
 - **The mock**: `backend.py --inbox-gtd --inbox-demo --cross-profile` seeds all four states
   (Working's cycle, the approval that waits, the finished rows, and "Nightly log rotation", whose
   failed turn is unread so its row says Failed), the profiles' faces and projects, and the settled
-  chats.
+  chats. `--live-work` (with optional `--live-work-finish <seconds>` and `POST /api/mock/live-work`)
+  seeds `subagent.roster` with helper-only, background-process, and mixed rows.
