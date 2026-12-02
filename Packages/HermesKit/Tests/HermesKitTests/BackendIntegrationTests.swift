@@ -3,7 +3,8 @@ import Testing
 @testable import HermesKit
 
 /// Runs against `Tools/mock-hermes/backend.py` when `HERMES_MOCK_BACKEND` is set
-/// (e.g. `HERMES_MOCK_BACKEND=http://127.0.0.1:19119 swift test`).
+/// (e.g. `HERMES_MOCK_BACKEND=http://127.0.0.1:19119 swift test`), started as Hermes Agent 0.23.4
+/// (`--hermes-version 0.23.4 --session-authority`) so both approval shapes are tested.
 @Suite("Mock backend round trip", .enabled(if: ProcessInfo.processInfo.environment["HERMES_MOCK_BACKEND"] != nil))
 struct BackendIntegrationTests {
     private var baseURL: URL { URL(string: ProcessInfo.processInfo.environment["HERMES_MOCK_BACKEND"]!)! }
@@ -14,6 +15,56 @@ struct BackendIntegrationTests {
         let socket = GatewaySocket(url: try await client.gatewaySocketURL())
         try await socket.connect()
         return (client, socket)
+    }
+
+    private func submit(_ submit: PromptSubmitContract, on socket: GatewaySocket) async throws -> JSONValue {
+        try await socket.request("prompt.submit", submit.params(sessionAuthority: await socket.sessionAuthority))
+    }
+
+    /// The mock with `--session-authority` takes a message only with its submission id, the same id
+    /// again is the same admission, and only from a socket that created or resumed the chat; without
+    /// it, an unknown key is refused as Hermes does (4000).
+    @Test func promptSubmitMatchesTheDispatcher() async throws {
+        let (_, socket) = try await connect()
+        defer { Task { await socket.close() } }
+        let created = try await socket.request("session.create", ["profile": .string("default"), "title": .string("scratch")])
+        let runtime = try #require(created["session_id"]?.stringValue)
+        let message = PromptSubmitContract(sessionID: runtime, text: "Hello", queued: false)
+        if await socket.sessionAuthority {
+            let bare = await #expect(throws: GatewayRPCError.self) {
+                try await socket.request("prompt.submit", message.params(sessionAuthority: false))
+            }
+            #expect(bare?.code == 4001)
+            #expect(bare?.refusalReason == "invalid_params")
+            let first = try await submit(message, on: socket)
+            let again = try await submit(message, on: socket)
+            #expect(first["admission_id"] != nil)
+            #expect(first["status"]?.stringValue == "queued")  // an idle chat's receipt too
+            #expect(again["admission_id"] == first["admission_id"])
+            // Another socket holds none of this one's chats until it resumes one.
+            let (_, other) = try await connect()
+            defer { Task { await other.close() } }
+            var next = PromptSubmitContract(sessionID: runtime, text: "Again")
+            let unresumed = await #expect(throws: GatewayRPCError.self) { try await submit(next, on: other) }
+            #expect(unresumed?.refusalReason == "permission_denied")
+            // A photo upload is refused the same way, so the send resumes for it too.
+            let upload = await #expect(throws: GatewayRPCError.self) {
+                try await other.request("image.attach_bytes", ["session_id": .string(runtime), "content_base64": .string("AA=="), "filename": .string("image-1.jpg")])
+            }
+            #expect(upload.map(PromptSubmitContract.isStaleSession) == true)
+            let stored = try #require(created["stored_session_id"]?.stringValue)
+            let resumed = try await other.request("session.resume", ["session_id": .string(stored), "profile": .string("default")])
+            next.sessionID = try #require(resumed["session_id"]?.stringValue)
+            #expect(try await submit(next, on: other)["admission_id"] != nil)
+        } else {
+            var params = message.params(sessionAuthority: false)
+            params["submission_id"] = .string(message.submissionID)
+            let unknown = await #expect(throws: GatewayRPCError.self) {
+                try await socket.request("prompt.submit", params)
+            }
+            #expect(unknown?.code == 4000)
+            _ = try await submit(message, on: socket)
+        }
     }
 
     @Test func rosterAndTranscript() async throws {
@@ -37,7 +88,9 @@ struct BackendIntegrationTests {
         #expect(asset["data"]?.stringValue?.hasPrefix("data:image/png;base64,") == true)
     }
 
-    @Test func botChatTurnStreamsAndSettles() async throws {
+    /// A turn the mock loses never settles, so the wait is bounded: the test fails in a minute
+    /// instead of holding the run until something outside it gives up.
+    @Test(.timeLimit(.minutes(1))) func botChatTurnStreamsAndSettles() async throws {
         let (_, socket) = try await connect()
         defer { Task { await socket.close() } }
         let list = try await socket.request("session.list", ["profile": .string("writer"), "title": .string(botChatTitle), "include_hidden": .bool(true)])
@@ -49,7 +102,7 @@ struct BackendIntegrationTests {
         let runtime = try #require(resumed["session_id"]?.stringValue)
 
         let messages = await socket.messages()
-        _ = try await socket.request("prompt.submit", ["session_id": .string(runtime), "text": .string("What's new?")])
+        _ = try await submit(PromptSubmitContract(sessionID: runtime, text: "What's new?", queued: false), on: socket)
         var live = LiveTurn(id: "t", sessionID: runtime)
         var settled = false
         for await message in messages {
@@ -66,13 +119,74 @@ struct BackendIntegrationTests {
         #expect(live.turn.steps.contains { if case .tool(let tool) = $0 { tool.status == .succeeded && tool.callID != nil } else { false } })
     }
 
+    /// Hermes Agent 0.23 replays a session's events only to a catch-up in the epoch they were sent
+    /// in (`docs/chat.md` §2, gateway/session_events.py). The cursor's call replays what came after
+    /// it; once the replay is released, the old epoch's cursor gets no events and a new epoch, and the
+    /// chat reloads its stored rows. It needs the mock started as 0.23.4.
+    @Test(.timeLimit(.minutes(1))) func aCatchUpReplaysInItsEpochAndAStaleOneIsAGap() async throws {
+        let (client, socket) = try await connect()
+        defer { Task { await socket.close() } }
+        guard await socket.sessionAuthority else {
+            Issue.record("The mock backend runs without the session authority: start it with --hermes-version 0.23.4 --session-authority")
+            return
+        }
+        let created = try await socket.request("session.create", ["profile": .string("writer"), "title": .string("scratch")])
+        let runtime = try #require(created["session_id"]?.stringValue)
+        let messages = await socket.messages()
+        _ = try await submit(PromptSubmitContract(sessionID: runtime, text: "What's new?", queued: false), on: socket)
+        var cursor = ReplayCursor()
+        var seen: [Int] = []
+        for await message in messages {
+            guard case .frame(.event(let event)) = message, event.sessionID == runtime else { continue }
+            #expect(event.replayEpoch != nil)
+            if cursor.admit(event), let seq = event.seq { seen.append(seq) }
+            if GatewayTurnDecoder.decode(event).contains(where: { $0.event == .settled }) { break }
+        }
+        let epoch = try #require(cursor.epoch)
+        #expect(seen.count > 2)
+
+        // A chat that saw the first half catches up on the rest, in the same epoch.
+        let half = seen[seen.count / 2]
+        let behind = ReplayCursor(seq: half, epoch: epoch)
+        let answer = try await socket.request("session.events.since", behind.sinceParams(sessionID: runtime))
+        let replay = try #require(EventReplay(answer, runtime: runtime, sentEpoch: epoch))
+        #expect(!replay.truncated)
+        #expect(replay.events.compactMap(\.seq) == seen.filter { $0 > half })
+        #expect(replay.epoch == epoch)
+
+        // The same call without the epoch, as the app made it before, gets nothing on 0.23.
+        let unnamed = try await socket.request("session.events.since", ["session_id": .string(runtime), "last_seen": .number(Double(half))])
+        #expect(try #require(EventReplay(unnamed, runtime: runtime)).truncated)
+
+        _ = try await client.rest("api/mock/release-replay", method: "POST", body: .object(["session_id": .string(runtime)]))
+        let stale = try await socket.request("session.events.since", behind.sinceParams(sessionID: runtime))
+        let gap = try #require(EventReplay(stale, runtime: runtime, sentEpoch: epoch))
+        #expect(gap.truncated)
+        #expect(gap.events.isEmpty)
+        #expect(gap.epoch != nil && gap.epoch != epoch)
+        var live = LiveTurn(id: "t", sessionID: runtime)
+        live.note(gap)
+        #expect(live.needsReload)
+    }
+
+    /// Sends a session prompt's answer and says how it went, as the chat reads it.
+    private func send(_ call: SessionPromptCall, on socket: GatewaySocket) async -> SessionPromptOutcome {
+        do {
+            return SessionPrompts.outcome(result: try await socket.request(call.method, call.params))
+        } catch {
+            return SessionPrompts.outcome(error: error)
+        }
+    }
+
+    /// Asks for an approval as the server request gateways before Hermes Agent 0.23 send ("older"
+    /// in the message asks the mock for that shape when it runs as 0.23).
     @Test func approvalsAreServerRequests() async throws {
         let (_, socket) = try await connect()
         defer { Task { await socket.close() } }
         let created = try await socket.request("session.create", ["profile": .string("default"), "title": .string("scratch")])
         let runtime = try #require(created["session_id"]?.stringValue)
         let messages = await socket.messages()
-        _ = try await socket.request("prompt.submit", ["session_id": .string(runtime), "text": .string("please approve the cleanup")])
+        _ = try await submit(PromptSubmitContract(sessionID: runtime, text: "please approve the older cleanup", queued: false), on: socket)
         var answer = ""
         for await message in messages {
             switch message {
@@ -92,6 +206,50 @@ struct BackendIntegrationTests {
         // The gateway path's approved answer (the mock's `chats.py`), which runs the tool and
         // reports the build; the approval request and the response are the contract.
         #expect(answer.contains("succeeded in 41.2 s"))
+    }
+
+    /// Hermes Agent 0.23's session authority asks with an `approval.request` event instead and takes
+    /// the answer as `approval.respond` with exactly four keys (`docs/chat.md` §2). A second answer,
+    /// and one after the turn ended, settle quietly. It needs the mock started as 0.23.4.
+    @Test func approvalsAreSessionEvents() async throws {
+        let (_, socket) = try await connect()
+        defer { Task { await socket.close() } }
+        // A mock without the session authority never asks this way, so passing would prove nothing.
+        guard await socket.sessionAuthority else {
+            Issue.record("The mock backend runs without the session authority: start it with --hermes-version 0.23.4 --session-authority")
+            return
+        }
+        let created = try await socket.request("session.create", ["profile": .string("writer"), "title": .string("scratch")])
+        let runtime = try #require(created["session_id"]?.stringValue)
+        let messages = await socket.messages()
+        _ = try await submit(PromptSubmitContract(sessionID: runtime, text: "please approve the cleanup", queued: false), on: socket)
+        var book = SessionPrompts()
+        var sent: SessionPromptCall?
+        var answer = ""
+        for await message in messages {
+            switch message {
+            case .frame(.request(let request)):
+                Issue.record("a 0.23 gateway asked with a server request: \(request.method)")
+            case .frame(.event(let event)) where event.sessionID == runtime:
+                if case .asked(let prompt)? = SessionPromptEvent(event), case .approval(let approval)? = book.ask(prompt) {
+                    #expect(approval.command?.contains("rm -rf") == true)
+                    let answered = book.answer(prompt.promptID, result: .object(["choice": .string("once"), "all": .bool(false)]), sessionID: runtime)
+                    let call = try #require(answered)
+                    #expect(Set(call.params.keys) == ["session_id", "execution_generation", "prompt_id", "choice"])
+                    #expect(await send(call, on: socket) == .resolved)
+                    #expect(await send(call, on: socket) == .answeredElsewhere)
+                    sent = call
+                }
+                if event.type == "message.complete" { answer = event.payload["text"]?.stringValue ?? "" }
+            default:
+                continue
+            }
+            if !answer.isEmpty { break }
+        }
+        #expect(answer.contains("approved: `once`"))
+        // The turn is over, so its generation is stale: Hermes stopped waiting.
+        let call = try #require(sent)
+        #expect(await send(call, on: socket) == .stoppedWaiting)
     }
 
     /// A model picked after another client closed the chat's session runs the very next message:
@@ -135,10 +293,10 @@ struct BackendIntegrationTests {
         #expect(outcome.effortApplied)
         #expect(outcome.applied == RunSettings(model: picked, effort: .high))
 
-        let answer = try await socket.request(
-            "prompt.submit", ["session_id": .string(outcome.runtime), "text": .string("short hello")],
-            timeout: .seconds(30))
-        #expect(answer["status"]?.stringValue == "streaming")
+        let answer = try await submit(
+            PromptSubmitContract(sessionID: outcome.runtime, text: "short hello", queued: false),
+            on: socket)
+        #expect(SubmitAnswer(result: answer).ownsTheNextTurn)
 
         let calls = try await client.rest("api/mock/calls", query: [URLQueryItem(name: "stored", value: stored)])
         let rows: [JSONValue] = if case .array(let rows)? = calls["calls"] { rows } else { [] }
@@ -160,6 +318,107 @@ struct BackendIntegrationTests {
         guard let model = info?["model"]?.stringValue, !model.isEmpty,
               let provider = info?["provider"]?.stringValue, !provider.isEmpty else { return nil }
         return ModelSelection(provider: provider, model: model)
+    }
+
+    /// Answering from a notification (`docs/notifications.md` §3): the phone opens a socket of its
+    /// own, resumes the chat the notice names and answers in the shape the snapshot asked in
+    /// (`NotificationAnswer`), as `PushResponder` does. On Hermes Agent 0.23 the older
+    /// `approval.respond {session_id, choice, request_id}` is refused; the prompt's four keys go
+    /// through, and a chat that asked the older way is still answered the older way. It needs the
+    /// mock started as 0.23.4.
+    @Test(.timeLimit(.minutes(1))) func notificationAnswersKeepTheirPromptsShape() async throws {
+        let (_, chat) = try await connect()
+        defer { Task { await chat.close() } }
+        guard await chat.sessionAuthority else {
+            Issue.record("The mock backend runs without the session authority: start it with --hermes-version 0.23.4 --session-authority")
+            return
+        }
+        let created = try await chat.request("session.create", ["profile": .string("writer"), "title": .string("notified")])
+        let runtime = try #require(created["session_id"]?.stringValue)
+        let stored = try #require(created["stored_session_id"]?.stringValue)
+
+        /// What a notification action sends: a socket of its own, the chat resumed, then the answer.
+        func phone(_ build: (JSONValue) -> NotificationAnswer) async throws -> (NotificationAnswer, SessionPromptOutcome) {
+            let (_, phone) = try await connect()
+            defer { Task { await phone.close() } }
+            let snapshot = try await phone.request("session.resume", ["session_id": .string(stored), "profile": .string("writer"), "omit_messages": .bool(true)])
+            let answer = build(snapshot)
+            switch answer {
+            case .prompt(let call): return (answer, await send(call, on: phone))
+            case .request(let method, let params): return (answer, answer.outcome(result: try await phone.request(method, params)))
+            case .gone: return (answer, .answeredElsewhere)
+            }
+        }
+        /// Runs a turn and answers what it asks from the phone; the reply it ends with.
+        func turn(_ text: String, answering: (_ id: String, _ question: String?) async throws -> Void) async throws -> String {
+            let messages = await chat.messages()
+            _ = try await submit(PromptSubmitContract(sessionID: runtime, text: text, queued: false), on: chat)
+            for await message in messages {
+                switch message {
+                case .frame(.request(let request)):
+                    // The older shape: the notice names the approval's own request id.
+                    let approval = try #require(GatewayTurnDecoder.approval(from: request))
+                    try await answering(try #require(approval.requestID), nil)
+                case .frame(.event(let event)) where event.sessionID == runtime:
+                    if case .asked(let prompt)? = SessionPromptEvent(event) { try await answering(prompt.promptID, prompt.question) }
+                    if event.type == "message.complete" { return event.payload["text"]?.stringValue ?? "" }
+                default:
+                    continue
+                }
+            }
+            return ""
+        }
+        let fourKeys: Set<String> = ["session_id", "execution_generation", "prompt_id", "choice"]
+
+        // Allow Once. The shape the app sent before is refused first, as 0.23 refuses it.
+        let allowed = try await turn("please approve the cleanup") { id, _ in
+            let (_, older) = try await connect()
+            defer { Task { await older.close() } }
+            let refused = await #expect(throws: GatewayRPCError.self) {
+                try await older.request("approval.respond", ["session_id": .string(stored), "choice": .string("once"), "request_id": .string(id)])
+            }
+            #expect(refused?.code == 4001)
+            #expect(refused?.refusalReason == "invalid_params")
+            let (answer, outcome) = try await phone { .approval(requestID: id, choice: .once, sessionID: stored, snapshot: $0) }
+            guard case .prompt(let call) = answer else { Issue.record("not the prompt's call: \(answer)"); return }
+            #expect(call.method == "approval.respond")
+            #expect(Set(call.params.keys) == fourKeys)
+            #expect(call.params["session_id"]?.stringValue == runtime)
+            #expect(outcome == .resolved)
+            // Answered again (another device got there first): Hermes no longer waits on it.
+            #expect(await send(call, on: chat) == .answeredElsewhere)
+        }
+        #expect(allowed.contains("approved: `once`"))
+
+        let denied = try await turn("please approve the cleanup") { id, _ in
+            let (answer, outcome) = try await phone { .approval(requestID: id, choice: .deny, sessionID: stored, snapshot: $0) }
+            guard case .prompt(let call) = answer else { Issue.record("not the prompt's call: \(answer)"); return }
+            #expect(Set(call.params.keys) == fourKeys)
+            #expect(call.params["choice"]?.stringValue == "deny")
+            #expect(outcome == .resolved)
+        }
+        #expect(denied.contains("didn't delete"))
+
+        // A question choice, found by the question's words.
+        _ = try await turn("clarify dose") { _, question in
+            let words = try #require(question)
+            let (answer, outcome) = try await phone { .question(wanted: words, answer: "2 with dinner", sessionID: stored, snapshot: $0) }
+            guard case .prompt(let call) = answer else { Issue.record("not the prompt's call: \(answer)"); return }
+            #expect(call.method == "clarify.respond")
+            #expect(Set(call.params.keys) == ["session_id", "execution_generation", "prompt_id", "answer"])
+            #expect(call.params["answer"]?.stringValue == "2 with dinner")
+            #expect(outcome == .resolved)
+        }
+
+        // A chat that asked the older way keeps that shape.
+        let older = try await turn("please approve the older cleanup") { id, _ in
+            let (answer, outcome) = try await phone { .approval(requestID: id, choice: .once, sessionID: stored, snapshot: $0) }
+            guard case .request(let method, let params) = answer else { Issue.record("not the older call: \(answer)"); return }
+            #expect(method == "approval.respond")
+            #expect(Set(params.keys) == ["session_id", "choice", "request_id"])
+            #expect(outcome == .resolved)
+        }
+        #expect(older.contains("approved: `once`"))
     }
 
     @Test func routinesRoundTrip() async throws {
@@ -358,10 +617,10 @@ struct BackendIntegrationTests {
         }
 
         let messages = await socket.messages()
-        _ = try await socket.request("prompt.submit", [
-            "session_id": .string(runtime),
-            "text": .string("Quick reply from push notification"),
-        ])
+        _ = try await submit(
+            PromptSubmitContract(sessionID: runtime, text: "Quick reply from push notification", queued: false),
+            on: socket
+        )
         var live = LiveTurn(id: "push-reply", sessionID: runtime)
         var settled = false
         for await message in messages {
@@ -374,6 +633,32 @@ struct BackendIntegrationTests {
         }
         #expect(live.turn.state == .complete)
         #expect(!live.turn.answer.isEmpty)
+    }
+
+    /// A plugin command without a chat of its own (`docs/notifications.md` §1.2): the session
+    /// authority refuses it without a session of the profile it names, so the socket runs it in that
+    /// profile's Bot Chat; the legacy dispatcher gets it as it always did. Both answer it.
+    @Test func aCommandWithoutAChatRunsOnBoth() async throws {
+        let (_, socket) = try await connect()
+        defer { Task { await socket.close() } }
+        let pending: [String: JSONValue] = ["name": .string("memory"), "arg": .string("pending")]
+        #expect(try await socket.request("command.dispatch", pending)["type"]?.stringValue == "exec")
+        var scout = pending
+        scout["profile"] = .string("scout")
+        // Several at once share one lookup per profile.
+        async let first = socket.request("command.dispatch", scout)
+        async let second = socket.request("command.dispatch", scout)
+        #expect(try await [first, second].map { $0["type"]?.stringValue } == ["exec", "exec"])
+        guard await socket.sessionAuthority else { return }
+        // A chat's own command keeps its chat, and a session that isn't there is refused.
+        var stray = pending
+        stray["session_id"] = .string("rt-gone")
+        let refused = await #expect(throws: GatewayRPCError.self) { try await socket.request("command.dispatch", stray) }
+        #expect(refused?.isSessionNotFound == true)
+        let missing = await #expect(throws: GatewayRPCError.self) {
+            try await socket.request("command.dispatch", ["name": .string("no-such-command")])
+        }
+        #expect(missing?.code == 4001 && missing?.refusalReason == "unsupported_command")
     }
 }
 
