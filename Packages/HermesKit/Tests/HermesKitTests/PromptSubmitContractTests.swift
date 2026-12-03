@@ -73,6 +73,16 @@ struct PromptSubmitContractTests {
         #expect(sent.last?["session_id"] == .string("rt-new"))
     }
 
+    @Test func aHiddenTurnKeepsItsDisplayKindAlongsideBotRouting() {
+        let submit = PromptSubmitContract(
+            sessionID: "rt-1", text: "Hi", extras: ["display_kind": .string("hidden")],
+            submissionID: "msg-1", profile: "writer")
+        let params = submit.params(sessionAuthority: true)
+        #expect(params["display_kind"] == .string("hidden"))
+        #expect(params["profile"] == .string("writer"))
+        #expect(params["submission_id"] == .string("msg-1"))
+    }
+
     @Test func onlyAuthoritySubmitsCarryStagedPhotoReferences() {
         var images = StagedImages()
         let photo: JSONValue = .object(["path": .string("/staged/photo.jpg"), "mime": .string("image/jpeg")])
