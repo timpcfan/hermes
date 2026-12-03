@@ -94,6 +94,8 @@ public enum BackendProbeError: Error, LocalizedError, Equatable, Sendable {
 
         if let socketError = error as? GatewaySocket.Failure {
             switch socketError {
+            case .missingExecutionGeneration:
+                return .other(message: socketError.errorDescription ?? "Hermes hasn't identified the running turn yet.", suggestion: nil)
             case .closed(let reason) where reason.localizedCaseInsensitiveContains("sign-in"):
                 return .signInRequired(
                     message: reason,
