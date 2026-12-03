@@ -574,6 +574,14 @@ struct BotConfigurationTests {
         #expect(msg.contains("127.0.0.1"))
         #expect(suggestion?.contains("hermes serve") == true)
 
+        let withheld = BackendProbeError.classify(BackendClient.Failure.tokenNotFound, url: url)
+        guard case .signInRequired(let tokenMessage, let tokenSuggestion) = withheld else {
+            Issue.record("Expected signInRequired for a withheld token, got \(withheld)")
+            return
+        }
+        #expect(tokenMessage == BotModeStop.tokenWithheldSteps)
+        #expect(tokenSuggestion == nil)
+
         let unrouted404 = BackendProbeError.classify(BackendClient.Failure.http(404, "No such API endpoint"), url: url)
         guard case .unsupportedVersion(let oldMsg, let oldSuggestion) = unrouted404 else {
             Issue.record("Expected unsupportedVersion for unrouted 404, got \(unrouted404)")
@@ -698,6 +706,22 @@ struct BackendCheckTests {
         // A backend that failed some other way, or an address that didn't answer, is retried.
         #expect(BotModeStop.after(.backend(signIns: [.password], version: nil), signInRefused: false) == nil)
         #expect(BotModeStop.after(.unreachable("Timed out."), signInRefused: true) == nil)
+    }
+
+    /// A gateway's Webapp (Hermes 0.23) answers `/api/status` as an ungated backend but keeps its
+    /// session token off its page: signing in by itself never works, so Bot Mode stops and asks
+    /// for the token instead of retrying behind "Bots offline".
+    @Test func aWithheldTokenStopsBotModeAndAsksForIt() {
+        let webapp = BackendCheck.backend(signIns: [.automatic, .token], version: "0.23.6")
+        #expect(BotModeStop.after(webapp, signInRefused: false, tokenNotFound: true) == .tokenWithheld)
+        // A token that was read and then refused is a refusal; any other failure is retried.
+        #expect(BotModeStop.after(webapp, signInRefused: true, tokenNotFound: true) == .refused)
+        #expect(BotModeStop.after(webapp, signInRefused: false, tokenNotFound: false) == nil)
+        // Only where signing in by itself was on offer; the gateway's API server stays wrongServer.
+        #expect(BotModeStop.after(.backend(signIns: [.password], version: nil), signInRefused: false, tokenNotFound: true) == nil)
+        #expect(BotModeStop.after(.apiServer, signInRefused: false, tokenNotFound: true) == .wrongServer)
+        #expect(BotModeStop.tokenWithheldSteps.contains("webapp/session-token"))
+        #expect(BotModeStop.tokenWithheldSteps.contains("Session token"))
     }
 
     @Test func showsTheBackendAddressAsTyped() throws {
