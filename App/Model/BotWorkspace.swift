@@ -2417,7 +2417,6 @@ final class BotWorkspace: Identifiable {
             var params: [String: JSONValue] = [
                 "session_id": .string(conversations[session.stableID]?.runtimeSessionID ?? session.id),
                 "idempotency_key": .string(UUID().uuidString),
-                "omit_messages": .bool(true),
             ]
             if let profile = session.profile ?? Optional(keyProfile), !profile.isEmpty {
                 params["profile"] = .string(profile)
@@ -2441,7 +2440,6 @@ final class BotWorkspace: Identifiable {
                     var params: [String: JSONValue] = [
                         "parent_session_id": .string(session.id),
                         "idempotency_key": .string(UUID().uuidString),
-                        "omit_messages": .bool(true),
                     ]
                     if let profile = self.backendProfile, !profile.isEmpty {
                         params["profile"] = .string(profile)

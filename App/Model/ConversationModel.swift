@@ -3044,7 +3044,6 @@ final class ConversationModel: Identifiable {
                     "session_id": .string(runtime),
                     "count": .number(Double(count)),
                     "idempotency_key": .string(UUID().uuidString),
-                    "omit_messages": .bool(true),
                 ])
                 guard let stored = result["stored_session_id"]?.stringValue else { throw HermesError.invalidResponse("session.branch") }
                 let parent = stableKey.flatMap { workspace?.session(forKey: $0) }
