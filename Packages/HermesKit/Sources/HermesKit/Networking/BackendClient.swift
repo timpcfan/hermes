@@ -745,6 +745,12 @@ public actor BackendClient {
 
     /// Sets a chat aside (`POST /api/plugins/hermes-snooze/snooze`). The plugin answers its entry:
     /// `since` and `updated_at` are its clock, so the app adopts them instead of guessing.
+    ///
+    /// `profile` rides the query as well as the body: the gateway picks the profile whose plugin
+    /// host runs the request by `?profile=` (`web_server_plugin_profiles.forward_secondary_plugin_request`),
+    /// and the plugin stores under that host's `HERMES_HOME`. A body-only profile is served by the
+    /// launch profile's host, so the record lands in another profile's store than `/list` reads —
+    /// the chat is archived, no Snoozed row ever appears, and it shows in Settled instead.
     public func snooze(stableID: String, sessionID: String, profile: String, until: Date?) async throws -> SnoozedEntry {
         let body: [String: JSONValue] = [
             "profile": .string(profile),
@@ -753,7 +759,7 @@ public actor BackendClient {
             "until": until.map { .number(Double(Int($0.timeIntervalSince1970))) } ?? .null,
         ]
         let (data, _) = try await send(path: "api/plugins/hermes-snooze/snooze", method: "POST",
-                                       body: .object(body))
+                                       query: Self.profileQuery(profile), body: .object(body))
         let envelope = try JSONDecoder().decode(SnoozeEnvelope.self, from: data)
         guard envelope.ok, var entry = envelope.entry else {
             throw Failure.http(500, "The snooze plugin didn't answer with an entry.")
@@ -764,7 +770,8 @@ public actor BackendClient {
 
     /// Brings a chat back (`POST /api/plugins/hermes-snooze/unsnooze`). `expectedUntil` is the
     /// countdown the app read: the plugin answers 409 when another device changed it, and the
-    /// current list is read so the caller can adopt the newer one.
+    /// current list is read so the caller can adopt the newer one. The profile rides the query for
+    /// the same reason as `snooze`: it is what the gateway routes the plugin host by.
     public func unsnooze(stableID: String, profile: String, expectedUntil: Date?) async throws -> UnsnoozeOutcome {
         let body: [String: JSONValue] = [
             "profile": .string(profile),
@@ -773,7 +780,7 @@ public actor BackendClient {
         ]
         do {
             let (data, _) = try await send(path: "api/plugins/hermes-snooze/unsnooze", method: "POST",
-                                           body: .object(body))
+                                           query: Self.profileQuery(profile), body: .object(body))
             let envelope = try JSONDecoder().decode(UnsnoozeEnvelope.self, from: data)
             return .deleted(envelope.deleted ?? false)
         } catch Failure.http(409, _) {

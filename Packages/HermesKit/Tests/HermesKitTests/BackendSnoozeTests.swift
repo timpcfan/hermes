@@ -87,6 +87,9 @@ struct BackendSnoozeTests {
         let request = try #require(StubProtocol.requests(for: host).first)
         #expect(request.httpMethod == "POST")
         #expect(request.url?.path() == "/api/plugins/hermes-snooze/snooze")
+        // The gateway picks the profile's plugin host by the query; the body's `profile` is not
+        // enough, or the record lands in the launch profile's store (`docs/inbox.md` §2a).
+        #expect(queryItems(of: request) == ["profile": "ada"])
         let sent = try body(of: request)
         #expect(sent["profile"]?.stringValue == "ada")
         #expect(sent["stable_id"]?.stringValue == "s1")
@@ -108,6 +111,7 @@ struct BackendSnoozeTests {
 
         _ = try await client.snooze(stableID: "s1", sessionID: "s1", profile: "default", until: nil)
         let request = try #require(StubProtocol.requests(for: host).first)
+        #expect(queryItems(of: request) == ["profile": "default"])
         let sent = try body(of: request)
         #expect(sent["until"] == .null)
     }
@@ -128,6 +132,7 @@ struct BackendSnoozeTests {
         let request = try #require(StubProtocol.requests(for: host).first)
         #expect(request.httpMethod == "POST")
         #expect(request.url?.path() == "/api/plugins/hermes-snooze/unsnooze")
+        #expect(queryItems(of: request) == ["profile": "ada"])
         let sent = try body(of: request)
         #expect(sent["stable_id"]?.stringValue == "s1")
         #expect(sent["expected_until"]?.doubleValue == 1_764_007_200)
@@ -167,6 +172,7 @@ struct BackendSnoozeTests {
 
         let requests = StubProtocol.requests(for: host)
         #expect(requests.count == 2)
+        #expect(queryItems(of: requests[0]) == ["profile": "ada"])
         #expect(requests[1].url?.path() == "/api/plugins/hermes-snooze/list")
         #expect(queryItems(of: requests[1]) == ["profile": "ada"])
     }
