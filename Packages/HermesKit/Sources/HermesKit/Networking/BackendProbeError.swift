@@ -48,10 +48,7 @@ public enum BackendProbeError: Error, LocalizedError, Equatable, Sendable {
                     suggestion: "Check the dashboard credentials configured for `hermes serve`."
                 )
             case .tokenNotFound:
-                return .signInRequired(
-                    message: "This backend requires a sign-in or a local session token.",
-                    suggestion: "Use Automatic only on the same computer as `hermes serve`; otherwise choose Session token or Username & password."
-                )
+                return .signInRequired(message: BotModeStop.tokenWithheldSteps, suggestion: nil)
             case .rateLimited:
                 return .signInRequired(
                     message: failure.errorDescription ?? "Too many sign-in attempts.",
