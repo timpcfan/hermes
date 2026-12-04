@@ -470,11 +470,14 @@ public actor BackendClient {
     // MARK: - Sessions
 
     /// A profile's transcript, the authority Desktop renders from.
-    public func transcript(storedSessionID: String, profile: String?, limit: Int = SessionTranscript.firstPage, offset: Int = 0) async throws -> SessionTranscript {
+    public func transcript(
+        storedSessionID: String, profile: String?, limit: Int = SessionTranscript.firstPage, offset: Int = 0,
+        order: String = "latest"
+    ) async throws -> SessionTranscript {
         var query = [
             URLQueryItem(name: "limit", value: String(limit)),
             URLQueryItem(name: "offset", value: String(offset)),
-            URLQueryItem(name: "order", value: "latest"),
+            URLQueryItem(name: "order", value: order),
             URLQueryItem(name: "include_compacted", value: "true"),
         ]
         if let profile { query.append(URLQueryItem(name: "profile", value: profile)) }
@@ -1110,6 +1113,13 @@ public actor BackendClient {
     public func memorySettings(profile: String?) async throws -> MemorySettings {
         let (data, _) = try await send(path: "api/config", query: Self.profileQuery(profile))
         return MemorySettings(config: try JSONValue.decode(data))
+    }
+
+    /// The configured language for automatic chat titles (`auxiliary.title_generation.language`
+    /// in `GET /api/config?profile=`), or nil when unset.
+    public func titleGenerationLanguage(profile: String?) async throws -> String? {
+        let (data, _) = try await send(path: "api/config", query: Self.profileQuery(profile))
+        return AutoTitle.language(from: try JSONValue.decode(data))
     }
 
     /// Sets `memory.<key>` in the profile's config (`PUT /api/config`, deep-merged):
