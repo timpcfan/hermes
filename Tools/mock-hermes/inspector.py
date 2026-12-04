@@ -160,6 +160,14 @@ STATE = {
     "pace": 0.0,                  # seconds between drive_preview calls
 }
 
+ONESHOT = {
+    "calls": [],
+    "delay": 0.0,
+    "fail": None,
+    "empty": False,
+    "languages": {"default": "Chinese"},
+}
+
 PROCESSES = {}  # process id -> {command, cwd, pid, started, running, exit_code, exited_at, output}
 
 
@@ -200,6 +208,38 @@ def install(backend_globals, gateway_module, chats_module, projects_module, dev_
     routes[("POST", "/api/mock/inspector/dev")] = mock_dev
     routes[("POST", "/api/mock/inspector/turn")] = mock_turn
     routes[("POST", "/api/mock/inspector/pace")] = lambda q, b: (200, {"pace": STATE.update(pace=float(b.get("seconds") or 0)) or STATE["pace"]})
+    routes[("GET", "/api/mock/inspector/oneshot")] = mock_oneshot_get
+    routes[("POST", "/api/mock/inspector/oneshot")] = mock_oneshot_set
+    previous_get, previous_put = routes.get(("GET", "/api/config")), routes.get(("PUT", "/api/config"))
+
+    def get_config(query, body):
+        status, config = previous_get(query, body) if previous_get else (200, {})
+        if status != 200:
+            return status, config
+        profile = ((query.get("profile") or [""])[0] or "default").strip() or "default"
+        with LOCK:
+            lang = ONESHOT["languages"].get(profile, "")
+        merged = dict(config)
+        aux = dict(merged.get("auxiliary") or {})
+        tg = dict(aux.get("title_generation") or {})
+        tg["language"] = lang
+        aux["title_generation"] = tg
+        merged["auxiliary"] = aux
+        return 200, merged
+
+    def put_config(query, body):
+        incoming = (body or {}).get("config") or {}
+        profile = ((body or {}).get("profile") or (query.get("profile") or [""])[0] or "default").strip() or "default"
+        tg = (incoming.get("auxiliary") or {}).get("title_generation")
+        if isinstance(tg, dict) and "language" in tg:
+            with LOCK:
+                ONESHOT["languages"][profile] = str(tg.get("language") or "")
+        if previous_put:
+            return previous_put(query, body)
+        return 200, {"ok": True}
+
+    routes[("GET", "/api/config")] = get_config
+    routes[("PUT", "/api/config")] = put_config
     B["WS_ROUTES"]["/api/display/ws"] = display_socket
     methods = B["METHODS"]
     methods["llm.oneshot"] = llm_oneshot
@@ -271,6 +311,58 @@ def seed_chat():
         G.add_message(stored, "assistant", "Here's version 2: Pro in ink with the violet button, Free kept quiet.\n\n```html\n" + pricing_html(2) + "\n```", timestamp=now - 2 * 3600)
         P.place(G.SESSIONS[stored], ROOT, BRANCH)
     STATE["artifact_versions"][stored] = 2
+    # Sample chat with an English opening and a vague/mismatched title, for testing Auto-name.
+    titled = "20261013_152000_title01"
+    with G.LOCK:
+        G.session_row(
+            titled,
+            "Quick question",
+            "api_server",
+            now - 1800,
+            now - 90,
+            "Hey, can we debug why Safari drops our WebSocket connection on port 19119 after 30 seconds?",
+        )
+        G.add_message(
+            titled,
+            "user",
+            "Hey, can we debug why Safari drops our WebSocket connection on port 19119 after 30 seconds?",
+            timestamp=now - 1800,
+        )
+        G.add_message(
+            titled,
+            "assistant",
+            "",
+            timestamp=now - 1790,
+            tool_calls=[{"id": "call_ws_1", "type": "function", "function": {"name": "terminal", "arguments": '{"command": "rg idle_timeout"}'}}],
+        )
+        G.add_message(
+            titled,
+            "tool",
+            '{"output": "proxy_read_timeout 30s;", "exit_code": 0}',
+            timestamp=now - 1785,
+            tool_call_id="call_ws_1",
+            tool_name="terminal",
+        )
+        G.add_message(
+            titled,
+            "assistant",
+            "Looks like the reverse proxy closes idle WebSocket connections after 30 seconds without a ping frame.",
+            timestamp=now - 1770,
+        )
+        G.add_message(
+            titled,
+            "user",
+            "Nice catch. Let's add a 15-second heartbeat ping in GatewaySocket.swift and test reconnects.",
+            timestamp=now - 180,
+        )
+        G.add_message(
+            titled,
+            "assistant",
+            "Added the 15-second heartbeat ping in GatewaySocket.swift and confirmed reconnects stay alive.",
+            timestamp=now - 90,
+        )
+        G.SESSIONS[titled]["tool_call_count"] = 1
+        G.SESSIONS[titled]["_last_read_at"] = now - 60
 
 
 def pricing_html(version):
@@ -1073,11 +1165,120 @@ def commit_context(query, body):
     return 200, {"diff": "\n".join(diffs), "recent": recent}
 
 
+def mock_oneshot_get(query, body):
+    with LOCK:
+        return 200, {
+            "count": len(ONESHOT["calls"]),
+            "calls": list(ONESHOT["calls"]),
+            "delay": ONESHOT["delay"],
+            "fail": ONESHOT["fail"],
+            "empty": ONESHOT["empty"],
+            "languages": dict(ONESHOT["languages"]),
+        }
+
+
+def mock_oneshot_set(query, body):
+    body = body or {}
+    with LOCK:
+        if body.get("reset"):
+            ONESHOT["calls"].clear()
+            ONESHOT["delay"] = 0.0
+            ONESHOT["fail"] = None
+            ONESHOT["empty"] = False
+        if "delay" in body:
+            ONESHOT["delay"] = max(0.0, float(body["delay"] or 0.0))
+        if "fail" in body:
+            ONESHOT["fail"] = body["fail"] if body["fail"] else None
+        if "empty" in body:
+            ONESHOT["empty"] = bool(body["empty"])
+        if "language" in body:
+            profile = str(body.get("profile") or "default").strip() or "default"
+            ONESHOT["languages"][profile] = str(body.get("language") or "")
+        return 200, {
+            "count": len(ONESHOT["calls"]),
+            "delay": ONESHOT["delay"],
+            "fail": ONESHOT["fail"],
+            "empty": ONESHOT["empty"],
+            "languages": dict(ONESHOT["languages"]),
+        }
+
+
+def _generate_mock_title(instructions, user_input):
+    low_inst = (instructions or "").lower()
+    low_in = (user_input or "").lower()
+    want_zh = (
+        "write the title in chinese" in low_inst
+        or "write the title in zh" in low_inst
+        or "中文" in (instructions or "")
+    )
+    if "gatewaysocket" in low_in or "websocket" in low_in or "19119" in low_in:
+        return "修复 GatewaySocket.swift 心跳断连" if want_zh else "Fix GatewaySocket.swift WebSocket heartbeat"
+    if "pricing card" in low_in:
+        return "设计 Free 与 Pro 定价卡片" if want_zh else "Free and Pro pricing card design"
+    if "swift 6" in low_in:
+        return "Swift 6 并发迁移方案" if want_zh else "Swift 6 concurrency migration plan"
+    if "attention sinks" in low_in:
+        return "Attention Sinks 文献综述" if want_zh else "Attention sinks literature review"
+    if "certificates" in low_in:
+        return "轮换 Staging 证书" if want_zh else "Rotate staging certificates"
+    if "decommission" in low_in:
+        return "旧集群下线迁移" if want_zh else "Old cluster decommission"
+    if "homelab" in low_in:
+        return "Homelab 节点巡检修复" if want_zh else "Homelab node service recovery"
+    # Generic concise title derived from the first user line.
+    first_line = ""
+    for line in (user_input or "").splitlines():
+        cleaned = line.strip()
+        if cleaned.lower().startswith("user:"):
+            first_line = cleaned[5:].strip()
+            break
+    if not first_line:
+        first_line = (user_input or "").strip().splitlines()[0] if (user_input or "").strip() else "Chat summary"
+    words = first_line.split()[:6]
+    summary = " ".join(words).rstrip(".!?,;:")
+    if want_zh:
+        return f"讨论 {summary[:24]}"
+    return summary or "Chat summary"
+
+
 def llm_oneshot(params):
-    if params.get("template") == "commit_message":
+    params = params or {}
+    template = (params.get("template") or "").strip() or None
+    instructions = str(params.get("instructions") or "")
+    user_input = str(params.get("input") or "")
+    task = (params.get("task") or "title_generation").strip() or "title_generation"
+    profile = params.get("profile")
+    with LOCK:
+        ONESHOT["calls"].append({
+            "task": task,
+            "template": template,
+            "profile": profile,
+            "session_id": params.get("session_id"),
+            "instructions": instructions,
+            "input": user_input,
+            "temperature": params.get("temperature"),
+            "max_tokens": params.get("max_tokens"),
+            "timestamp": time.time(),
+        })
+        delay = ONESHOT["delay"]
+        fail = ONESHOT["fail"]
+        empty = ONESHOT["empty"]
+    print(f"[mock-oneshot] task={task} template={template} profile={profile} input_len={len(user_input)}", flush=True)
+    if delay > 0:
+        time.sleep(delay)
+    if fail:
+        msg = fail if isinstance(fail, str) else "provider unavailable"
+        raise B["RPCError"](5030, f"one-shot generation failed: {msg}")
+    if empty:
+        return {"text": ""}
+    if template == "commit_message":
         if "Add the beta sign-up page" in str((params.get("variables") or {}).get("avoid") or ""):
             return {"text": "Beta sign-up page with validation\n\nThe form checks the address before posting and thanks people with the TestFlight link."}
         return {"text": "Add the beta sign-up page\n\nForm with email validation, success state and a TestFlight link."}
+    if not template and not instructions.strip() and not user_input.strip():
+        raise B["RPCError"](4030, "llm.oneshot requires a template or instructions/input")
+    if task == "title_generation":
+        return {"text": _generate_mock_title(instructions, user_input)}
     return {"text": "Done."}
 
 

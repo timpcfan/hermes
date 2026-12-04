@@ -123,4 +123,24 @@ public struct SettledList: Equatable, Sendable {
     public func session(forKey key: String) -> HermesSession? {
         rows.first { $0.stableID == key || $0.id == key }
     }
+
+    /// Replaces a loaded settled row in place (e.g. after a rename), preserving metadata that a
+    /// partial edit receipt does not carry.
+    public mutating func update(_ updated: HermesSession) {
+        guard let index = rows.firstIndex(where: { $0.stableID == updated.stableID }) else { return }
+        rows[index] = Self.merged(existing: rows[index], updated: updated)
+    }
+
+    /// Merges an updated session over an existing row while preserving list-only fields.
+    public static func merged(existing: HermesSession, updated: HermesSession) -> HermesSession {
+        var merged = updated
+        merged.lastActive = existing.lastActive
+        merged.preview = existing.preview
+        merged.lineageRootID = existing.lineageRootID
+        merged.profile = updated.profile ?? existing.profile
+        merged.keyProfile = updated.keyProfile ?? existing.keyProfile
+        merged.gitRepoRoot = updated.gitRepoRoot ?? existing.gitRepoRoot
+        merged.isDefaultProfile = updated.isDefaultProfile ?? existing.isDefaultProfile
+        return merged
+    }
 }

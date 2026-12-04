@@ -640,9 +640,19 @@ The design also gives ⌥⌘↓ to "next mention"; in group chats the mention pi
   out. A row's countdown is read on the plugin's clock, so a phone whose clock is off still says
   the right thing. Every Snooze and Un-snooze greys out while that profile's plugin isn't
   installed or the gateway is away.
-- **Menus:** Mark as Read / Unread, Pin, Mute ▸ first, then Rename…, Branch, Checkpoints…, Copy
-  Session ID, Snooze ▸, Settle, Delete…; a snoozed row: Un-snooze, Change Snooze ▸, Rename…, Copy
-  Session ID, Delete…; a settled row: Un-settle, Rename…, Copy Session ID, Delete…. Bot menus:
+- **Auto-name** (`AutoTitle`, `BotWorkspace.autoName`): right after Rename… on Main, snoozed and
+  settled row menus (omitted on waiting chats, disabled when Bot Mode isn't connected or while a
+  request for that chat is already running). Reads the opening user message and recent plain-text
+  turns (skipping tool rows and machine-authored openers, up to ~1,000 characters), checks the
+  row's profile `auxiliary.title_generation.language` (`GET /api/config?profile=`; blank or
+  unreadable matches the user's messages), calls `llm.oneshot` (`task: "title_generation"`), cleans
+  the returned line (prefix, quotes, whitespace, trailing punctuation, 100-character cap) and writes
+  it back through `rename(_:to:)`. A failure or empty answer leaves the current title alone and
+  shows the error alert.
+- **Menus:** Mark as Read / Unread, Pin, Mute ▸ first, then Rename…, Auto-name, Branch,
+  Checkpoints…, Copy Session ID, Snooze ▸, Settle, Delete…; a snoozed row: Un-snooze, Change
+  Snooze ▸, Rename…, Auto-name, Copy Session ID, Delete…; a settled row: Un-settle, Rename…,
+  Auto-name, Copy Session ID, Delete…. Bot menus:
   Mark as Read / Unread, Pin, Mute ▸, then Edit Bot…, Routines…, Hide, Copy @handle.
 - **Counts outside the list:**
   - iPhone's back button, over a pushed chat: unread chats (not messages) elsewhere, muted and

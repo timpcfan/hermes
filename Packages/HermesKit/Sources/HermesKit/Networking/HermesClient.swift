@@ -316,11 +316,11 @@ public struct HermesClient: Sendable {
     /// from the end; rows still come oldest first).
     /// - Parameter includeCompacted: also the rows compression set aside (`include_compacted`), where
     ///   older widget payloads stay (`docs/widgets.md` §2).
-    public func transcript(sessionID: String, limit: Int = SessionTranscript.firstPage, offset: Int = 0, includeCompacted: Bool = false) async throws -> SessionTranscript {
+    public func transcript(sessionID: String, limit: Int = SessionTranscript.firstPage, offset: Int = 0, includeCompacted: Bool = false, order: String = "latest") async throws -> SessionTranscript {
         var query = [
             URLQueryItem(name: "limit", value: String(limit)),
             URLQueryItem(name: "offset", value: String(offset)),
-            URLQueryItem(name: "order", value: "latest"),
+            URLQueryItem(name: "order", value: order),
         ]
         if includeCompacted { query.append(URLQueryItem(name: "include_compacted", value: "true")) }
         let envelope: MessagesEnvelope = try await get(["api", "sessions", sessionID, "messages"], query: query)
