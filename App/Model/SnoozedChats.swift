@@ -555,6 +555,20 @@ final class SnoozedChats {
         return rows[key]
     }
 
+    func update(_ updated: HermesSession) {
+        let key = updated.stableID
+        var changed = false
+        if let existing = rows[key] {
+            rows[key] = SettledList.merged(existing: existing, updated: updated)
+            changed = true
+        }
+        if let revealed, revealed.stableID == key {
+            self.revealed = SettledList.merged(existing: revealed, updated: updated)
+            changed = true
+        }
+        if changed { revision &+= 1 }
+    }
+
     func contains(_ key: String) -> Bool {
         visibleKeys.contains(key)
     }

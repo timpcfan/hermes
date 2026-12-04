@@ -623,6 +623,10 @@ struct SidebarView: View {
                     renameText = session.title ?? ""
                     renaming = session
                 }
+                Button("Auto-name", systemImage: "wand.and.rays") {
+                    autoName(session)
+                }
+                .disabled(!workspace.canAutoName(session))
                 Button("Copy Session ID", systemImage: "number") { Pasteboard.copy(session.id) }
                 Divider()
                 Button("Delete…", systemImage: "trash", role: .destructive) { deleting = session }
@@ -704,6 +708,10 @@ struct SidebarView: View {
                     renameText = session.title ?? ""
                     renaming = session
                 }
+                Button("Auto-name", systemImage: "wand.and.rays") {
+                    autoName(session)
+                }
+                .disabled(!workspace.canAutoName(session))
                 Button("Copy Session ID", systemImage: "number") { Pasteboard.copy(session.id) }
                 Divider()
                 Button("Delete…", systemImage: "trash", role: .destructive) { deleting = session }
@@ -830,6 +838,10 @@ struct SidebarView: View {
             renameText = session.title ?? ""
             renaming = session
         }
+        Button("Auto-name", systemImage: "wand.and.rays") {
+            autoName(session)
+        }
+        .disabled(!workspace.canAutoName(session))
         if workspace.capabilities?.features.sessionFork != false {
             Button("Branch", systemImage: "arrow.triangle.branch") {
                 Task { await run { try await workspace.fork(session) } }
@@ -974,6 +986,10 @@ struct SidebarView: View {
         guard let session = renaming else { return }
         let title = renameText
         Task { await run { try await workspace.rename(session, to: title) } }
+    }
+
+    private func autoName(_ session: HermesSession) {
+        Task { await run { try await workspace.autoName(session) } }
     }
 
     private func delete(_ session: HermesSession) {

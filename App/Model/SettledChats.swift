@@ -243,6 +243,13 @@ final class SettledChats {
         return list.session(forKey: key)
     }
 
+    func update(_ updated: HermesSession) {
+        list.update(updated)
+        if let revealed, revealed.stableID == updated.stableID {
+            self.revealed = SettledList.merged(existing: revealed, updated: updated)
+        }
+    }
+
     /// Whether this chat is settled as far as the app knows.
     func contains(_ key: String) -> Bool {
         session(forKey: key) != nil
