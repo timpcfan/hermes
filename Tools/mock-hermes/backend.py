@@ -4371,11 +4371,19 @@ class Handler(BaseHTTPRequestHandler):
                 # A proxy in front of a dashboard that stopped answering (502), or a chat Hermes no longer has (404).
                 gone = HISTORY_DOWN["status"] == 404
                 return self.send_json(HISTORY_DOWN["status"], {"detail": "Session not found" if gone else "Bad Gateway"})
+            chat = gateway_chat(sid, profile)
             with LOCK:
                 session = STORED.get(sid)
-                if session is None or session["profile"] != profile:
+                if session is not None and session["profile"] != profile:
+                    session = None
+                if session is not None:
+                    raw_rows = list(session["messages"])
+                elif chat is not None:
+                    with GATEWAY[0].LOCK:
+                        raw_rows = list(GATEWAY[0].MESSAGES.get(sid, []))
+                else:
                     return self.send_json(404, {"detail": "Session not found"})
-                rows, pagination = GATEWAY_PAGING[0](list(session["messages"]), query) if GATEWAY_PAGING else (session["messages"][-int(query.get("limit", ["500"])[0]):], {})
+                rows, pagination = GATEWAY_PAGING[0](raw_rows, query) if GATEWAY_PAGING else (raw_rows[-int(query.get("limit", ["500"])[0]):], {})
             return self.send_json(200, {"session_id": sid, "profile": profile, "messages": rows, "pagination": pagination})
         match = re.fullmatch(r"/api/sessions/([^/]+)(/mutation-snapshot)?", url.path)
         if match:
