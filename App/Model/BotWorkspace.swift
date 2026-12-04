@@ -78,6 +78,8 @@ final class BotWorkspace: Identifiable {
     private(set) var sessions: [HermesSession] = []
     /// Bumped with each change to `allSessions`: what the inbox's regions are cached against.
     private(set) var sessionsRevision = 0
+    /// Chats currently running one-shot auto-naming (`autoName(_:)`), keyed by `stableID`.
+    private(set) var autoNamingIDs: Set<String> = []
     @ObservationIgnored private var sessionsSave: Task<Void, Never>?
 
     /// The list as it stands goes on the device a moment after it changes (a deleted, archived or
@@ -2125,6 +2127,94 @@ final class BotWorkspace: Identifiable {
         if let updated { replace(session, with: updated) }
     }
 
+    func isAutoNaming(_ session: HermesSession) -> Bool {
+        autoNamingIDs.contains(session.stableID)
+    }
+
+    /// Auto-naming calls `llm.oneshot` on the Bot Mode socket, so it requires a connected roster
+    /// and is disabled while a request for the same chat is already in flight (`docs/inbox.md` §5).
+    func canAutoName(_ session: HermesSession) -> Bool {
+        roster?.isConnected == true && !isAutoNaming(session)
+    }
+
+    /// Names the chat from its opening user message and recent turns using `llm.oneshot`
+    /// (`task: "title_generation"`), then writes the title back via `rename(_:to:)`
+    /// (`docs/inbox.md` §5).
+    func autoName(_ session: HermesSession) async throws {
+        let key = session.stableID
+        guard !autoNamingIDs.contains(key) else { return }
+        guard let roster, roster.isConnected else {
+            throw BackendCapabilities.Failure.needsSignIn(domain: .sessions)
+        }
+        autoNamingIDs.insert(key)
+        defer { autoNamingIDs.remove(key) }
+
+        let targetProfile = session.keyProfile ?? session.profile ?? backendProfile
+
+        let recent = try await fetchAutoTitleTranscript(for: session, limit: 60, order: "latest")
+        let opening: [SessionMessage]
+        if recent.hasEarlier {
+            opening = (try? await fetchAutoTitleTranscript(for: session, limit: 12, order: "oldest"))?.messages ?? []
+        } else {
+            opening = []
+        }
+        let messages = AutoTitle.mergeMessages(opening: opening, recent: recent.messages)
+        guard let excerpt = AutoTitle.excerpt(from: messages) else {
+            throw HermesError.invalidResponse(
+                String(localized: "There aren't enough messages in this chat to name it.")
+            )
+        }
+
+        let language = try? await roster.boardClient.titleGenerationLanguage(profile: targetProfile)
+        let params = AutoTitle.oneshotParams(excerpt: excerpt, language: language, profile: targetProfile)
+        let result = try await roster.request("llm.oneshot", params, timeout: .seconds(60))
+        guard let rawTitle = result["text"]?.stringValue,
+              let cleaned = AutoTitle.cleanTitle(rawTitle)
+        else {
+            throw HermesError.invalidResponse(
+                String(localized: "Hermes couldn't come up with a title for this chat.")
+            )
+        }
+
+        try await rename(session, to: cleaned)
+    }
+
+    private func fetchAutoTitleTranscript(
+        for session: HermesSession,
+        limit: Int,
+        order: String
+    ) async throws -> SessionTranscript {
+        if let keyProfile = session.keyProfile {
+            guard let backend = roster?.boardClient ?? roster?.backendClient else {
+                throw BackendCapabilities.Failure.needsSignIn(domain: .sessions)
+            }
+            return try await backend.transcript(
+                storedSessionID: session.id,
+                profile: keyProfile,
+                limit: limit,
+                order: order
+            )
+        }
+        let profile = session.profile ?? backendProfile ?? "default"
+        let transcript = try await performSessionRoute(
+            backend: { backend in
+                try await backend.transcript(
+                    storedSessionID: session.id,
+                    profile: profile,
+                    limit: limit,
+                    order: order
+                )
+            },
+            legacy: { client in
+                try await client.transcript(sessionID: session.id, limit: limit, order: order)
+            }
+        )
+        guard let transcript else {
+            throw BackendCapabilities.Failure.needsSignIn(domain: .sessions)
+        }
+        return transcript
+    }
+
     func setPinned(_ session: HermesSession, _ pinned: Bool) async throws {
         guard roster != nil || client != nil else { return }
         // A project chat older than the loaded pages joins the list as it's pinned: Hermes lists
@@ -2481,17 +2571,11 @@ final class BotWorkspace: Identifiable {
     }
 
     private func replace(_ session: HermesSession, with updated: HermesSession) {
-        guard let index = allSessions.firstIndex(where: { $0.stableID == session.stableID }) else { return }
-        var merged = updated
-        merged.lastActive = allSessions[index].lastActive
-        merged.preview = allSessions[index].preview
-        merged.lineageRootID = allSessions[index].lineageRootID
-        // The gateway's API rows carry no profile; the list's tagging stays (`docs/inbox.md` §9).
-        merged.profile = updated.profile ?? allSessions[index].profile
-        merged.keyProfile = updated.keyProfile ?? allSessions[index].keyProfile
-        merged.gitRepoRoot = updated.gitRepoRoot ?? allSessions[index].gitRepoRoot
-        merged.isDefaultProfile = updated.isDefaultProfile ?? allSessions[index].isDefaultProfile
-        allSessions[index] = merged
+        if let index = allSessions.firstIndex(where: { $0.stableID == session.stableID }) {
+            allSessions[index] = SettledList.merged(existing: allSessions[index], updated: updated)
+        }
+        settled?.update(updated)
+        snoozed?.update(updated)
     }
 
     // MARK: - Staying connected
