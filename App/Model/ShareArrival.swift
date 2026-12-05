@@ -191,9 +191,15 @@ final class ShareArrival {
     }
 
     /// The chat a share goes into, opened and on screen.
+    ///
+    /// The chat and the new-chat draft are Chats-mode screens: in Bots mode the draft's route is
+    /// the Bot list, so the screen a share landed in wouldn't show at all. So the mode is put on
+    /// screen first (`show(mode:)` leaves the person's own choice of tab saved). A Bot Chat is the
+    /// Bots mode's own screen.
     private func conversation(for placement: ShareDestination.Placement, in workspace: BotWorkspace) -> Target {
         switch placement {
         case .newChat(let profile):
+            workspace.show(mode: .chats)
             workspace.startNewChat(in: profile)
             // The draft's `newChatProfile` remembers itself as the profile New Chat starts in
             // (`ConversationModel.newChatProfile`). A share must not change that, so the profile
@@ -206,10 +212,11 @@ final class ShareArrival {
             workspace.draft.model = workspace.preferredModel(for: profile ?? workspace.bot.profileName)
             return .draft
         case .chat(let key, _):
+            workspace.show(mode: .chats)
             workspace.open(workspace.session(forKey: key) ?? .placeholder(forKey: key))
             return .session(key)
         case .botChat(let bot):
-            workspace.sidebarMode = .bots
+            workspace.show(mode: .bots)
             workspace.pick(.bot(bot))
             return .bot(bot)
         }

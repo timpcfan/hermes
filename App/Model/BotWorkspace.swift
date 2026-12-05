@@ -405,6 +405,7 @@ final class BotWorkspace: Identifiable {
     var sidebarMode: SidebarMode {
         didSet {
             guard sidebarMode != oldValue else { return }
+            guard !isShowingMode else { return }
             UserDefaults.standard.set(sidebarMode.rawValue, forKey: "sidebarMode.\(id.uuidString)")
             // Each mode remembers what it last showed.
             selectionByMode[oldValue] = selection
@@ -413,6 +414,22 @@ final class BotWorkspace: Identifiable {
         }
     }
     @ObservationIgnored private var selectionByMode: [SidebarMode: SidebarItem?] = [:]
+    /// Set while `show(mode:)` puts a mode on screen for a screen opened from elsewhere.
+    @ObservationIgnored private var isShowingMode = false
+
+    /// Puts `mode` on screen for a screen that opens from elsewhere rather than from the sidebar
+    /// (a share landing in a composer, `docs/share.md` §4). It isn't the person switching: the
+    /// mode they chose stays saved for the next launch, and the other mode's remembered
+    /// selection isn't restored under the screen about to open.
+    func show(mode: SidebarMode) {
+        guard sidebarMode != mode else { return }
+        // The mode it leaves still remembers what it was showing.
+        selectionByMode[sidebarMode] = selection
+        isShowingMode = true
+        sidebarMode = mode
+        isShowingMode = false
+        searchText = ""
+    }
     /// A conversation waiting for its first message.
     private(set) var draft: ConversationModel!
     /// Talk was asked for before its chat was on screen.

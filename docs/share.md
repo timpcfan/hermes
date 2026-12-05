@@ -120,6 +120,12 @@ what is there and starts nothing.
 5. `ShareInbox.consume` takes the share out of the inbox once it is in the composer. Anything that
    failed stays for the next time the app opens.
 
+The chat a share lands in is put on screen. A chat and the new-chat draft are Chats-mode screens,
+so the mode is put on screen first (`BotWorkspace.show(mode:)`) when the gateway was left on Bots;
+a Bot Chat is the Bots mode's own screen. That isn't the person switching: the mode they chose
+stays saved for the next launch, and the other mode's remembered selection isn't restored under
+the screen that opens.
+
 A gateway that was removed from the app leaves the share in the inbox: it never lands in another
 gateway's chat.
 
