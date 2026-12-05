@@ -1,0 +1,174 @@
+# Sharing into Hermes (iOS)
+
+Sharing a file, image, PDF, link or plain text from another app's share sheet into Hermes, and
+landing it in a chat on a gateway and profile the person picks. iPhone and iPad only; the Mac has
+no share extension in this release.
+
+Two processes take part, and neither sends anything by itself:
+
+1. **The share extension** (`HermesShare.appex`) never touches the network and holds no
+   credentials. It reads a snapshot the app wrote, lets the person choose where the share goes,
+   copies the items into the App Group's inbox and asks the system to open the app.
+2. **The app** reads the inbox, checks the choice against the gateway as it is now, and puts the
+   files and words in that chat's composer. The person taps Send; sending goes through the
+   existing path ([chat.md](chat.md) §2), with no second way to send.
+
+| Code | What it is |
+|---|---|
+| `HermesKit/Sharing` | The rules, with tests: `ShareManifest` (what a share is), `ShareInbox` (the folder layout, the 20 MB limit, taking a share out), `ShareSnapshot` (what the extension may offer, and when it is stale), `ShareLink` (`hermesapp://share?inbox=`), `ShareDestination` (the choice checked against the live gateway), `ShareItemType` / `ShareItemLoader` (which type to read from an `NSItemProvider`) |
+| `Share/ShareViewController.swift` | The extension's host: the items, the `open` attempt, the saved notice |
+| `Share/ShareModel.swift` | The extension's state: the snapshot it read, the attachments, the destination, the note |
+| `Share/ShareView.swift` | The extension's screen |
+| `App/Model/ShareArrival.swift` | The app's side: writing the snapshot, scanning the inbox, landing a share in a composer |
+| `App/Views/Composer/ComposerView.swift`, `App/Views/Chat/ChatScreen.swift` | The line above the field and the banner under the top bar |
+
+## 1. The App Group
+
+The app and the extension share one App Group container (`HermesAppGroup` in each target's
+Info.plist, resolved by `HermesPush.PushShared`). The extension's entitlements hold that group and
+nothing else: no keychain group, because it never touches a key.
+
+```
+<group container>/ShareInbox/<uuid>/manifest.json
+<group container>/ShareInbox/<uuid>/<stored file name>
+```
+
+The manifest is written last, so a folder without one is an unfinished share and is left alone. A
+share is taken out only once it is in a composer (§4).
+
+## 2. The manifest
+
+`ShareManifest` carries what the person chose and nothing else: the format's version, the inbox
+id, when it was written, the extension's build, the gateway's id, the profile, the destination
+(a new chat, a chat by its stable key, or a Bot Chat by profile name), the note, and the items.
+Each item is a file copied into the folder, a link, or plain text. Links and text go into the field
+as words; a file's `kind` says what it is to the app: an image becomes an image attachment, a PDF
+and anything else a file ([composer.md](composer.md) §1).
+
+`openedApp` records whether `extensionContext.open` brought the app up. The extension writes the
+manifest before it tries and again once it knows. **Nothing in the app reads it to decide what to
+do**: it is there for a bug report.
+
+A manifest that is not JSON, belongs to another inbox, or names a newer format version is refused
+(`ShareInbox.Failure.badManifest`), and so is a file name that would leave the folder. A file over
+20 MB is refused (`tooLarge`), as the extension already refuses to add one.
+
+## 3. The snapshot
+
+The extension can't reach the gateway, so the app writes what it may offer into the App Group's
+`UserDefaults` (`ShareSnapshotStore`): for each gateway its id, name, home profile, the profile
+that got the last share, its profiles in the New Chat menu's order ([inbox.md](inbox.md) §9), and
+its five most recent chats (id, title, profile, whether it is a Bot Chat, when it was last
+active), plus when the snapshot was written and the app's build.
+
+**No address, key, token or message text goes in.** The gateway's id is the app's own
+`BotConfiguration.id`, not its URL.
+
+A snapshot older than seven days is stale (`ShareSnapshot.isStale`); so is one written in the
+future, which means the device's clock moved. The extension shows the gateways and profiles a
+stale snapshot lists as "last known" and says when it was written.
+
+The app writes the snapshot when a gateway's roster connects, when its profiles are added, removed
+or renamed, and shortly after its chat list changes (`BotWorkspace.shareSnapshotChanged`, which
+waits a second and writes once). It is encoded with `ShareSnapshot.encoded()`, whose `Date` format
+the extension's decoder expects.
+
+## 4. The extension's screen
+
+Native controls throughout: a `NavigationStack` with **Cancel** on the left, **Continue** on the
+right, and a `List` of sections.
+
+- **Attachments**: one row per item (thumbnail or type, name, size). A file over 20 MB is not
+  added, and its row says the size and why.
+- **Gateway**: hidden when the person has one gateway.
+- **Profile**: a menu in the app's own order (most used nearest the thumb, the gateway's own
+  marked as the default and last). It shows no chat counts.
+- **Send to**: a new chat, or one of the five most recent chats. Picking a Bot Chat locks the
+  Profile row to that Bot's profile.
+- **Note**: optional.
+
+**Continue** copies each item into `ShareInbox/<uuid>/`, writes the manifest, tries
+`extensionContext.open("<scheme>://share?inbox=<uuid>")`, writes the manifest again with what
+`open` returned, and completes the request. When the app doesn't come up, the extension says the
+share is saved and to open Hermes to send it.
+
+`extensionContext.open` returns `false` on the iOS 27 simulator, whether the app is running or
+not: SpringBoard never receives the request. Whether a device behaves the same is **not verified**.
+The app does not depend on it (§5).
+
+## 5. Landing a share
+
+The app looks in the inbox when it opens, each time it comes to the front, and when a
+`hermesapp://share?inbox=<uuid>` link names a share (`RootView.openShareLink`, inside
+`PairingLink.acceptedSchemes`). The link carries an inbox id and nothing else, so opening it lands
+what is there and starts nothing.
+
+`ShareArrival` lands **one share at a time**, the oldest waiting unless the link names another:
+
+1. A share already in a composer stays there until that composer is empty again (the message was
+   sent, or the person cleared it); only then does the next one come in.
+2. The gateway is asked to connect if it isn't. The share waits up to **8 seconds** (polling every
+   250 ms) and stays in the inbox the whole time.
+3. The choice is checked against the live gateway (`ShareDestination.resolve`):
+   - a chat that is still there decides the profile by itself, whatever the Profile row said;
+   - a profile that is gone falls back to the gateway's own, and the line above the field says so;
+   - a chat that was archived or deleted becomes a new chat, and the line says so;
+   - a Bot that is gone becomes a new chat in the gateway's own profile, and the line says so;
+   - a profile the roster hasn't listed yet makes the share wait rather than go somewhere else.
+4. The chat opens, and the files and words go in its composer only when the composer is empty. A
+   share for another gateway or another chat never joins the one already there.
+5. `ShareInbox.consume` takes the share out of the inbox once it is in the composer. Anything that
+   failed stays for the next time the app opens.
+
+A gateway that was removed from the app leaves the share in the inbox: it never lands in another
+gateway's chat.
+
+The model follows the profile the share goes to (`BotWorkspace.preferredModel(for:)`), not the one
+the open chat had. The profile the last share went to is kept under `share.lastProfile.<botID>`
+(`ShareSnapshotStore.rememberLastShareProfile`), so it never changes the profile New Chat starts
+in (`preferredNewChatProfile`).
+
+## 6. What the chat shows
+
+- **The line above the field** (`ComposerStrip` in `ComposerView`): "From a share · N files ·
+  <profile>", or "· an existing chat" when the share goes into a chat that exists, plus "· N more
+  shares waiting to be sent" while others wait in the inbox. A change of destination is added
+  under it. It has **no close button** and goes once the message is sent or the composer is
+  emptied.
+- **The banner under the top bar** (`ShareWaitingBanner` in `ChatScreen`), while the share waits
+  for its gateway: "Connecting to <gateway>… Your share is saved, and goes in the composer once
+  it's connected. It won't be lost." After 8 seconds: "<gateway> isn't connected. Your share is
+  saved, and goes in the composer once it is." There is no button: the app reconnects by itself
+  and scans the inbox again each time it comes to the front.
+- **While the share waits** the line above the field says "From a share · waiting for <gateway>".
+  The composer holds nothing of the share yet, so Send stays as it is: a message the person writes
+  meanwhile waits for the gateway like any other ([chat.md](chat.md) §4).
+- **An API-server-only connection** (no Bot Mode) can't take a file that isn't text. The file is
+  not attached and the chat's banner says so and names Bot Mode as the fix.
+
+## 7. Hermes calls
+
+None. The extension makes no call at all. The app makes the calls it already makes when a message
+is sent: `session.create` / `session.resume` with the profile, then `file.attach`, `pdf.attach` or
+`image.attach_bytes`, then `prompt.submit`. Which profile a file lands in is decided by the
+session, on the server.
+
+## 8. Acceptance checks
+
+- A file shared from Files lands as a file chip in the composer of the chosen chat, with the line
+  above the field, and nothing is sent until Send is tapped.
+- A link or plain text lands as words in the field.
+- A share for a profile that has since been deleted lands in the gateway's own profile, and the
+  line says so.
+- A share for a Bot Chat lands in that Bot's chat, and its profile is that Bot's.
+- With the gateway unreachable, the banner appears, the share stays in the inbox, and the share
+  lands once the gateway answers.
+- Two shares for different chats land one after the other, never in the same field.
+- The snapshot and the manifest hold no address, key or message text.
+
+## 9. Setup
+
+Nothing to set up beyond the app: the extension ships inside it. Sharing needs a gateway in the
+app, and a file other than text needs Bot Mode on that gateway ([setup.md](setup.md)). A
+development build's App Group is only shared with a build signed by the same team, so a
+self-signed package needs its own group id.

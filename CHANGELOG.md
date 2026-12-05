@@ -31,6 +31,12 @@ The first public beta, for iPhone, iPad and Mac.
   notifications, pairing links only Hermes opens, and content that can't approve commands or reach
   your network.
 
+### Unreleased
+
+- **Share:** on iPhone and iPad, a file, image, PDF, link or text shared from another app lands in the chat you pick, ready to send
+- **Share:** the share sheet's Hermes extension picks the gateway, profile and chat, and adds a note
+- **Share:** a share waits in the app until its gateway connects, and says so under the top bar
+
 ### Build 2611240800 (November 24, 2026)
 
 - **Mac:** Hermes and Hermes Dev keep their own outbox, Up Next, waiting chats and caches

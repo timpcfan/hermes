@@ -39,6 +39,10 @@ below). Top to bottom, each row appears only when it has content:
    Dictate records a voice message instead: the field and controls become the recorder, locked
    and Review panels ([voice.md](voice.md) §2).
 
+   On iPhone and iPad a line for what a share from another app put here ("From a share · N files ·
+   <profile>", [share.md](share.md) §6) sits above the images. It has no close button and goes
+   once the message is sent or the composer is emptied.
+
    The composer grows with the text (`composerTypeLarge`, `composerTypeAX1`, `composerTypeAX3`,
    `composerTypeAX5`, `composerTypeAX5Busy`, `composerTypeAX5Pad`; the sizes are
    `ComposerSizing`). +, Dictate, the trailing button and the dictation row's buttons are 36 pt
