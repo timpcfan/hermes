@@ -3,9 +3,11 @@ import Darwin
 import Foundation
 import OSLog
 
-/// P0 probe measurements for the share extension (`docs/share.md`): what the extension logs while
-/// it copies a shared file, and how much memory it takes doing it. Replaced by the real extension
-/// in P2.
+/// Debug measurements for the share extension (`docs/share.md` §2): how much memory the extension
+/// takes while it copies the shared files into the inbox. The number matters on a device, where a
+/// share extension has a lower memory limit than the app; on a simulator it only shows the copy
+/// doesn't hold the file in memory. The lines go to the log and to the App Group's defaults, so a
+/// run can be read back from the Mac.
 nonisolated enum ShareProbe {
     static let logger = Logger(subsystem: "co.caffeinatedcode.hermes", category: "share-probe")
 

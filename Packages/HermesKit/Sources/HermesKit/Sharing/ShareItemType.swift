@@ -1,4 +1,5 @@
 import Foundation
+import UniformTypeIdentifiers
 
 /// How the share extension reads what the share sheet handed over (`docs/share.md` §2). The picking
 /// is worked out here, away from UIKit, so it can be tested; the extension does the loading.
@@ -122,5 +123,56 @@ public enum ShareItemType {
         if conforms(identifier, "public.image") { return .image }
         if conforms(identifier, "com.adobe.pdf") { return .pdf }
         return .file
+    }
+
+    /// The name a shared file is shown and sent under, from the name the provider suggests, the name
+    /// of the file it handed over, and the type it was asked for.
+    ///
+    /// The provider's name comes first: a photo shared from Photos is "IMG_2041" while the file it
+    /// hands over is a temporary "Image-12345.jpg". It takes the extension of the file it handed
+    /// over, or the one its type goes by, when it has none. A folder goes under the name the app
+    /// will zip it to.
+    public static func displayName(suggested: String?, fileName: String?, type: String?, isFolder: Bool = false) -> String {
+        let names = [suggested, fileName]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        var name = names.first ?? "file"
+        if (name as NSString).pathExtension.isEmpty {
+            let handedOver = names.dropFirst().first.flatMap { ($0 as NSString).pathExtension.isEmpty ? nil : ($0 as NSString).pathExtension }
+            if let ext = handedOver ?? type.flatMap({ UTType($0)?.preferredFilenameExtension }), !ext.isEmpty {
+                name += ".\(ext)"
+            }
+        }
+        return ShareInbox.uploadName(plainName(name), isFolder: isFolder)
+    }
+
+    /// A shared file's name as a plain file name. The name comes from another app, so a path
+    /// separator or a control character in it is replaced, and a name the file system treats as
+    /// special (hidden, empty, too long, the manifest's own) becomes "file". The manifest refuses
+    /// anything else, so this is what keeps such a share readable.
+    public static func plainName(_ name: String) -> String {
+        let plain = name
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+            .replacingOccurrences(of: "\u{0}", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return ShareManifest.isSafeFileName(plain) ? plain : "file"
+    }
+
+    /// The first line of shared text, as its name in the list: at most `limit` characters, with an
+    /// ellipsis when it was cut.
+    public static func headline(_ text: String, limit: Int = 60) -> String {
+        let line = text.split(separator: "\n", omittingEmptySubsequences: true).first.map(String.init) ?? text
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard trimmed.count > limit else { return trimmed }
+        return trimmed.prefix(limit).trimmingCharacters(in: .whitespaces) + "…"
+    }
+
+    /// Whether the first bytes of a file are an address standing in for a file rather than the file:
+    /// asked for as a file, `public.file-url` hands over a bookmark (a binary plist on iOS, the
+    /// `file://` address as text on the Mac), so the bytes are what tells them apart.
+    public static func isAddress(header: Data) -> Bool {
+        guard header.count >= 7 else { return false }
+        return header.prefix(8) == Data("bplist00".utf8) || header.prefix(7) == Data("file://".utf8)
     }
 }
