@@ -24,6 +24,7 @@ it behaves on iPhone, iPad and Mac, and how to check it. Code comments cite them
 | [commands-and-references.md](commands-and-references.md) | "/" commands, skills, @mentions and file references: while composing and once sent |
 | [follow-ups.md](follow-ups.md) | Sending while Hermes works: Steer, Redirect, Send Next, Ask Aside and Run in Background |
 | [composer.md](composer.md) | The composer, dictation and where Talk starts |
+| [share.md](share.md) | Sharing a file, image, PDF, link or text from another app's share sheet into a chat: the extension, the App Group inbox, the snapshot, and how a share lands in the composer |
 | [voice.md](voice.md) | Voice and audio: Talk (calls, Realtime, the Live Activity), the audio coordinator, turn-taking and barge-in, what replies sound like |
 | [inbox.md](inbox.md) | Unread and live activity: two-line rows with counts, mentions, needs-you and mute; the activity line; opening at the New Messages line; the jump pill; typing; reply with a quote; filters, swipes, menus and badges |
 | [sessions-and-models.md](sessions-and-models.md) | The chat list and chat menus, context and compacting, the model picker and provider keys, background processes |
