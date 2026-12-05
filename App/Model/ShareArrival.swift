@@ -52,15 +52,6 @@ final class ShareArrival {
                 String(localized: "\(gateway) isn't connected. Your share is saved, and goes in the composer once it is.")
             }
         }
-
-        /// The line above the field while the share is still in the inbox: what is waiting, and
-        /// which gateway it is for. The profile's name joins it once the gateway answers.
-        var summary: String {
-            switch self {
-            case .connecting(let gateway), .unreachable(let gateway):
-                String(localized: "From a share · waiting for \(gateway)")
-            }
-        }
     }
 
     private(set) var waiting: Waiting?
