@@ -71,6 +71,9 @@ final class BotWorkspace: Identifiable {
             unread.update()
             activity.sessionsListUpdated()
             keepSessions()
+            #if os(iOS)
+            shareSnapshotChanged()
+            #endif
         }
     }
     /// The chats: everything that lists or counts chats reads these (the list's counts, unread
@@ -81,6 +84,27 @@ final class BotWorkspace: Identifiable {
     /// Chats currently running one-shot auto-naming (`autoName(_:)`), keyed by `stableID`.
     private(set) var autoNamingIDs: Set<String> = []
     @ObservationIgnored private var sessionsSave: Task<Void, Never>?
+
+    #if os(iOS)
+    /// The share extension's snapshot follows what this gateway says: its profiles and its chats
+    /// (`docs/share.md` §3). A chat list refresh touches many rows in a row, so the write waits a
+    /// moment and only the last one goes.
+    @ObservationIgnored private var shareSnapshotWrite: Task<Void, Never>?
+
+    /// The roster's profiles changed: the snapshot the share extension reads follows.
+    func rosterProfilesChanged() {
+        shareSnapshotChanged()
+    }
+
+    private func shareSnapshotChanged() {
+        shareSnapshotWrite?.cancel()
+        shareSnapshotWrite = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled, let app = self?.app else { return }
+            app.share.writeSnapshot()
+        }
+    }
+    #endif
 
     /// The list as it stands goes on the device a moment after it changes (a deleted, archived or
     /// renamed chat as well as a fresh read), so a cold launch never brings back what's gone.
@@ -1454,6 +1478,9 @@ final class BotWorkspace: Identifiable {
             updateBusy { $0.reset() }
             if !wasOnline {
                 LaunchTrace.mark("backend connected")
+                #if os(iOS)
+                shareSnapshotChanged()
+                #endif
                 Task { [weak self] in
                     await self?.loadInitialBackendData()
                 }

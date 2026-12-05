@@ -188,8 +188,20 @@ struct RootView: View {
             Text(app.storageError ?? "")
         }
         .onOpenURL { url in
+            #if os(iOS)
+            if !openChatLink(url), !openShareLink(url), !ignoresBoardLink(url) { router.open(url) }
+            #else
             if !openChatLink(url), !ignoresBoardLink(url) { router.open(url) }
+            #endif
         }
+        #if os(iOS)
+        // A share the extension saved while the app was away: it lands in the composer when the app
+        // comes to the front, as well as when it opens (`docs/share.md` §4).
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { app.share.scanInbox() }
+        }
+        .task { app.share.scanInbox() }
+        #endif
         #if os(macOS)
         // Settings → Apps & Tools opens in the Settings window, with a plugin link's review there
         // (`docs/connections.md` §2).
@@ -361,6 +373,17 @@ struct RootView: View {
         #endif
         return true
     }
+
+    #if os(iOS)
+    /// `hermesapp://share?inbox=<uuid>`: the share the extension left in the App Group's inbox
+    /// (`docs/share.md` §4). It names an inbox and nothing else, so opening it only lands what is
+    /// there; it never sends, answers or starts anything.
+    private func openShareLink(_ url: URL) -> Bool {
+        guard let link = ShareLink(url: url, acceptedSchemes: PairingLink.acceptedSchemes) else { return false }
+        app.share.scanInbox(link.inbox)
+        return true
+    }
+    #endif
 
     /// `hermesapp://board/…` (a card's Copy Link or push): this build has no Board screen
     /// (`docs/projects.md`), so the link opens nothing rather than reaching the pairing handler.

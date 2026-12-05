@@ -54,7 +54,16 @@ final class BotRoster {
     /// Every Bot as `profiles.list` reports it.
     private(set) var profiles: [BotProfile] = []
     /// Pinned first, then most recently active or created. Rebuilt only when the roster changes.
-    private(set) var visibleBots: [BotProfile] = []
+    private(set) var visibleBots: [BotProfile] = [] {
+        didSet {
+            guard visibleBots.map(\.name) != oldValue.map(\.name) else { return }
+            // A profile was added, removed or renamed: the share extension's snapshot follows
+            // (`docs/share.md` §3).
+            #if os(iOS)
+            workspace?.rosterProfilesChanged()
+            #endif
+        }
+    }
     private(set) var hiddenBots: [BotProfile] = [] {
         // Hidden or shown again: a hidden Bot's news leaves the badge, a shown one's comes back.
         didSet { if hiddenBots.map(\.name) != oldValue.map(\.name) { workspace?.unread.update() } }
