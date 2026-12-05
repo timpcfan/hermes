@@ -266,6 +266,8 @@ targets:
       - path: Share
         excludes: ["*.plist", "*.entitlements"]
     dependencies:
+      - package: HermesKit
+        product: HermesKit
       - sdk: SwiftUI.framework
       - sdk: UniformTypeIdentifiers.framework
     settings:

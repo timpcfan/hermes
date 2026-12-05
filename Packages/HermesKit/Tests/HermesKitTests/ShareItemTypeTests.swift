@@ -132,6 +132,52 @@ struct ShareItemTypeTests {
         #expect(detail == "48 MB · Over 20 MB, not added")
     }
 
+    // MARK: Names
+
+    @Test func aFileIsNamedByWhatTheProviderSuggests() {
+        // Photos suggests "IMG_2041" for a temporary file of its own.
+        #expect(ShareItemType.displayName(suggested: "IMG_2041", fileName: "Image-12345.jpg", type: "public.jpeg") == "IMG_2041.jpg")
+        #expect(ShareItemType.displayName(suggested: "note.txt", fileName: "text.txt", type: "public.plain-text") == "note.txt")
+        // With no suggestion, the file's own name.
+        #expect(ShareItemType.displayName(suggested: nil, fileName: "MacBinary archive.bin", type: "com.apple.macbinary-archive") == "MacBinary archive.bin")
+        #expect(ShareItemType.displayName(suggested: "  ", fileName: "report.pdf", type: "com.adobe.pdf") == "report.pdf")
+        // With neither, the type's extension, so it still reads as what it is.
+        #expect(ShareItemType.displayName(suggested: nil, fileName: nil, type: "com.adobe.pdf") == "file.pdf")
+        #expect(ShareItemType.displayName(suggested: nil, fileName: nil, type: nil) == "file")
+    }
+
+    @Test func aFolderIsNamedForTheZipItGoesAs() {
+        #expect(ShareItemType.displayName(suggested: "Trip", fileName: "Trip", type: nil, isFolder: true) == "Trip.zip")
+    }
+
+    @Test func aNameFromAnotherAppBecomesAPlainFileName() {
+        // The manifest refuses anything that isn't a plain file name, so the name is made one here.
+        #expect(ShareItemType.displayName(suggested: "a/b:c.txt", fileName: nil, type: nil) == "a-b-c.txt")
+        #expect(ShareItemType.displayName(suggested: ".hidden", fileName: nil, type: nil) == "file")
+        #expect(ShareItemType.displayName(suggested: "manifest.json", fileName: nil, type: nil) == "file")
+        #expect(ShareItemType.displayName(suggested: String(repeating: "a", count: 300), fileName: nil, type: nil) == "file")
+        #expect(ShareItemType.displayName(suggested: "a\u{0}b.txt", fileName: nil, type: nil) == "ab.txt")
+        #expect(ShareItemType.plainName("report.pdf") == "report.pdf")
+    }
+
+    @Test func sharedTextIsNamedByItsFirstLine() {
+        #expect(ShareItemType.headline("First line\nsecond line") == "First line")
+        #expect(ShareItemType.headline("  words  ") == "words")
+        #expect(ShareItemType.headline("") == "")
+        #expect(ShareItemType.headline(String(repeating: "a", count: 60)) == String(repeating: "a", count: 60))
+        #expect(ShareItemType.headline(String(repeating: "a", count: 61)) == String(repeating: "a", count: 60) + "…")
+        #expect(ShareItemType.headline(String(repeating: "a", count: 61), limit: 5) == "aaaaa…")
+    }
+
+    @Test func anAddressStandingInForAFileIsNotTheFile() {
+        // iOS hands over a bookmark plist; the Mac hands over the address as text.
+        #expect(ShareItemType.isAddress(header: Data("bplist00".utf8)))
+        #expect(ShareItemType.isAddress(header: Data("file:///var/mobile/Containers/x.bin".utf8)))
+        #expect(!ShareItemType.isAddress(header: Data("%PDF-1.4".utf8)))
+        #expect(!ShareItemType.isAddress(header: Data("hello, a real file".utf8)))
+        #expect(!ShareItemType.isAddress(header: Data()))
+    }
+
     @Test func aSizeIsShownTheWayThePersonReadsIt() {
         // The limit's own copy says 20 MB, so a size shown next to it counts the same way.
         #expect(ShareItemType.sizeText(20 * 1024 * 1024) == "20 MB")

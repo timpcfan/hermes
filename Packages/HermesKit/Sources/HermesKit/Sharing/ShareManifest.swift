@@ -54,7 +54,7 @@ public struct ShareManifest: Codable, Equatable, Sendable {
     }
 
     /// Where the share goes: a new chat, or a chat the person picked from the recent list.
-    public enum Destination: Codable, Equatable, Sendable {
+    public enum Destination: Codable, Hashable, Sendable {
         case newChat
         /// A chat from the gateway's list, by its key in the app (`HermesSession.stableID`).
         case session(String)
@@ -63,7 +63,7 @@ public struct ShareManifest: Codable, Equatable, Sendable {
     }
 
     /// One shared thing.
-    public enum Item: Codable, Equatable, Sendable {
+    public enum Item: Codable, Hashable, Sendable {
         /// A file copied into the inbox, by the name it was stored under. `kind` says what it is to
         /// the app: an image becomes an image attachment, a PDF and anything else a file.
         case file(StoredFile)
@@ -72,7 +72,7 @@ public struct ShareManifest: Codable, Equatable, Sendable {
         /// Plain text shared from another app; it goes into the field as text.
         case text(String)
 
-        public struct StoredFile: Codable, Equatable, Sendable {
+        public struct StoredFile: Codable, Hashable, Sendable {
             /// The name shown in the composer and sent to Hermes.
             public var name: String
             /// The name the file has inside the inbox folder; unique within it, so two files
