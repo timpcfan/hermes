@@ -433,16 +433,10 @@ struct ComposerView: View {
             #if os(iOS)
             if let landed = app.share.landed, landed.target == shareTarget {
                 // What the composer holds from a share, and why it isn't going where the share
-                // sheet was told (`docs/share.md` §5). No ✕: it goes once the message is sent or
-                // the composer is emptied.
+                // sheet was told (`docs/share.md` §6). No ✕: it goes once the message is sent or
+                // the composer is emptied. While the share is still in the inbox there is no line
+                // here: the banner under the top bar says it is waiting.
                 ComposerStrip(symbol: "square.and.arrow.down", text: landed.notice.isEmpty ? landed.summary : "\(landed.summary)\n\(landed.notice)")
-                    .padding(.horizontal, 12)
-                    .padding(.top, 10)
-                    .transition(Self.rowAppears)
-            } else if let waiting = app.share.waiting {
-                // A share still in the inbox, waiting for its gateway: the banner under the top bar
-                // says what is happening (`docs/share.md` §4).
-                ComposerStrip(symbol: "square.and.arrow.down", text: waiting.summary)
                     .padding(.horizontal, 12)
                     .padding(.top, 10)
                     .transition(Self.rowAppears)

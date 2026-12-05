@@ -140,9 +140,12 @@ in (`preferredNewChatProfile`).
   it's connected. It won't be lost." After 8 seconds: "<gateway> isn't connected. Your share is
   saved, and goes in the composer once it is." There is no button: the app reconnects by itself
   and scans the inbox again each time it comes to the front.
-- **While the share waits** the line above the field says "From a share · waiting for <gateway>".
-  The composer holds nothing of the share yet, so Send stays as it is: a message the person writes
-  meanwhile waits for the gateway like any other ([chat.md](chat.md) §4).
+- **While the share waits** the composer holds nothing of it, so there is no line above the field:
+  the banner says the share is saved. Send is not disabled: a message the person writes meanwhile
+  waits for the gateway like any other ([chat.md](chat.md) §4), and the status beside the model
+  chip says the gateway isn't connected, as it does for any offline chat.
+- **Once the share has landed** and the gateway then goes away, nothing is special: the message
+  waits in the outbox and Up Next like any other.
 - **An API-server-only connection** (no Bot Mode) can't take a file that isn't text. The file is
   not attached and the chat's banner says so and names Bot Mode as the fix.
 
