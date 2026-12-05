@@ -21,6 +21,7 @@ struct ComposerView: View {
     #endif
 
     @AppStorage(PreferenceKey.sendWithReturn) private var sendWithReturn = true
+    @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     #if os(iOS)
@@ -68,6 +69,16 @@ struct ComposerView: View {
         if case .failed = workspace.connection { return true }
         return false
     }
+
+    #if os(iOS)
+    /// The chat a share landed in, as `ShareArrival` names it, so the line above the field shows
+    /// only in the composer that holds the share.
+    private var shareTarget: ShareArrival.Target {
+        if let bot = conversation.botName { return .bot(bot) }
+        if let key = conversation.stableKey { return .session(key) }
+        return .draft
+    }
+    #endif
 
     /// The Mac answers but is too loaded to take the Bots yet (`BotRoster.isBusy`): not offline,
     /// as the sidebar says too.
@@ -307,6 +318,13 @@ struct ComposerView: View {
         .onChange(of: conversation.selectedWords.replies) { focused.wrappedValue = true }
         #endif
         .onChange(of: conversation.draft) { peek = nil }
+        #if os(iOS)
+        .onChange(of: conversation.draft.isEmpty && conversation.attachments.isEmpty && conversation.files.isEmpty) { _, isEmpty in
+            // The share in the composer went (sent, or cleared by hand): its line goes and the
+            // next share waiting in the inbox can land (`docs/share.md` §4).
+            if isEmpty, app.share.holdsShare { app.share.composerCleared() }
+        }
+        #endif
         .onChange(of: conversation.id) {
             // Another chat in the same composer: the last one's menus, previews and dictation go.
             if dictation.isActive { dictation.cancel() }
@@ -412,6 +430,24 @@ struct ComposerView: View {
                     .padding(.top, 10)
                     .transition(Self.rowAppears)
             }
+            #if os(iOS)
+            if let landed = app.share.landed, landed.target == shareTarget {
+                // What the composer holds from a share, and why it isn't going where the share
+                // sheet was told (`docs/share.md` §5). No ✕: it goes once the message is sent or
+                // the composer is emptied.
+                ComposerStrip(symbol: "square.and.arrow.down", text: landed.notice.isEmpty ? landed.summary : "\(landed.summary)\n\(landed.notice)")
+                    .padding(.horizontal, 12)
+                    .padding(.top, 10)
+                    .transition(Self.rowAppears)
+            } else if let waiting = app.share.waiting {
+                // A share still in the inbox, waiting for its gateway: the banner under the top bar
+                // says what is happening (`docs/share.md` §4).
+                ComposerStrip(symbol: "square.and.arrow.down", text: waiting.summary)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 10)
+                    .transition(Self.rowAppears)
+            }
+            #endif
             if !conversation.attachments.isEmpty {
                 AttachmentStrip(attachments: $conversation.attachments)
                     .padding(.horizontal, 12)

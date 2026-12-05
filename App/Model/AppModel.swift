@@ -26,6 +26,11 @@ final class AppModel {
     /// A problem reading or writing local configuration.
     var storageError: String?
 
+    #if os(iOS)
+    /// Shares the share extension left in the App Group's inbox (`docs/share.md` §4).
+    @ObservationIgnored lazy var share = ShareArrival(app: self)
+    #endif
+
 
     @ObservationIgnored private let store: BotStore
     /// When the app last went to the background: coming back after a real absence starts the
@@ -392,6 +397,9 @@ final class AppModel {
         bots = updated
         registerAccess(bot)
         workspaces[bot.id] = makeWorkspace(bot, apiKey: effectiveKey)
+        #if os(iOS)
+        share.writeSnapshot()
+        #endif
         select(bot.id)
         if isFirst, startsSetup { setupGatewayID = bot.id }
         return bot
@@ -535,6 +543,9 @@ final class AppModel {
         retiredWebStores.retire([botID] + [BrowserController.retireStore(gateway: botID)].compactMap { $0 })
         workspaces[botID] = nil
         bots = updated
+        #if os(iOS)
+        share.writeSnapshot()
+        #endif
         releaseCertificate(certificate)
         UserDefaults.standard.removeObject(forKey: "model.\(botID.uuidString)")
         UserDefaults.standard.removeObject(forKey: "effort.\(botID.uuidString)")

@@ -140,6 +140,13 @@ struct ChatScreen: View {
                 } else {
                     ConnectionBanner(workspace: workspace)
                 }
+                #if os(iOS)
+                // A share waiting for its gateway (`docs/share.md` §4): what was shared is saved,
+                // and goes in the composer once the gateway answers.
+                if let waiting = app.share.waiting {
+                    ShareWaitingBanner(text: waiting.text)
+                }
+                #endif
                 // ⌘F: find in the loaded chat (`docs/search.md` §2).
                 if conversation.findText != nil {
                     FindInChatBar(conversation: conversation)
@@ -1007,6 +1014,31 @@ private struct BotModeBanner: View {
         }
     }
 }
+
+/// Shown under the toolbar while a share waits for its gateway to connect (`docs/share.md` §4):
+/// the share is saved, and goes in the composer once the gateway answers. No button: the app
+/// reconnects on its own, and looks in the inbox again each time it comes to the front.
+#if os(iOS)
+struct ShareWaitingBanner: View {
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "square.and.arrow.down")
+                .foregroundStyle(Theme.warning)
+                .accessibilityHidden(true)
+            Text(text)
+                .font(.footnote)
+                .foregroundStyle(Theme.primaryText)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(12)
+        .glassEffect(.regular, in: .rect(cornerRadius: 16))
+        .padding(.horizontal, 12)
+        .frame(maxWidth: Theme.readableWidth + 40)
+    }
+}
+#endif
 
 /// Shown under the toolbar when the gateway can't be reached.
 struct ConnectionBanner: View {
