@@ -18,8 +18,13 @@ final class ShareViewController: UIViewController {
             providers: (extensionContext?.inputItems as? [NSExtensionItem])?.flatMap { $0.attachments ?? [] } ?? [],
             scheme: Bundle.main.object(forInfoDictionaryKey: "HermesURLScheme") as? String ?? "hermesapp",
             // The only thing the extension asks of the system: open the app at the share it just
-            // saved. It refuses on the simulator, and the extension says so.
-            openApp: { [weak self] url in await self?.extensionContext?.open(url) ?? false }
+            // saved. `NSExtensionContext.open` is supported for Today and iMessage extensions only,
+            // so a share extension asks the app hosting it as well (see `openInHostApp`).
+            openApp: { [weak self] url in
+                guard let self else { return false }
+                if await self.extensionContext?.open(url) == true { return true }
+                return await self.openInHostApp(url)
+            }
         )
         self.model = model
         let host = UIHostingController(rootView: ShareView(
@@ -41,7 +46,26 @@ final class ShareViewController: UIViewController {
         host.didMove(toParent: self)
     }
 
-    /// Saves the share, tries to open the app, and closes. When the system won't open the app the
+    /// Opens `url` in the app this extension belongs to, by walking the responder chain to the
+    /// shared `UIApplication`: `NSExtensionContext.open` is documented for Today and iMessage
+    /// extensions only, so a share extension has to ask the app hosting it. iOS 18 refuses the
+    /// deprecated `openURL(_:)`, so the current `open(_:options:completionHandler:)` is the one used.
+    private func openInHostApp(_ url: URL) async -> Bool {
+        var responder: UIResponder? = self
+        while let next = responder {
+            if let application = next as? UIApplication {
+                return await withCheckedContinuation { continuation in
+                    application.open(url, options: [:]) { opened in
+                        continuation.resume(returning: opened)
+                    }
+                }
+            }
+            responder = next.next
+        }
+        return false
+    }
+
+    /// Saves the share, tries to open the app, and closes. When neither route opens the app the
     /// extension stays up saying where the share is, until the person taps Done.
     private func finish() {
         guard let model else {

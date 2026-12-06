@@ -24,8 +24,8 @@ final class ShareModel {
     enum Phase: Equatable {
         case choosing
         case saving
-        /// Saved, and the system was asked to open the app. On the simulator it refuses, so this is
-        /// what the person sees there.
+        /// Saved, and the app was asked to open at the share. When neither route opens it, this is
+        /// what the person sees.
         case saved(appOpened: Bool)
         case failed(String)
     }
@@ -41,7 +41,7 @@ final class ShareModel {
 
     private let providers: ShareItemLoader.Providers
     private let scheme: String
-    /// Asks the system to open the app; false when it won't.
+    /// Asks the app to open at the share; false when it won't.
     private let openApp: (URL) async -> Bool
     private let inbox = UUID().uuidString.lowercased()
     private let inboxStore: ShareInbox?

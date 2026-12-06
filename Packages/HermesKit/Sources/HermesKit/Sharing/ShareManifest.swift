@@ -24,9 +24,10 @@ public struct ShareManifest: Codable, Equatable, Sendable {
     /// What the person typed in the extension's note field, empty when they left it blank.
     public var note: String
     public var items: [Item]
-    /// Whether `extensionContext.open` brought the app up. The extension writes the manifest
-    /// before it tries, and again once it knows, so this is nil until then. It is a record for a
-    /// bug report: nothing in the app reads it to decide what to do.
+    /// Whether the extension got the app to open at the share (`extensionContext.open`, else the
+    /// host app's `UIApplication`). The extension writes the manifest before it tries, and again
+    /// once it knows, so this is nil until then. It is a record for a bug report: nothing in the app
+    /// reads it to decide what to do.
     public var openedApp: Bool?
 
     public init(

@@ -8,7 +8,7 @@ Two processes take part, and neither sends anything by itself:
 
 1. **The share extension** (`HermesShare.appex`) never touches the network and holds no
    credentials. It reads a snapshot the app wrote, lets the person choose where the share goes,
-   copies the items into the App Group's inbox and asks the system to open the app.
+   copies the items into the App Group's inbox and asks the app to open at the share.
 2. **The app** reads the inbox, checks the choice against the gateway as it is now, and puts the
    files and words in that chat's composer. The person taps Send; sending goes through the
    existing path ([chat.md](chat.md) §2), with no second way to send.
@@ -45,7 +45,7 @@ Each item is a file copied into the folder, a link, or plain text. Links and tex
 as words; a file's `kind` says what it is to the app: an image becomes an image attachment, a PDF
 and anything else a file ([composer.md](composer.md) §1).
 
-`openedApp` records whether `extensionContext.open` brought the app up. The extension writes the
+`openedApp` records whether the extension got the app to open. The extension writes the
 manifest before it tries and again once it knows. **Nothing in the app reads it to decide what to
 do**: it is there for a bug report.
 
@@ -87,14 +87,18 @@ right, and a `List` of sections.
   Profile row to that Bot's profile.
 - **Note**: optional.
 
-**Continue** copies each item into `ShareInbox/<uuid>/`, writes the manifest, tries
-`extensionContext.open("<scheme>://share?inbox=<uuid>")`, writes the manifest again with what
-`open` returned, and completes the request. When the app doesn't come up, the extension says the
-share is saved and to open Hermes to send it.
+**Continue** copies each item into `ShareInbox/<uuid>/`, writes the manifest, tries to open the app
+at `"<scheme>://share?inbox=<uuid>"`, writes the manifest again with what that returned, and
+completes the request. When the app doesn't come up, the extension says the share is saved and to
+open Hermes to send it.
 
-`extensionContext.open` returns `false` on the iOS 27 simulator, whether the app is running or
-not: SpringBoard never receives the request. Whether a device behaves the same is **not verified**.
-The app does not depend on it (§5).
+Opening the app takes two routes. `NSExtensionContext.open` is documented for **Today and iMessage
+extensions only**, so on a share extension it returns `false` — on the iOS 27 simulator and on a
+device alike, and SpringBoard never receives the request. The extension then asks the app that hosts
+it: it walks the responder chain to the shared `UIApplication` and calls
+`open(_:options:completionHandler:)` (the deprecated `openURL(_:)` is refused since iOS 18). That is
+the route other apps use to jump straight into themselves; it is not part of the documented extension
+API, so App Review may object (2.5.1). The app does not depend on either route (§5).
 
 ## 5. Landing a share
 
