@@ -25,7 +25,7 @@ from .validate import MAX_PAYLOAD, Checks, Spec, WidgetError, coerce_scalars, sc
 
 logger = logging.getLogger("hermes_app_widgets")
 
-VERSION = "1.7.0"
+VERSION = "1.7.1"
 # Bumped when the one-time reminder (prompt.REMINDER) changes enough to send again.
 REMINDER_VERSION = 2
 OPS = ("create", "update", "resolve", "claim", "get")
