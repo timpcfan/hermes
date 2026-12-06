@@ -50,11 +50,12 @@ public struct ShareSnapshot: Codable, Equatable, Sendable {
             self.profiles = profiles
         }
 
-        /// The profile a share starts on: the one the last share went to when it's still there,
-        /// else the gateway's own.
+        /// The profile a share starts on, as the picker names it: the one the last share went to
+        /// when it's still there, else the gateway's own. A gateway that names no profile of its
+        /// own starts on the one marked as its own, so the picker has something to show.
         public var defaultProfile: String? {
             if let last = lastShareProfile, profiles.contains(where: { $0.name == last }) { return last }
-            return homeProfile
+            return homeProfile ?? profiles.first(where: \.isHome)?.name
         }
 
         /// The Bot Chat a share can go to in `profile`: the profile's name and the name its Bot is
@@ -91,12 +92,14 @@ public struct ShareSnapshot: Codable, Equatable, Sendable {
             note: String,
             items: [ShareManifest.Item]
         ) -> ShareManifest {
-            ShareManifest(
+            // A gateway that names no profile of its own still has one: the one marked as its own.
+            let home = homeProfile ?? profiles.first(where: \.isHome)?.name
+            return ShareManifest(
                 inbox: inbox,
                 writtenAt: writtenAt,
                 extensionBuild: extensionBuild,
                 gateway: id,
-                profile: profile == homeProfile ? nil : profile,
+                profile: profile == home ? nil : profile,
                 destination: sendTo(destination, for: profile),
                 note: note,
                 items: items

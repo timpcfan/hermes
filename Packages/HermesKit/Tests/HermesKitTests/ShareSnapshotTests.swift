@@ -106,10 +106,27 @@ struct ShareSnapshotTests {
         #expect(snapshot(lastShareProfile: "retired").gateways[0].defaultProfile == "paimon")
     }
 
-    @Test func aGatewayWithNoNamedHomeStartsInTheMainProfile() {
+    @Test func aGatewayWithNoNamedHomeStartsInTheProfileMarkedAsItsOwn() {
+        // The picker has nothing to show for a profile it doesn't list, so a gateway whose address
+        // names none starts on the one the snapshot marks as its own.
         var gateway = snapshot().gateways[0]
         gateway.homeProfile = nil
-        #expect(gateway.defaultProfile == nil)
+        #expect(gateway.defaultProfile == "paimon")
+    }
+
+    @Test func aShareForTheOwnProfileOfAGatewayThatNamesNoneCarriesNoProfile() throws {
+        var gateway = snapshot().gateways[0]
+        gateway.homeProfile = nil
+        let manifest = gateway.manifest(
+            inbox: "f824bf5c-467b-4284-816e-a72a294a7b5c",
+            writtenAt: now,
+            destination: .newChat,
+            profile: "paimon",
+            note: "",
+            items: []
+        )
+        #expect(manifest.profile == nil)
+        #expect(manifest.destination == .newChat)
     }
 
     @Test func theLastShareProfileIsKeptApartPerGateway() {
