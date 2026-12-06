@@ -7,6 +7,10 @@ import Foundation
 /// It never sends a share to a profile the person didn't choose: when a profile is gone or a chat
 /// is no longer there, the share falls back to a new chat in the gateway's own profile and the
 /// composer says so.
+///
+/// A share now always names a new chat. The `.session` and `.botChat` branches are for a share
+/// saved by an earlier build, whose extension could pick an existing chat; nothing writes them any
+/// more (`ShareManifest.Destination`).
 public enum ShareDestination {
     /// What the app can see right now: a gateway's profiles, its chats and its Bots.
     public struct Live: Equatable, Sendable {
@@ -38,7 +42,8 @@ public enum ShareDestination {
         }
     }
 
-    /// Where the share ends up.
+    /// Where the share ends up. A share from an earlier build can name a chat or a Bot Chat; the
+    /// extension itself only ever asks for a new chat.
     public enum Placement: Equatable, Sendable {
         case newChat(profile: String?)
         case chat(key: String, profile: String?)
@@ -86,6 +91,7 @@ public enum ShareDestination {
     ///   roster instead of being sent somewhere else.
     /// - Parameter chatTitle: the title of a chat the live gateway no longer has, for the line that
     ///   says so. The snapshot's title isn't passed in: a chat that's gone may have been renamed.
+    ///   Only a share from an earlier build can name a chat, so this is seldom asked.
     public static func resolve(
         _ manifest: ShareManifest,
         live: Live?,

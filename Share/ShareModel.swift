@@ -4,8 +4,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// What the share extension is doing (`docs/share.md` §2): reading the snapshot the app left in the
-/// App Group, copying what the share sheet handed over into the inbox, and where the person says it
-/// goes. It never reaches the network and holds no credential.
+/// App Group, copying what the share sheet handed over into the inbox, and the gateway and profile
+/// the person says it goes to. It never reaches the network and holds no credential.
 @MainActor
 @Observable
 final class ShareModel {
@@ -36,7 +36,8 @@ final class ShareModel {
     private(set) var gateways: [ShareSnapshot.Gateway] = []
     var gatewayID: UUID?
     var profile: String?
-    var destination: ShareManifest.Destination = .newChat
+    /// A share always starts a new chat: the extension offers no existing chat to send it to.
+    let destination = ShareManifest.Destination.newChat
     var note = ""
 
     private let providers: ShareItemLoader.Providers
@@ -90,36 +91,6 @@ final class ShareModel {
         gateway?.profiles ?? []
     }
 
-    /// The name shown for a profile: its own, or the gateway's own when it names none.
-    func profileName(_ profile: String?) -> String {
-        ProfileRows.profileName(profile, home: gateway?.homeProfile)
-    }
-
-    /// A Bot Chat runs in that Bot's own profile, so the Profile row is fixed to it while one is
-    /// picked, and shows that profile.
-    var lockedProfile: String? {
-        if case .botChat(let bot) = destination { return bot }
-        return nil
-    }
-
-    /// Where the share goes, as the row names it.
-    var destinationTitle: String {
-        switch destination {
-        case .newChat: String(localized: "New chat")
-        case .session: String(localized: "An existing chat")
-        case .botChat(let bot): bot
-        }
-    }
-
-    /// The recent chat the share goes into, when it goes into one.
-    var pickedChat: ShareSnapshot.Chat? {
-        switch destination {
-        case .session(let key): gateway?.recentChats.first { $0.id == key }
-        case .botChat(let bot): gateway?.recentChats.first { $0.id == bot && $0.isBotChat }
-        case .newChat: nil
-        }
-    }
-
     /// Whether the share can be saved: a gateway to send it to, something to share, and every item
     /// read.
     var canContinue: Bool {
@@ -161,9 +132,8 @@ final class ShareModel {
     func save() async -> Bool {
         guard canContinue, let gateway, let inboxStore else { return false }
         phase = .saving
-        // A Bot Chat is that Bot's own, whatever the Profile row said; the gateway's own profile
-        // travels as nil, as it does everywhere else in the app.
-        let profile = lockedProfile ?? (self.profile == gateway.homeProfile ? nil : self.profile)
+        // The gateway's own profile travels as nil, as it does everywhere else in the app.
+        let profile = self.profile == gateway.homeProfile ? nil : self.profile
         let manifest = ShareManifest(
             inbox: inbox,
             writtenAt: Date(),

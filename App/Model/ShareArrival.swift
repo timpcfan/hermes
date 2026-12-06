@@ -195,7 +195,7 @@ final class ShareArrival {
     /// The chat and the new-chat draft are Chats-mode screens: in Bots mode the draft's route is
     /// the Bot list, so the screen a share landed in wouldn't show at all. So the mode is put on
     /// screen first (`show(mode:)` leaves the person's own choice of tab saved). A Bot Chat is the
-    /// Bots mode's own screen.
+    /// Bots mode's own screen, and only a share saved by an earlier build names one.
     private func conversation(for placement: ShareDestination.Placement, in workspace: BotWorkspace) -> Target {
         switch placement {
         case .newChat(let profile):
@@ -290,17 +290,15 @@ final class ShareArrival {
 
     // MARK: The snapshot the extension reads
 
-    /// Writes what the extension can offer (`docs/share.md` §3): each gateway's id and name, its
-    /// profiles in the New Chat menu's order, and its five most recent chats. No address, key or
-    /// message text goes in. Called when a gateway's roster connects and when its profiles or
-    /// chats change.
+    /// Writes what the extension can offer (`docs/share.md` §3): each gateway's id and name, and
+    /// its profiles in the New Chat menu's order. No address, key or message text goes in. Called
+    /// when a gateway's roster connects and when its profiles change.
     func writeSnapshot() {
         guard let defaults else { return }
         var gateways: [ShareSnapshot.Gateway] = []
         for bot in app.bots {
             guard let workspace = app.workspaces[bot.id] else { continue }
             var profiles: [ShareSnapshot.Profile] = []
-            var chats: [ShareSnapshot.Chat] = []
             if let roster = workspace.roster {
                 let home = bot.profileName
                 let own = roster.visibleBots.filter { ProfileRows.isHome($0.name, isDefault: $0.isDefault, home: home) }
@@ -309,39 +307,15 @@ final class ShareArrival {
                 profiles = order.map { name in
                     ShareSnapshot.Profile(name: name, isHome: ProfileRows.isHome(name, home: home))
                 }
-                for botProfile in roster.visibleBots {
-                    guard let chat = botProfile.canonicalSession?.resolvedID ?? botProfile.canonicalSession?.id else { continue }
-                    chats.append(ShareSnapshot.Chat(
-                        id: botProfile.name,
-                        title: botProfile.title,
-                        profile: ProfileRows.isHome(botProfile.name, isDefault: botProfile.isDefault, home: home) ? nil : botProfile.name,
-                        isBotChat: true,
-                        lastActive: workspace.session(forKey: chat)?.lastActive
-                    ))
-                }
             } else {
                 profiles = [ShareSnapshot.Profile(name: bot.profileName ?? "default", isHome: true)]
             }
-            let recent = workspace.inboxSessions
-                .filter { !$0.archived }
-                .prefix(ShareSnapshot.recentSessionCount(botChats: chats.count))
-                .map { session in
-                    ShareSnapshot.Chat(
-                        id: session.stableID,
-                        title: session.title ?? session.preview ?? String(localized: "Untitled chat"),
-                        profile: ProfileRows.isHome(session.profile, isDefault: session.isDefaultProfile, home: bot.profileName) ? nil : session.profile,
-                        isBotChat: false,
-                        lastActive: session.lastActive
-                    )
-                }
-            chats.append(contentsOf: recent)
             gateways.append(ShareSnapshot.Gateway(
                 id: bot.id,
                 name: bot.name,
                 homeProfile: bot.profileName,
                 lastShareProfile: ShareSnapshotStore.lastShareProfile(for: bot.id, in: defaults),
-                profiles: profiles,
-                recentChats: chats
+                profiles: profiles
             ))
         }
         let snapshot = ShareSnapshot(

@@ -6,6 +6,8 @@ import Foundation
 ///
 /// It carries what the person chose in the extension and nothing else: no gateway address, no key,
 /// no message text from any chat. A note is what the person typed for this share, so it is here.
+/// The extension writes a share that goes into a new chat; see `Destination` for the two cases it
+/// no longer writes but still reads.
 public struct ShareManifest: Codable, Equatable, Sendable {
     /// The format's version: a manifest written by a newer extension may name fields this build
     /// doesn't know, so the app refuses it rather than landing half of it.
@@ -54,7 +56,13 @@ public struct ShareManifest: Codable, Equatable, Sendable {
         self.openedApp = openedApp
     }
 
-    /// Where the share goes: a new chat, or a chat the person picked from the recent list.
+    /// Where the share goes: a new chat, or a chat the person picked.
+    ///
+    /// The extension only ever writes `.newChat`: a share starts a new chat, and there is no list
+    /// to pick an existing one from. `.session` and `.botChat` are read, never written: a share
+    /// saved by an earlier build may still name one, and dropping the cases would make that
+    /// manifest fail to decode and leave its share stuck in the inbox for good. They are kept for
+    /// that and nothing else; there is no way to make one any more.
     public enum Destination: Codable, Hashable, Sendable {
         case newChat
         /// A chat from the gateway's list, by its key in the app (`HermesSession.stableID`).

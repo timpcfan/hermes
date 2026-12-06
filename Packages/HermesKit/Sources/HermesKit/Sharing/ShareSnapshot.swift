@@ -1,19 +1,19 @@
 import Foundation
 
 /// What the app tells its share extension about where a share can go (`docs/share.md` §3): the
-/// gateways it has, each one's profiles and its most recent chats. The extension has no network
-/// and no credentials, so this is all it can offer.
+/// gateways it has and each one's profiles. The extension has no network and no credentials, so
+/// this is all it can offer.
 ///
 /// It holds no address, key, token or message text: a gateway is its id and the name the person
-/// gave it; a chat is its id, its title and its profile. Anything in the App Group is readable by
-/// every process in the group, so nothing secret goes in.
+/// gave it; a profile is its name. Anything in the App Group is readable by every process in the
+/// group, so nothing secret goes in.
 public struct ShareSnapshot: Codable, Equatable, Sendable {
     /// The format's version. An extension that reads a newer one shows nothing rather than a
     /// picker built from fields it doesn't understand.
     public static let currentVersion = 1
-    /// How long a snapshot stays good for. The app writes one whenever its gateways, profiles or
-    /// chats change, so one a week or more old means the app hasn't been opened for that long and
-    /// what it says may be gone.
+    /// How long a snapshot stays good for. The app writes one whenever its gateways or profiles
+    /// change, so one a week or more old means the app hasn't been opened for that long and what
+    /// it says may be gone.
     public static let lifetime: TimeInterval = 7 * 24 * 60 * 60
 
     public var version: Int
@@ -41,16 +41,13 @@ public struct ShareSnapshot: Codable, Equatable, Sendable {
         /// Every profile Hermes lists for it, in the order the New Chat menu shows them (the most
         /// used last, nearest the thumb).
         public var profiles: [Profile]
-        /// The most recent chats, newest first, up to `recentChatCount`.
-        public var recentChats: [Chat]
 
-        public init(id: UUID, name: String, homeProfile: String?, lastShareProfile: String? = nil, profiles: [Profile], recentChats: [Chat]) {
+        public init(id: UUID, name: String, homeProfile: String?, lastShareProfile: String? = nil, profiles: [Profile]) {
             self.id = id
             self.name = name
             self.homeProfile = homeProfile
             self.lastShareProfile = lastShareProfile
             self.profiles = profiles
-            self.recentChats = recentChats
         }
 
         /// The profile a share starts on: the one the last share went to when it's still there,
@@ -70,36 +67,6 @@ public struct ShareSnapshot: Codable, Equatable, Sendable {
             self.name = name
             self.isHome = isHome
         }
-    }
-
-    public struct Chat: Codable, Equatable, Sendable {
-        /// The chat's key in the app (`HermesSession.stableID`), or the Bot's profile name for a
-        /// Bot Chat.
-        public var id: String
-        public var title: String
-        /// The profile the chat runs in, nil for the gateway's own.
-        public var profile: String?
-        /// The Bot's own chat: picking it fixes the profile to that Bot's.
-        public var isBotChat: Bool
-        public var lastActive: Date?
-
-        public init(id: String, title: String, profile: String?, isBotChat: Bool, lastActive: Date? = nil) {
-            self.id = id
-            self.title = title
-            self.profile = profile
-            self.isBotChat = isBotChat
-            self.lastActive = lastActive
-        }
-    }
-
-    /// How many recent chats a gateway's snapshot holds, its Bot Chats included.
-    public static let recentChatCount = 5
-
-    /// How many recent session chats a gateway's snapshot adds once its Bot Chats are in: what is
-    /// left of `recentChatCount`, and never less than zero. A gateway can list more Bot Chats than
-    /// the cap, and taking a prefix of a negative length traps, so the count is clamped here.
-    public static func recentSessionCount(botChats: Int) -> Int {
-        max(0, recentChatCount - botChats)
     }
 
     /// Whether this build's extension can read the snapshot.

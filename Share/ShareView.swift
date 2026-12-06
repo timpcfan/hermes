@@ -84,57 +84,16 @@ struct ShareView: View {
                     }
                     .onChange(of: model.gatewayID) { _, _ in gatewayChanged() }
                 }
-                if let locked = model.lockedProfile {
-                    // A Bot Chat runs in that Bot's own profile: the row shows it and can't be changed.
-                    // Its profile may not be in the snapshot's list any more (the Bot is new, or the
-                    // snapshot is old), and a picker with no matching choice would show nothing.
-                    LabeledContent(String(localized: "Profile")) {
-                        Text(locked)
-                            .foregroundStyle(.secondary)
-                    }
-                } else {
-                    Picker(String(localized: "Profile"), selection: $model.profile) {
-                        ForEach(model.profiles, id: \.name) { profile in
-                            // The gateway's own profile is marked, as it is in the app's New Chat menu.
-                            Text(profile.isHome ? String(localized: "\(profile.name)  Default") : profile.name)
-                                .tag(Optional(profile.name))
-                        }
+                Picker(String(localized: "Profile"), selection: $model.profile) {
+                    ForEach(model.profiles, id: \.name) { profile in
+                        // The gateway's own profile is marked, as it is in the app's New Chat menu.
+                        Text(profile.isHome ? String(localized: "\(profile.name)  Default") : profile.name)
+                            .tag(Optional(profile.name))
                     }
                 }
                 LabeledContent(String(localized: "Send to")) {
-                    Text(model.destinationTitle)
+                    Text(String(localized: "New chat"))
                         .foregroundStyle(.secondary)
-                }
-            }
-
-            if let chats = model.gateway?.recentChats, !chats.isEmpty {
-                Section {
-                    ForEach(chats, id: \.id) { chat in
-                        Button {
-                            pick(chat)
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(chat.title)
-                                        .foregroundStyle(.primary)
-                                    Text(subtitle(of: chat))
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                if isPicked(chat) {
-                                    Image(systemName: "checkmark")
-                                        .foregroundStyle(.tint)
-                                }
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(isPicked(chat) ? .isSelected : [])
-                    }
-                } header: {
-                    Text(String(localized: "Recent chats"))
-                } footer: {
-                    Text(String(localized: "Tap one to send there instead."))
                 }
             }
 
@@ -175,32 +134,8 @@ struct ShareView: View {
 
     // MARK: Picking
 
-    /// A chat from the recent list: the share goes into it. Tap the picked one again to go back to
-    /// a new chat.
-    private func pick(_ chat: ShareSnapshot.Chat) {
-        if isPicked(chat) {
-            model.destination = .newChat
-            return
-        }
-        model.destination = chat.isBotChat ? .botChat(chat.id) : .session(chat.id)
-        // A Bot Chat runs in that Bot's own profile, so the Profile row follows it.
-        if chat.isBotChat { model.profile = chat.profile }
-    }
-
-    private func isPicked(_ chat: ShareSnapshot.Chat) -> Bool {
-        model.pickedChat?.id == chat.id
-    }
-
-    /// Another gateway: its own profiles and chats, and the share starts afresh there.
+    /// Another gateway: the share starts afresh there, in that gateway's own starting profile.
     private func gatewayChanged() {
-        model.destination = .newChat
         model.profile = model.gateway?.defaultProfile
-    }
-
-    private func subtitle(of chat: ShareSnapshot.Chat) -> String {
-        let profile = model.profileName(chat.profile)
-        guard let lastActive = chat.lastActive else { return profile }
-        let when = RelativeDateTimeFormatter().localizedString(for: lastActive, relativeTo: Date())
-        return "\(profile) · \(when)"
     }
 }

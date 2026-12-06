@@ -14,16 +14,11 @@ struct ShareSnapshotTests {
         .init(name: name, isHome: isHome)
     }
 
-    private func chat(_ id: String, title: String, profile: String? = nil, isBotChat: Bool = false) -> ShareSnapshot.Chat {
-        .init(id: id, title: title, profile: profile, isBotChat: isBotChat, lastActive: now)
-    }
-
     private func snapshot(
         writtenAt: Date? = nil,
         version: Int = ShareSnapshot.currentVersion,
         lastShareProfile: String? = nil,
-        profiles: [ShareSnapshot.Profile]? = nil,
-        recentChats: [ShareSnapshot.Chat] = []
+        profiles: [ShareSnapshot.Profile]? = nil
     ) -> ShareSnapshot {
         ShareSnapshot(
             version: version,
@@ -35,8 +30,7 @@ struct ShareSnapshotTests {
                     name: "studio",
                     homeProfile: "paimon",
                     lastShareProfile: lastShareProfile,
-                    profiles: profiles ?? [profile("work"), profile("money"), profile("paimon", isHome: true)],
-                    recentChats: recentChats
+                    profiles: profiles ?? [profile("work"), profile("money"), profile("paimon", isHome: true)]
                 )
             ]
         )
@@ -51,9 +45,8 @@ struct ShareSnapshotTests {
 
     @Test func aSnapshotReadsBackAsItWasWritten() throws {
         let store = defaults()
-        let written = snapshot(recentChats: [chat("s1", title: "Quarterly review", profile: "work"), chat("writer", title: "Ada", isBotChat: true)])
-        try ShareSnapshotStore.write(written, to: store)
-        #expect(ShareSnapshotStore.read(from: store) == written)
+        try ShareSnapshotStore.write(snapshot(), to: store)
+        #expect(ShareSnapshotStore.read(from: store) == snapshot())
         store.removePersistentDomain(forName: store.description)
     }
 
@@ -144,8 +137,7 @@ struct ShareSnapshotTests {
     // MARK: What it carries
 
     @Test func aSnapshotCarriesNoAddressKeyOrMessageText() throws {
-        let written = snapshot(recentChats: [chat("s1", title: "Quarterly review", profile: "work")])
-        let text = String(decoding: try written.encoded(), as: UTF8.self)
+        let text = String(decoding: try snapshot().encoded(), as: UTF8.self)
         for secret in ["http://", "https://", "apiKey", "api_key", "token", "Bearer", "password", "127.0.0.1", "baseURL", "backend"] {
             #expect(!text.contains(secret), "snapshot holds \(secret)")
         }
@@ -157,27 +149,20 @@ struct ShareSnapshotTests {
         #expect(Set(json.keys) == ["version", "writtenAt", "appBuild", "gateways"])
         let gateways = try #require(json["gateways"] as? [[String: Any]])
         // `lastShareProfile` is nil for a gateway no share has gone to yet, so the key is absent.
-        #expect(Set(gateways[0].keys) == ["id", "name", "homeProfile", "profiles", "recentChats"])
+        #expect(Set(gateways[0].keys) == ["id", "name", "homeProfile", "profiles"])
         let remembered = try #require(try JSONSerialization.jsonObject(with: snapshot(lastShareProfile: "money").encoded()) as? [String: Any])
         let gateway = try #require((remembered["gateways"] as? [[String: Any]])?[0])
-        #expect(Set(gateway.keys) == ["id", "name", "homeProfile", "lastShareProfile", "profiles", "recentChats"])
+        #expect(Set(gateway.keys) == ["id", "name", "homeProfile", "lastShareProfile", "profiles"])
     }
 
-    @Test func fiveChatsAreTheMostASnapshotHolds() {
-        #expect(ShareSnapshot.recentChatCount == 5)
-    }
-}
-
-/// The recent session chats a snapshot adds once its Bot Chats are in. A gateway can list more Bot
-/// Chats than the cap, and the count must never go negative: taking a prefix of a negative length
-/// traps, which crashed the app on a gateway with more than `recentChatCount` Bots.
-@Suite("Share snapshot recent sessions")
-struct ShareSnapshotRecentSessionsTests {
-    @Test func recentSessionCountNeverGoesNegative() {
-        #expect(ShareSnapshot.recentSessionCount(botChats: 0) == ShareSnapshot.recentChatCount)
-        #expect(ShareSnapshot.recentSessionCount(botChats: 3) == 2)
-        #expect(ShareSnapshot.recentSessionCount(botChats: 5) == 0)
-        #expect(ShareSnapshot.recentSessionCount(botChats: 8) == 0)
-        #expect(ShareSnapshot.recentSessionCount(botChats: 500) == 0)
+    @Test func aProfileIsItsNameAndWhetherItIsTheGatewaysOwn() throws {
+        let data = try snapshot().encoded()
+        let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let gateways = try #require(json["gateways"] as? [[String: Any]])
+        let profiles = try #require(gateways[0]["profiles"] as? [[String: Any]])
+        #expect(profiles.map { $0["name"] as? String } == ["work", "money", "paimon"])
+        #expect(profiles.map { $0["isHome"] as? Bool } == [false, false, true])
+        // Nothing else is offered: no chat, no title, no date.
+        #expect(Set(profiles[0].keys) == ["name", "isHome"])
     }
 }

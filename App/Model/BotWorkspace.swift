@@ -86,7 +86,8 @@ final class BotWorkspace: Identifiable {
     @ObservationIgnored private var sessionsSave: Task<Void, Never>?
 
     #if os(iOS)
-    /// The share extension's snapshot follows what this gateway says: its profiles and its chats
+    /// The share extension's snapshot follows what this gateway says: its profiles, in the order
+    /// the New Chat menu shows them, which follows how many chats each profile has
     /// (`docs/share.md` §3). A chat list refresh touches many rows in a row, so the write waits a
     /// moment and only the last one goes.
     @ObservationIgnored private var shareSnapshotWrite: Task<Void, Never>?
