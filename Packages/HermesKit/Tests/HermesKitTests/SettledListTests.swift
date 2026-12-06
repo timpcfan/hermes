@@ -158,6 +158,125 @@ struct SettledListTests {
         #expect(list.nextOffset == 0)
     }
 
+    @Test func settlingHereTwiceCountsOnce() {
+        var list = SettledList()
+        let generation = list.reset()
+        list.apply(Self.page(["a"], total: 1), offset: 0, limit: 10, generation: generation)
+        list.settledHere(Self.session("new", archived: false))
+        // The settle landed and the row is put back on top: still one row, still one count.
+        list.settledHere(Self.session("new", archived: false))
+        #expect(list.rows.map(\.id) == ["new", "a"])
+        #expect(list.total == 2)
+        #expect(list.nextOffset == 11)
+    }
+
+    // MARK: Settles on their way to the gateway
+
+    @Test func aPageFromBeforeTheSettleKeepsTheRowAndTheCount() {
+        var list = SettledList()
+        let generation = list.reset()
+        list.apply(Self.page(["a", "b"], total: 2), offset: 0, limit: 10, generation: generation)
+        var pending = PendingSettles()
+        pending.begin(.settling, row: Self.session("new", archived: false))
+        list.settledHere(Self.session("new", archived: false))
+        #expect(list.rows.map(\.id) == ["new", "a", "b"])
+        #expect(list.total == 3)
+        // The list moved and the gateway answered before it had the archive: its page replaces the
+        // rows, and the row settled here stays, counted.
+        let reload = list.restart()
+        let replaced = list.replace(Self.page(["a", "b"], total: 2), limit: 10, generation: reload, pending: pending)
+        #expect(replaced)
+        #expect(list.rows.map(\.id) == ["new", "a", "b"])
+        #expect(list.rows.first?.archived == true)
+        #expect(list.total == 3)
+    }
+
+    @Test func aPageThatHasTheSettleListsTheGatewaysOwnRow() {
+        var list = SettledList()
+        let generation = list.reset()
+        list.apply(Self.page(["a", "b"], total: 2), offset: 0, limit: 10, generation: generation)
+        var pending = PendingSettles()
+        pending.begin(.settling, row: Self.session("new", archived: false))
+        list.settledHere(Self.session("new", archived: false))
+        let reload = list.restart()
+        let replaced = list.replace(Self.page(["a", "b", "new"], total: 3), limit: 10, generation: reload, pending: pending)
+        #expect(replaced)
+        // The gateway has it: its row, in Hermes' order, and nothing counted twice.
+        #expect(list.rows.map(\.id) == ["a", "b", "new"])
+        #expect(list.total == 3)
+    }
+
+    @Test func aPageFromBeforeTheUnsettleLeavesTheRowOut() {
+        var list = SettledList()
+        let generation = list.reset()
+        list.apply(Self.page(["a", "b"], total: 2), offset: 0, limit: 10, generation: generation)
+        var pending = PendingSettles()
+        pending.begin(.unsettling, row: Self.session("a"))
+        list.unsettledHere("a")
+        #expect(list.total == 1)
+        let reload = list.restart()
+        let replaced = list.replace(Self.page(["a", "b"], total: 2), limit: 10, generation: reload, pending: pending)
+        #expect(replaced)
+        #expect(list.rows.map(\.id) == ["b"])
+        #expect(list.total == 1)
+    }
+
+    @Test func aMorePageFromBeforeTheUnsettleDoesntListTheRowAgain() {
+        var list = SettledList()
+        let generation = list.reset()
+        list.apply(Self.page(["a", "b"], total: 5), offset: 0, limit: 2, generation: generation)
+        var pending = PendingSettles()
+        pending.begin(.unsettling, row: Self.session("a"))
+        list.unsettledHere("a")
+        let applied = list.apply(Self.page(["a", "c"], total: 5), offset: 1, limit: 2, generation: generation, pending: pending)
+        #expect(applied)
+        #expect(list.rows.map(\.id) == ["b", "c"])
+        #expect(list.total == 4)
+    }
+
+    @Test func aFirstPageReadWhileASettleIsOnItsWayListsIt() {
+        var list = SettledList()
+        let generation = list.reset()
+        list.apply(Self.page(["a"], total: 1), offset: 0, limit: 10, generation: generation)
+        var pending = PendingSettles()
+        pending.begin(.settling, row: Self.session("new", archived: false))
+        list.settledHere(Self.session("new", archived: false))
+        // The region folded and opened again while the settle is on its way: `reset` dropped the
+        // rows, and the page the gateway answered before it had the archive doesn't have the row.
+        let reopened = list.reset()
+        let applied = list.apply(Self.page(["a"], total: 1), offset: 0, limit: 10, generation: reopened, pending: pending)
+        #expect(applied)
+        #expect(list.rows.map(\.id) == ["new", "a"])
+        #expect(list.total == 2)
+    }
+
+    @Test func aPageWithoutAnyChangeOnItsWayReplacesTheRows() {
+        var list = SettledList()
+        let generation = list.reset()
+        list.apply(Self.page(["a", "b"], total: 2), offset: 0, limit: 10, generation: generation)
+        let reload = list.restart()
+        let replaced = list.replace(Self.page(["b", "c"], total: 2), limit: 10, generation: reload,
+                                    pending: PendingSettles())
+        #expect(replaced)
+        #expect(list.rows.map(\.id) == ["b", "c"])
+        #expect(list.total == 2)
+    }
+
+    @Test func theFoldedCountIsntRolledBackByAPageFromBeforeTheSettle() {
+        var list = SettledList()
+        list.noteTotal(4)
+        // Folded, the region keeps no rows: settling here only moves the count.
+        list.noteTotal(5)
+        var pending = PendingSettles()
+        let token = pending.begin(.settling, row: Self.session("new", archived: false))
+        #expect(list.counted(4, pending: pending) == 5)
+        #expect(list.counted(5, pending: pending) == 5)
+        // Answered: the gateway's count stands.
+        let settled = pending.settle(token, for: "new")
+        #expect(settled)
+        #expect(list.counted(4, pending: pending) == 4)
+    }
+
     @Test func theCountAloneSaysThereIsMore() {
         var list = SettledList()
         #expect(!list.hasMore)

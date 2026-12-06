@@ -75,13 +75,33 @@ public struct SettledList: Equatable, Sendable {
         self.total = total
     }
 
+    /// The count a page says once the changes still on their way are laid over it
+    /// (`PendingSettles`): a page read before the gateway has a settle can't take it out of the
+    /// count, and one read before an un-settle can't put it back.
+    public func counted(_ pageTotal: Int, pending: PendingSettles) -> Int {
+        pending.count(pageTotal, shown: total)
+    }
+
     /// The first page again after `restart`: it replaces the rows rather than appending, in
-    /// Hermes' order. Returns false when it's from an older generation.
+    /// Hermes' order. Returns false when it's from an older generation. A page read before the
+    /// gateway has a change still on its way leaves it out of the rows it replaces.
     @discardableResult
-    public mutating func replace(_ page: SettledPage, limit: Int, generation: Int) -> Bool {
+    public mutating func replace(_ page: SettledPage, limit: Int, generation: Int,
+                                 pending: PendingSettles = PendingSettles()) -> Bool {
         guard generation == self.generation else { return false }
-        rows = page.sessions
-        total = page.total
+        guard !pending.isEmpty else {
+            rows = page.sessions
+            total = page.total
+            nextOffset = limit
+            return true
+        }
+        // The chats being un-settled stay out, and the ones settled here that the page doesn't
+        // have yet stay on top, counted as this device already counts them.
+        var next = page.sessions.filter { pending.direction(for: $0.stableID) != .unsettling }
+        let listed = Set(next.map(\.stableID))
+        next.insert(contentsOf: pending.settlingRows.filter { !listed.contains($0.stableID) }, at: 0)
+        rows = next
+        total = pending.count(page.total, shown: total)
         nextOffset = limit
         return true
     }
@@ -89,25 +109,35 @@ public struct SettledList: Equatable, Sendable {
     /// A page asked for at `offset` with `limit`, in `generation`. Returns false when it's from an
     /// older generation or no longer where the list ends, and changes nothing then.
     @discardableResult
-    public mutating func apply(_ page: SettledPage, offset: Int, limit: Int, generation: Int) -> Bool {
+    public mutating func apply(_ page: SettledPage, offset: Int, limit: Int, generation: Int,
+                               pending: PendingSettles = PendingSettles()) -> Bool {
         guard generation == self.generation, offset == nextOffset else { return false }
-        let known = Set(rows.map(\.stableID))
-        var seen = known
+        var seen = Set(rows.map(\.stableID))
+        // A first page read while a settle is on its way (`reset` dropped the rows): the chat is
+        // listed before the page's own rows, as settling here lists it.
+        let settling = pending.settlingRows.filter { !seen.contains($0.stableID) }
+        rows.insert(contentsOf: settling, at: 0)
+        seen.formUnion(settling.map(\.stableID))
         for session in page.sessions where !seen.contains(session.stableID) {
+            // A chat being un-settled isn't listed, whatever the gateway still says about it.
+            guard pending.direction(for: session.stableID) != .unsettling else { continue }
             seen.insert(session.stableID)
             rows.append(session)
         }
-        total = page.total
+        total = pending.count(page.total, shown: total)
         nextOffset = offset + limit
         return true
     }
 
-    /// Settled here: at the top at once, counted, and the offsets past it shift by one.
+    /// Settled here: at the top at once, counted, and the offsets past it shift by one. A row
+    /// already listed stays counted once.
     public mutating func settledHere(_ session: HermesSession) {
         var row = session
         row.archived = true
+        let listed = rows.contains { $0.stableID == session.stableID }
         rows.removeAll { $0.stableID == session.stableID }
         rows.insert(row, at: 0)
+        guard !listed else { return }
         total = (total ?? 0) + 1
         nextOffset += 1
     }
