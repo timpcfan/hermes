@@ -8,8 +8,8 @@ import Foundation
 /// is no longer there, the share falls back to a new chat in the gateway's own profile and the
 /// composer says so.
 ///
-/// A share now always names a new chat. The `.session` and `.botChat` branches are for a share
-/// saved by an earlier build, whose extension could pick an existing chat; nothing writes them any
+/// A share names a new chat or the picked profile's Bot Chat. The `.session` branch is for a share
+/// saved by an earlier build, whose extension could pick any chat from a list; nothing writes it any
 /// more (`ShareManifest.Destination`).
 public enum ShareDestination {
     /// What the app can see right now: a gateway's profiles, its chats and its Bots.
@@ -42,8 +42,8 @@ public enum ShareDestination {
         }
     }
 
-    /// Where the share ends up. A share from an earlier build can name a chat or a Bot Chat; the
-    /// extension itself only ever asks for a new chat.
+    /// Where the share ends up. A share from an earlier build can name any chat; the extension
+    /// itself asks for a new chat or a Bot Chat.
     public enum Placement: Equatable, Sendable {
         case newChat(profile: String?)
         case chat(key: String, profile: String?)

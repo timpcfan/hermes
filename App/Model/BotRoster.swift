@@ -56,12 +56,26 @@ final class BotRoster {
     /// Pinned first, then most recently active or created. Rebuilt only when the roster changes.
     private(set) var visibleBots: [BotProfile] = [] {
         didSet {
-            guard visibleBots.map(\.name) != oldValue.map(\.name) else { return }
-            // A profile was added, removed or renamed: the share extension's snapshot follows
-            // (`docs/share.md` §3).
+            // What the share extension may offer is the profiles and which of them have a Bot Chat
+            // (`docs/share.md` §3): a Bot Chat can be created or removed with the names unchanged.
+            let offered = { (bots: [BotProfile]) in bots.map(Offered.init) }
+            guard offered(visibleBots) != offered(oldValue) else { return }
             #if os(iOS)
             workspace?.rosterProfilesChanged()
             #endif
+        }
+    }
+
+    /// What the share extension's snapshot is told about a Bot (`docs/share.md` §3).
+    private struct Offered: Equatable {
+        var name: String
+        var title: String
+        var hasBotChat: Bool
+
+        init(_ bot: BotProfile) {
+            name = bot.name
+            title = bot.title
+            hasBotChat = bot.canonicalSession != nil
         }
     }
     private(set) var hiddenBots: [BotProfile] = [] {

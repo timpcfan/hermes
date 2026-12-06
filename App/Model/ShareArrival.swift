@@ -195,7 +195,7 @@ final class ShareArrival {
     /// The chat and the new-chat draft are Chats-mode screens: in Bots mode the draft's route is
     /// the Bot list, so the screen a share landed in wouldn't show at all. So the mode is put on
     /// screen first (`show(mode:)` leaves the person's own choice of tab saved). A Bot Chat is the
-    /// Bots mode's own screen, and only a share saved by an earlier build names one.
+    /// Bots mode's own screen.
     private func conversation(for placement: ShareDestination.Placement, in workspace: BotWorkspace) -> Target {
         switch placement {
         case .newChat(let profile):
@@ -291,8 +291,9 @@ final class ShareArrival {
     // MARK: The snapshot the extension reads
 
     /// Writes what the extension can offer (`docs/share.md` §3): each gateway's id and name, and
-    /// its profiles in the New Chat menu's order. No address, key or message text goes in. Called
-    /// when a gateway's roster connects and when its profiles change.
+    /// its profiles in the New Chat menu's order, with the name of the Bot whose Bot Chat a profile
+    /// can send a share to. No address, key or message text goes in. Called when a gateway's roster
+    /// connects and when its profiles change.
     func writeSnapshot() {
         guard let defaults else { return }
         var gateways: [ShareSnapshot.Gateway] = []
@@ -304,10 +305,15 @@ final class ShareArrival {
                 let own = roster.visibleBots.filter { ProfileRows.isHome($0.name, isDefault: $0.isDefault, home: home) }
                 let others = roster.visibleBots.filter { !ProfileRows.isHome($0.name, isDefault: $0.isDefault, home: home) }
                 let order = ProfileRows.newChatMenuOrder((own + others).map(\.name), rows: workspace.sessions, home: home)
+                // The whole list goes in: a profile with no Bot Chat is told by `botTitle` being
+                // nil, never by being left out.
+                let bots = Dictionary(roster.visibleBots.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
                 profiles = order.map { name in
-                    ShareSnapshot.Profile(name: name, isHome: ProfileRows.isHome(name, home: home))
+                    let hasBotChat = bots[name]?.canonicalSession != nil
+                    return ShareSnapshot.Profile(name: name, isHome: ProfileRows.isHome(name, home: home), botTitle: hasBotChat ? bots[name]?.title : nil)
                 }
             } else {
+                // Without a roster nothing says a Bot Chat exists, so none is offered.
                 profiles = [ShareSnapshot.Profile(name: bot.profileName ?? "default", isHome: true)]
             }
             gateways.append(ShareSnapshot.Gateway(

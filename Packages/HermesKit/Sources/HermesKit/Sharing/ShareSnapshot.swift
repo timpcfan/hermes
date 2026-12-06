@@ -1,12 +1,12 @@
 import Foundation
 
 /// What the app tells its share extension about where a share can go (`docs/share.md` §3): the
-/// gateways it has and each one's profiles. The extension has no network and no credentials, so
-/// this is all it can offer.
+/// gateways it has, each one's profiles, and which of them have a Bot Chat to send to. The
+/// extension has no network and no credentials, so this is all it can offer.
 ///
 /// It holds no address, key, token or message text: a gateway is its id and the name the person
-/// gave it; a profile is its name. Anything in the App Group is readable by every process in the
-/// group, so nothing secret goes in.
+/// gave it; a profile is its name and the name its Bot is shown under. Anything in the App Group is
+/// readable by every process in the group, so nothing secret goes in.
 public struct ShareSnapshot: Codable, Equatable, Sendable {
     /// The format's version. An extension that reads a newer one shows nothing rather than a
     /// picker built from fields it doesn't understand.
@@ -56,16 +56,66 @@ public struct ShareSnapshot: Codable, Equatable, Sendable {
             if let last = lastShareProfile, profiles.contains(where: { $0.name == last }) { return last }
             return homeProfile
         }
+
+        /// The Bot Chat a share can go to in `profile`: the profile's name and the name its Bot is
+        /// shown under. Nil when that profile has no Bot Chat, or isn't one this snapshot lists. A
+        /// picker that names no profile is on the gateway's own.
+        public func botChat(for profile: String?) -> (profile: String, title: String)? {
+            let picked: Profile?
+            if let profile {
+                picked = profiles.first { $0.name == profile }
+            } else {
+                picked = profiles.first(where: \.isHome)
+            }
+            guard let picked, let title = picked.botTitle else { return nil }
+            return (picked.name, title)
+        }
+
+        /// Where "Send to" points once the Profile row is on `profile`: a Bot Chat that was picked
+        /// follows the row to that profile's Bot, and a profile without a Bot Chat goes back to a
+        /// new chat. The Profile row itself is never locked: the Bot goes where the row goes.
+        public func sendTo(_ destination: ShareManifest.Destination, for profile: String?) -> ShareManifest.Destination {
+            guard case .botChat = destination, let bot = botChat(for: profile) else { return .newChat }
+            return .botChat(bot.profile)
+        }
+
+        /// The manifest the extension writes for a share going to `profile` with "Send to" on
+        /// `destination`: the destination as the row has it now, and the gateway's own profile
+        /// travelling as nil, as it does everywhere else in the app.
+        public func manifest(
+            inbox: String,
+            writtenAt: Date,
+            extensionBuild: String? = nil,
+            destination: ShareManifest.Destination,
+            profile: String?,
+            note: String,
+            items: [ShareManifest.Item]
+        ) -> ShareManifest {
+            ShareManifest(
+                inbox: inbox,
+                writtenAt: writtenAt,
+                extensionBuild: extensionBuild,
+                gateway: id,
+                profile: profile == homeProfile ? nil : profile,
+                destination: sendTo(destination, for: profile),
+                note: note,
+                items: items
+            )
+        }
     }
 
     public struct Profile: Codable, Equatable, Sendable {
         public var name: String
         /// The gateway's own profile, marked "Default" in the picker.
         public var isHome: Bool
+        /// The name its Bot is shown under, when the profile has a Bot Chat to send a share to;
+        /// nil when it has none, and the extension then offers only a new chat.
+        public var botTitle: String?
 
-        public init(name: String, isHome: Bool) {
+        public init(name: String, isHome: Bool, botTitle: String? = nil) {
             self.name = name
             self.isHome = isHome
+            self.botTitle = botTitle
         }
     }
 

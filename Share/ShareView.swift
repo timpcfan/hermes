@@ -82,7 +82,6 @@ struct ShareView: View {
                             Text(gateway.name).tag(Optional(gateway.id))
                         }
                     }
-                    .onChange(of: model.gatewayID) { _, _ in gatewayChanged() }
                 }
                 Picker(String(localized: "Profile"), selection: $model.profile) {
                     ForEach(model.profiles, id: \.name) { profile in
@@ -91,9 +90,17 @@ struct ShareView: View {
                             .tag(Optional(profile.name))
                     }
                 }
-                LabeledContent(String(localized: "Send to")) {
-                    Text(String(localized: "New chat"))
-                        .foregroundStyle(.secondary)
+                if let bot = model.botChat {
+                    Picker(String(localized: "Send to"), selection: $model.destination) {
+                        Text(String(localized: "New chat")).tag(ShareManifest.Destination.newChat)
+                        Text(String(localized: "Bot Chat · \(bot.title)")).tag(ShareManifest.Destination.botChat(bot.profile))
+                    }
+                } else {
+                    // This profile has no Bot Chat: a new chat is the only place it can go.
+                    LabeledContent(String(localized: "Send to")) {
+                        Text(String(localized: "New chat"))
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
 
@@ -130,12 +137,5 @@ struct ShareView: View {
         }
         .navigationTitle(String(localized: "Send to Hermes"))
         .navigationBarTitleDisplayMode(.inline)
-    }
-
-    // MARK: Picking
-
-    /// Another gateway: the share starts afresh there, in that gateway's own starting profile.
-    private func gatewayChanged() {
-        model.profile = model.gateway?.defaultProfile
     }
 }

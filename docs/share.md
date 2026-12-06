@@ -1,8 +1,8 @@
 # Sharing into Hermes (iOS)
 
 Sharing a file, image, PDF, link or plain text from another app's share sheet into Hermes, and
-landing it in a new chat on the gateway and profile the person picks. iPhone and iPad only; the Mac
-has no share extension in this release.
+landing it in a new chat or in a Bot Chat on the gateway and profile the person picks. iPhone and
+iPad only; the Mac has no share extension in this release.
 
 Two processes take part, and neither sends anything by itself:
 
@@ -44,11 +44,11 @@ the note, and the items. Each item is a file copied into the folder, a link, or 
 and text go into the field as words; a file's `kind` says what it is to the app: an image becomes
 an image attachment, a PDF and anything else a file ([composer.md](composer.md) §1).
 
-The destination is a new chat. The format has two more cases, a chat by its stable key and a Bot
-Chat by profile name (`ShareManifest.Destination`), which the extension no longer writes: there is
-no list to pick a chat from any more. They are read all the same, because a share saved by an
-earlier build may still name one and must still land (§5). They are kept for that, and are not a
-feature: nothing in the app can produce one.
+The destination is a new chat or the Bot Chat of the profile the person picked. The format has one
+more case, a chat by its stable key (`ShareManifest.Destination`), which the extension no longer
+writes: there is no list to pick a chat from any more. It is read all the same, because a share
+saved by an earlier build may still name one and must still land (§5). It is kept for that, and is
+not a feature: nothing in the app can produce one.
 
 `openedApp` records whether the extension got the app to open. The extension writes the
 manifest before it tries and again once it knows. **Nothing in the app reads it to decide what to
@@ -63,20 +63,22 @@ A manifest that is not JSON, belongs to another inbox, or names a newer format v
 The extension can't reach the gateway, so the app writes what it may offer into the App Group's
 `UserDefaults` (`ShareSnapshotStore`): for each gateway its id, name, home profile, the profile
 that got the last share, and its profiles in the New Chat menu's order ([inbox.md](inbox.md) §9),
-plus when the snapshot was written and the app's build.
+each with the name its Bot is shown under when that profile has a Bot Chat, plus when the snapshot
+was written and the app's build.
 
 **No address, key, token or message text goes in.** The gateway's id is the app's own
-`BotConfiguration.id`, not its URL. No chat is in it either: a share starts a new chat, so there
-is nothing to pick from.
+`BotConfiguration.id`, not its URL. No chat is in it either: a share goes into a new chat or into
+the picked profile's Bot Chat, so there is nothing else to pick from.
 
 A snapshot older than seven days is stale (`ShareSnapshot.isStale`); so is one written in the
 future, which means the device's clock moved. The extension shows the gateways and profiles a
 stale snapshot lists as "last known" and says when it was written.
 
 The app writes the snapshot when a gateway's roster connects, when its profiles are added, removed
-or renamed, and shortly after its chat list changes, because the menu's order follows how many
-chats each profile has (`BotWorkspace.shareSnapshotChanged`, which waits a second and writes once).
-It is encoded with `ShareSnapshot.encoded()`, whose `Date` format the extension's decoder expects.
+or renamed, when one of them gains or loses its Bot Chat, and shortly after its chat list changes,
+because the menu's order follows how many chats each profile has (`BotWorkspace.shareSnapshotChanged`,
+which waits a second and writes once). It is encoded with `ShareSnapshot.encoded()`, whose `Date`
+format the extension's decoder expects.
 
 ## 4. The extension's screen
 
@@ -87,9 +89,12 @@ right, and a `List` of sections.
   added, and its row says the size and why.
 - **Gateway**: hidden when the person has one gateway.
 - **Profile**: a menu in the app's own order (most used nearest the thumb, the gateway's own
-  marked as the default and last). It shows no chat counts.
-- **Send to**: a new chat, always. There is no list of recent chats and no Bot Chat to pick: a
-  share starts a new chat in the profile the row above names.
+  marked as the default and last). It shows no chat counts. It is never locked.
+- **Send to**: a new chat, or the Bot Chat of the profile picked above, named for that Bot
+  (`Bot Chat · Hermes`). When the picked profile has no Bot Chat the row shows "New chat" and
+  there is nothing else to pick. Picking a Bot Chat doesn't fix the Profile row: moving the row
+  moves the Bot with it, and a profile without a Bot Chat goes back to a new chat. There is no list
+  of Bots and no list of recent chats.
 - **Note**: optional.
 
 **Continue** copies each item into `ShareInbox/<uuid>/`, writes the manifest, tries to open the app
@@ -121,10 +126,11 @@ what is there and starts nothing.
 3. The choice is checked against the live gateway (`ShareDestination.resolve`):
    - a profile that is gone falls back to the gateway's own, and the line above the field says so;
    - a profile the roster hasn't listed yet makes the share wait rather than go somewhere else;
-   - a chat or a Bot a share from an earlier build names decides by itself whether it is still
-     there (§2): a chat that is still there takes the share whatever the Profile row said, one that
-     was archived or deleted becomes a new chat, and a Bot that is gone becomes a new chat in the
-     gateway's own profile. Each of those says so in the line as well.
+   - a Bot Chat is that Bot's own, whatever the Profile row said: a Bot that is gone becomes a new
+     chat in the gateway's own profile, and the line says so;
+   - a chat a share from an earlier build names decides by itself whether it is still there (§2):
+     a chat that is still there takes the share whatever the Profile row said, one that was
+     archived or deleted becomes a new chat. Each of those says so in the line as well.
 4. The chat opens, and the files and words go in its composer only when the composer is empty. A
    share for another gateway or another chat never joins the one already there.
 5. `ShareInbox.consume` takes the share out of the inbox once it is in the composer. Anything that
@@ -147,10 +153,9 @@ in (`preferredNewChatProfile`).
 ## 6. What the chat shows
 
 - **The line above the field** (`ComposerStrip` in `ComposerView`): "From a share · N files ·
-  <profile>", or "· an existing chat" when a share from an earlier build goes into a chat that
-  exists, plus "· N more shares waiting to be sent" while others wait in the inbox. A change of
-  destination is added under it. It has **no close button** and goes once the message is sent or
-  the composer is emptied.
+  <profile>", or "· an existing chat" when the share goes into a chat that exists, plus "· N more
+  shares waiting to be sent" while others wait in the inbox. A change of destination is added under
+  it. It has **no close button** and goes once the message is sent or the composer is emptied.
 - **The banner under the top bar** (`ShareWaitingBanner` in `ChatScreen`), while the share waits
   for its gateway: "Connecting to <gateway>… Your share is saved, and goes in the composer once
   it's connected. It won't be lost." After 8 seconds: "<gateway> isn't connected. Your share is
@@ -174,15 +179,22 @@ session, on the server.
 
 ## 8. Acceptance checks
 
-- The extension's screen lists no chat and no Bot Chat: only the gateway (when there is more than
-  one), the profile, "Send to: New chat" and the note.
+- The extension's screen lists no chat and no list of Bots: only the gateway (when there is more
+  than one), the profile, "Send to" (New chat, or the Bot Chat of that profile when it has one) and
+  the note.
 - A file shared from Files lands as a file chip in the composer of a new chat in the chosen
   profile, with the line above the field, and nothing is sent until Send is tapped.
+- A share sent to the picked profile's Bot Chat lands in that Bot's chat, with "· an existing
+  chat" in the line, and the Bot follows the Profile row.
+- A profile without a Bot Chat offers only a new chat, and picking it while a Bot Chat was chosen
+  goes back to a new chat.
 - A link or plain text lands as words in the field.
 - A share for a profile that has since been deleted lands in the gateway's own profile, and the
   line says so.
-- A share saved by an earlier build for a Bot Chat still lands in that Bot's chat, and its profile
-  is that Bot's.
+- A share for a Bot Chat whose Bot is gone lands in a new chat in the gateway's own profile, and
+  the line says so.
+- A share saved by an earlier build for a chat by key still lands in that chat, and its profile is
+  that chat's.
 - With the gateway unreachable, the banner appears, the share stays in the inbox, and the share
   lands once the gateway answers.
 - Two shares for different places land one after the other, never in the same field.

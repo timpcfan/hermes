@@ -34,10 +34,17 @@ final class ShareModel {
     private(set) var phase: Phase = .choosing
     /// The gateways the app's snapshot offers; empty when it has none or it is too old to trust.
     private(set) var gateways: [ShareSnapshot.Gateway] = []
-    var gatewayID: UUID?
-    var profile: String?
-    /// A share always starts a new chat: the extension offers no existing chat to send it to.
-    let destination = ShareManifest.Destination.newChat
+    var gatewayID: UUID? {
+        didSet { profile = gateway?.defaultProfile }
+    }
+    /// The profile the share goes to. It is never locked: a Bot Chat is the picked profile's, so
+    /// changing this moves the Bot with it, and a profile without a Bot Chat goes back to a new
+    /// chat (`ShareSnapshot.Gateway.sendTo`).
+    var profile: String? {
+        didSet { destination = gateway?.sendTo(destination, for: profile) ?? .newChat }
+    }
+    /// Where the share goes: a new chat, or the picked profile's Bot Chat.
+    var destination = ShareManifest.Destination.newChat
     var note = ""
 
     private let providers: ShareItemLoader.Providers
@@ -91,6 +98,12 @@ final class ShareModel {
         gateway?.profiles ?? []
     }
 
+    /// The Bot Chat "Send to" offers for the picked profile: that profile's name and the name its
+    /// Bot is shown under. Nil when the profile has no Bot Chat, and only a new chat is left.
+    var botChat: (profile: String, title: String)? {
+        gateway?.botChat(for: profile)
+    }
+
     /// Whether the share can be saved: a gateway to send it to, something to share, and every item
     /// read.
     var canContinue: Bool {
@@ -132,15 +145,12 @@ final class ShareModel {
     func save() async -> Bool {
         guard canContinue, let gateway, let inboxStore else { return false }
         phase = .saving
-        // The gateway's own profile travels as nil, as it does everywhere else in the app.
-        let profile = self.profile == gateway.homeProfile ? nil : self.profile
-        let manifest = ShareManifest(
+        let manifest = gateway.manifest(
             inbox: inbox,
             writtenAt: Date(),
             extensionBuild: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
-            gateway: gateway.id,
-            profile: profile,
             destination: destination,
+            profile: profile,
             note: note,
             items: items
         )

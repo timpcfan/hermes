@@ -5,8 +5,8 @@ import UniformTypeIdentifiers
 
 /// The share extension (`docs/share.md` §2): where a share from another app goes, and a note for it.
 ///
-/// It has no network and no credentials. It shows the gateways, profiles and recent chats the app
-/// left in the App Group (`ShareSnapshot`), copies each shared file into the App Group's
+/// It has no network and no credentials. It shows the gateways and profiles the app left in the App
+/// Group (`ShareSnapshot`), copies each shared file into the App Group's
 /// `ShareInbox/<inbox id>/`, writes a manifest, and asks the system to open the app. Nothing is
 /// sent: the share waits in the composer until the person taps Send.
 final class ShareViewController: UIViewController {

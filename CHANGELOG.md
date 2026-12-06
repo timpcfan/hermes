@@ -33,8 +33,8 @@ The first public beta, for iPhone, iPad and Mac.
 
 ### Unreleased
 
-- **Share:** on iPhone and iPad, a file, image, PDF, link or text shared from another app lands in a new chat, ready to send
-- **Share:** the share sheet's Hermes extension picks the gateway and profile, and adds a note
+- **Share:** on iPhone and iPad, a file, image, PDF, link or text shared from another app lands in a new chat or in a Bot Chat, ready to send
+- **Share:** the share sheet's Hermes extension picks the gateway, the profile and where the share goes: a new chat, or the Bot Chat of the profile you picked, and adds a note
 - **Share:** a share waits in the app until its gateway connects, and says so under the top bar
 
 ### Build 2611240800 (November 24, 2026)
