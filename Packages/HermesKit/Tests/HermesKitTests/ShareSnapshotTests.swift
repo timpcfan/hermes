@@ -167,3 +167,17 @@ struct ShareSnapshotTests {
         #expect(ShareSnapshot.recentChatCount == 5)
     }
 }
+
+/// The recent session chats a snapshot adds once its Bot Chats are in. A gateway can list more Bot
+/// Chats than the cap, and the count must never go negative: taking a prefix of a negative length
+/// traps, which crashed the app on a gateway with more than `recentChatCount` Bots.
+@Suite("Share snapshot recent sessions")
+struct ShareSnapshotRecentSessionsTests {
+    @Test func recentSessionCountNeverGoesNegative() {
+        #expect(ShareSnapshot.recentSessionCount(botChats: 0) == ShareSnapshot.recentChatCount)
+        #expect(ShareSnapshot.recentSessionCount(botChats: 3) == 2)
+        #expect(ShareSnapshot.recentSessionCount(botChats: 5) == 0)
+        #expect(ShareSnapshot.recentSessionCount(botChats: 8) == 0)
+        #expect(ShareSnapshot.recentSessionCount(botChats: 500) == 0)
+    }
+}

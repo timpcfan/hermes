@@ -324,7 +324,7 @@ final class ShareArrival {
             }
             let recent = workspace.inboxSessions
                 .filter { !$0.archived }
-                .prefix(ShareSnapshot.recentChatCount - chats.count)
+                .prefix(ShareSnapshot.recentSessionCount(botChats: chats.count))
                 .map { session in
                     ShareSnapshot.Chat(
                         id: session.stableID,

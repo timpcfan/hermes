@@ -92,8 +92,15 @@ public struct ShareSnapshot: Codable, Equatable, Sendable {
         }
     }
 
-    /// How many recent chats a gateway's snapshot holds.
+    /// How many recent chats a gateway's snapshot holds, its Bot Chats included.
     public static let recentChatCount = 5
+
+    /// How many recent session chats a gateway's snapshot adds once its Bot Chats are in: what is
+    /// left of `recentChatCount`, and never less than zero. A gateway can list more Bot Chats than
+    /// the cap, and taking a prefix of a negative length traps, so the count is clamped here.
+    public static func recentSessionCount(botChats: Int) -> Int {
+        max(0, recentChatCount - botChats)
+    }
 
     /// Whether this build's extension can read the snapshot.
     public var isReadable: Bool { version == Self.currentVersion }
