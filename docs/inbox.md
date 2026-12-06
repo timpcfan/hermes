@@ -297,7 +297,10 @@ while the list holds every profile's chats, from `GET /api/profiles/sessions?arc
 the Profile filter's choice (§9).
 Folded, the app asks for the count alone (`limit=1`, after each list refresh) and keeps no rows;
 open, pages carry a generation, so a refresh and a page on its way can't interleave
-(`SettledList`). A refresh while the region is open keeps the rows it has until the new first page
+(`SettledList`). A page the gateway answered before it had a Settle or Un-settle still on its way
+leaves that change alone (`PendingSettles`, `SettledList.replace`/`apply`/`counted`): the row
+settled here stays on top and counted, the row being un-settled stays out, and a folded count isn't
+rolled back. A refresh while the region is open keeps the rows it has until the new first page
 replaces them (`SettledList.restart`/`replace`): the list moves after every chat-list refresh, and
 emptying the region first made it flash. The skeleton rows are only for a first page nothing sits
 behind. Hermes back-fills pinned chats into every page across the archived filter (its
@@ -618,7 +621,13 @@ The design also gives ⌥⌘↓ to "next mention"; in group chats the mention pi
 - **Settle / Un-settle** (this fork's Archive): `PATCH /api/sessions/{id} {archived: true|false}`
   (the same as `session.archive`). The row goes to the top of Settled at once and "Settled “…”
   Undo" shows for 5 s; Undo (or Un-settle) brings it back to the top of Main at once and sends its
-  call after the settle's, never alongside it. Settling the chat that's open opens the next one in
+  call after the settle's, never alongside it. While a call is on its way, a list read the gateway
+  answered before it had the change can't put the row back on either side (`PendingSettles`): a chat
+  being settled stays out of Main and in Settled, one being un-settled stays in Main and out of
+  Settled, and only the newest change to a chat settles it, so Settle, Undo and Settle again can't
+  be undone by an older answer. When the call answers, the app reconciles what a read in between
+  did: a row such a read put back in Main goes again, and a row it took out of Main comes back.
+  Settling the chat that's open opens the next one in
   Main, else the one above it, else nothing (on iPhone, settled from the list, the list stays).
   Settle's ways in: the trailing swipe (a full swipe settles) and the menu on every platform, the
   row's hover button in the sidebar (iPad and the Mac, §2), and Chat ▸ Settle Chat (⇧⌘S) on iPad

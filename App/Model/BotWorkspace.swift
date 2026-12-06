@@ -178,6 +178,9 @@ final class BotWorkspace: Identifiable {
     var recentlyArchived: HermesSession?
     /// Archive calls on their way, by chat: Undo goes after its archive, never alongside it.
     @ObservationIgnored private var archiving: [String: Task<Void, any Error>] = [:]
+    /// Settle and Un-settle calls on their way, by chat (`PendingSettles`, `docs/inbox.md` §5): a
+    /// list read from before the gateway has the change can't put the row back on either side.
+    @ObservationIgnored private(set) var settlePending = PendingSettles()
     private(set) var isLoadingSessions = false
     private(set) var hasMoreSessions = false
     /// The list holds every profile's chats (`docs/inbox.md` §9): Bot Mode is connected and Hermes
@@ -1657,8 +1660,9 @@ final class BotWorkspace: Identifiable {
         // Most refreshes bring nothing new: an unchanged list redraws nothing and recounts
         // nothing (the sidebar, the open chat's title and the unread counts all read it).
         // Hermes back-fills pinned chats whatever their `archived`: a settled one lists in
-        // Settled, never here (`docs/inbox.md` §2a).
-        let fresh = localOnly + ScheduledRuns.kept(page.sessions.filter { !$0.isInternalChild && !$0.archived })
+        // Settled, never here (`docs/inbox.md` §2a). A settle still on its way to the gateway
+        // isn't undone by a page read before the gateway had it (`PendingSettles`).
+        let fresh = settlePending.main(localOnly + ScheduledRuns.kept(page.sessions.filter { !$0.isInternalChild && !$0.archived }))
         // A waiting chat Hermes lists now got its message (Hermes stores a chat with its first).
         let stillWaiting = WaitingChat.remaining(waitingChats, gatewayListed: Set(page.sessions.map(\.stableID)))
         if stillWaiting != waitingChats {
@@ -1946,7 +1950,8 @@ final class BotWorkspace: Identifiable {
         // rows, read against the old one, would come back after the fresh ones.
         guard listPaging.accepts(generation) else { return }
         let known = Set(allSessions.map(\.stableID))
-        allSessions += ScheduledRuns.kept(page.sessions.filter { !known.contains($0.stableID) && !$0.isInternalChild && !$0.archived })
+        // A settle still on its way isn't undone by a page read before the gateway had it.
+        allSessions += settlePending.kept(ScheduledRuns.kept(page.sessions.filter { !known.contains($0.stableID) && !$0.isInternalChild && !$0.archived }))
         hasMoreSessions = page.hasMore
         nextSessionOffset = offset + pageSize
         listPaging.nextOffset = offset + pageSize
@@ -2320,6 +2325,9 @@ final class BotWorkspace: Identifiable {
         let key = session.stableID
         let index = allSessions.firstIndex { $0.stableID == key }
         let next = InboxNext.after(key, in: inboxSections.main.map(\.stableID))
+        // A list read from before the gateway has it can't put the row back in Main, or take it
+        // out of Settled (`PendingSettles`).
+        let token = settlePending.begin(.settling, row: session)
         allSessions.removeAll { $0.stableID == key }
         settled.settledHere(session)
         if selection == .session(key) {
@@ -2352,12 +2360,20 @@ final class BotWorkspace: Identifiable {
         defer { if archiving[session.stableID] == call { archiving[session.stableID] = nil } }
         do {
             try await call.value
+            // A newer change (Undo, or a second Settle) owns the row now, and puts it where it goes.
+            guard settlePending.settle(token, for: key) else { return }
+            // A list read between Settle and here (the gateway didn't have it yet) took the row.
+            if let back = allSessions.firstIndex(where: { $0.stableID == key }) {
+                allSessions.remove(at: back)
+            }
         } catch {
+            // A newer change owns the row now: it put it back, or settled it again.
+            guard settlePending.settle(token, for: key) else { return }
             // Undone meanwhile: the row is back and the chat was never archived; nothing to say.
-            let undone = recentlyArchived?.stableID != session.stableID && allSessions.contains { $0.stableID == session.stableID }
-            if recentlyArchived?.stableID == session.stableID { recentlyArchived = nil }
+            let undone = recentlyArchived?.stableID != key && allSessions.contains { $0.stableID == key }
+            if recentlyArchived?.stableID == key { recentlyArchived = nil }
             settled.unsettledHere(key)
-            if !allSessions.contains(where: { $0.stableID == session.stableID }) {
+            if !allSessions.contains(where: { $0.stableID == key }) {
                 allSessions.insert(session, at: min(index ?? 0, allSessions.count))
             }
             if !undone { throw error }
@@ -2368,17 +2384,22 @@ final class BotWorkspace: Identifiable {
     /// it when it answers.
     func unarchive(_ session: HermesSession) async throws {
         guard roster != nil || client != nil else { return }
-        if recentlyArchived?.stableID == session.stableID { recentlyArchived = nil }
-        settled.unsettledHere(session.stableID)
-        if !allSessions.contains(where: { $0.stableID == session.stableID }) {
-            var row = session
-            row.archived = false
+        let key = session.stableID
+        if recentlyArchived?.stableID == key { recentlyArchived = nil }
+        settled.unsettledHere(key)
+        var row = session
+        row.archived = false
+        if !allSessions.contains(where: { $0.stableID == key }) {
             allSessions.append(row)
         }
         // Listed first: return times are kept only for listed chats.
-        noteReturned(session.stableID)
+        noteReturned(key)
+        // This supersedes the settle still on its way, and a list read from before the gateway has
+        // this one can't take the row out of Main or put it back in Settled (`PendingSettles`).
+        let token = settlePending.begin(.unsettling, row: row)
+        defer { settlePending.settle(token, for: key) }
         // After the archive still on its way: two calls in flight could land in either order.
-        if case .failure? = await archiving[session.stableID]?.result {
+        if case .failure? = await archiving[key]?.result {
             return // it never was archived
         }
         do {

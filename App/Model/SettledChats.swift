@@ -58,6 +58,10 @@ final class SettledChats {
 
     private var client: BackendClient? { workspace?.roster?.boardClient }
 
+    /// Settle and Un-settle calls still on their way to the gateway (`PendingSettles`): a page
+    /// read before the gateway has one can't take its row out of the region or put one back.
+    private var pending: PendingSettles { workspace?.settlePending ?? PendingSettles() }
+
     // MARK: Reading
 
     /// The list moved (a refresh, `sessions.changed`): the count, and the open rows from the top.
@@ -88,7 +92,8 @@ final class SettledChats {
             // Only what changed is set: an observed property set to the same value still redraws
             // the sidebar, and this runs after every list refresh, a turn's included.
             if !isAvailable { isAvailable = true }
-            if list.total != page.total { list.noteTotal(page.total) }
+            let counted = list.counted(page.total, pending: pending)
+            if list.total != counted { list.noteTotal(counted) }
             noteNewest(page.sessions.first?.lastActive)
         } catch {
             noteFailure(error)
@@ -129,9 +134,9 @@ final class SettledChats {
                 let page = try await settledPage(limit: limit, offset: offset, home: workspace.bot.profileName)
                 if !isAvailable { isAvailable = true }
                 if replaces, pages == 0 {
-                    list.replace(page, limit: limit, generation: generation)
+                    list.replace(page, limit: limit, generation: generation, pending: pending)
                 } else {
-                    list.apply(page, offset: offset, limit: limit, generation: generation)
+                    list.apply(page, offset: offset, limit: limit, generation: generation, pending: pending)
                 }
                 if offset == 0 {
                     let newest = page.sessions.first { !workspace.snoozed.contains($0.stableID) }
