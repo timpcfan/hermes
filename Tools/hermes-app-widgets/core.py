@@ -21,7 +21,7 @@ from typing import Any, Callable
 
 from . import fallback, parsers, rewrite, signing
 from .store import Store
-from .validate import MAX_PAYLOAD, Checks, Spec, WidgetError, schema_issues
+from .validate import MAX_PAYLOAD, Checks, Spec, WidgetError, coerce_scalars, schema_issues
 
 logger = logging.getLogger("hermes_app_widgets")
 
@@ -390,9 +390,15 @@ class Widgets:
         children = payload.get("children") if wtype == "stack" else None
         notes: list[str] = []
         payload = self._fill_from_file(payload, notes)
+        # A model that writes "1" for an integer field is repaired here, before validation, so
+        # the widget isn't refused for a type the schema itself declares (see coerce_scalars).
+        notes.extend(f"repaired {n}" for n in coerce_scalars(self.spec, wtype, payload, "input"))
         for child in children or []:
             if isinstance(child, dict):
                 self._fill_from_file(child, notes)
+                child_type = child.get("type")
+                if child_type in self.spec.catalog and child_type != "stack":
+                    notes.extend(f"repaired {n}" for n in coerce_scalars(self.spec, child_type, child, "input"))
         issues = schema_issues(self.spec, wtype, payload, "input")
         for n, child in enumerate(children or []):
             if isinstance(child, dict) and child.get("type") in self.spec.catalog and child.get("type") != "stack":

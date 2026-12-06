@@ -358,6 +358,153 @@ def raw_errors(spec: Spec, wtype: str, payload: dict, kind: str = "full") -> lis
     return list(spec.validator(wtype, kind).iter_errors(payload))
 
 
+# ---- repairing stringified scalars
+
+
+_INT = re.compile(r"[+-]?\d+")
+_NUM = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
+_BOOLS = {"true": True, "false": False}
+_MAX_REPAIR_ROUNDS = 8
+_MAX_REPAIRS = 500
+
+
+def _json_type(value: Any) -> str:
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, int):
+        return "integer"
+    if isinstance(value, float):
+        return "number"
+    if isinstance(value, str):
+        return "string"
+    if value is None:
+        return "null"
+    return "object" if isinstance(value, dict) else "array"
+
+
+def _scalar_from_string(text: str, allowed: set[str]) -> Any:
+    """The JSON scalar *text* stands for, or None when *allowed* doesn't ask for one."""
+    if not allowed or "string" in allowed:
+        return None
+    literal = text.strip()
+    if not literal:
+        return None
+    if "boolean" in allowed and literal.lower() in _BOOLS:
+        return _BOOLS[literal.lower()]
+    if "integer" in allowed and _INT.fullmatch(literal):
+        return int(literal)
+    if "number" in allowed and _NUM.fullmatch(literal):
+        return int(literal) if _INT.fullmatch(literal) else float(literal)
+    return None
+
+
+def _accepted_types(error: Any) -> set[str]:
+    """The JSON types the failing keyword accepts at this position."""
+    if error.validator == "type":
+        value = error.validator_value
+        if isinstance(value, str):
+            return {value}
+        if isinstance(value, list):
+            return {t for t in value if isinstance(t, str)}
+        return set()
+    if error.validator in ("const", "enum"):
+        values = [error.validator_value] if error.validator == "const" else error.validator_value
+        if not isinstance(values, list):
+            return set()
+        return {_json_type(v) for v in values if not isinstance(v, (dict, list))}
+    return set()
+
+
+def _matches(error: Any, new: Any) -> bool:
+    """True when *new* is what a ``const`` / ``enum`` keyword asked for."""
+    if error.validator == "const":
+        wanted = error.validator_value
+        return type(new) is type(wanted) and new == wanted
+    if error.validator == "enum":
+        members = error.validator_value
+        return isinstance(members, list) and any(
+            type(new) is type(m) and new == m for m in members if not isinstance(m, (dict, list)))
+    return True
+
+
+def _assign(payload: Any, path: list, new: Any) -> None:
+    target = payload
+    for part in path[:-1]:
+        target = target[part]
+    target[path[-1]] = new
+
+
+def _has_repairable(value: Any) -> bool:
+    """True when some string leaf could be a number or a boolean (a cheap pre-filter)."""
+    if isinstance(value, str):
+        literal = value.strip()
+        return bool(literal) and bool(_NUM.fullmatch(literal) or literal.lower() in _BOOLS)
+    if isinstance(value, dict):
+        return any(_has_repairable(v) for v in value.values())
+    if isinstance(value, list):
+        return any(_has_repairable(v) for v in value)
+    return False
+
+
+def _error_leaves(error: Any, depth: int = 0) -> Iterator[Any]:
+    """The error and the branch errors under it: a union reports one error with the reasons in
+    ``context``, and the precise position (``…value.precision``) lives in those."""
+    yield error
+    if depth < 6:
+        for sub in getattr(error, "context", None) or []:
+            yield from _error_leaves(sub, depth + 1)
+
+
+def coerce_scalars(spec: Spec, wtype: str, payload: Any, kind: str = "input") -> list[str]:
+    """Repair numbers and booleans a model wrote as strings, where the schema asks for them.
+
+    Some models emit ``"1"`` and ``"12.8"`` for integer/number fields whenever the tool schema
+    leaves the payload an opaque object, and the strict validator then refuses the widget. This
+    asks the validator which positions reject a string and converts only clean literals there:
+    a position that accepts a string is never touched, so ``"405"`` in a text cell stays text.
+    The payload is repaired in place; the returned notes name every change, and are empty when
+    nothing changed.
+    """
+    notes: list[str] = []
+    if not isinstance(payload, dict) or not _has_repairable(payload):
+        return notes
+    repairs = 0
+    for _ in range(_MAX_REPAIR_ROUNDS):
+        pending: list[tuple[list, str, Any]] = []
+        for top in raw_errors(spec, wtype, payload, kind):
+            for error in _error_leaves(top):
+                instance = error.instance
+                path = list(error.absolute_path)
+                if not isinstance(instance, str) or not path:
+                    continue
+                allowed = _accepted_types(error)
+                if not allowed or "string" in allowed:
+                    continue
+                new = _scalar_from_string(instance, allowed)
+                if new is None or isinstance(new, str) or not _matches(error, new):
+                    continue
+                pending.append((path, instance, new))
+        if not pending:
+            break
+        for path, instance, new in pending:
+            try:
+                _assign(payload, path, new)
+            except Exception:
+                continue  # the position moved under us: leave it to the validator
+            notes.append(f'{dotted(path)}: {json.dumps(instance, ensure_ascii=False)} → '
+                         f'{json.dumps(new, ensure_ascii=False)}')
+            repairs += 1
+            if repairs >= _MAX_REPAIRS:
+                break
+        if repairs >= _MAX_REPAIRS:
+            break
+    unique: list[str] = []
+    for note in notes:
+        if note not in unique:
+            unique.append(note)
+    return unique
+
+
 # ---- walking a payload
 
 
