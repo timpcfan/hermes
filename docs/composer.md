@@ -204,6 +204,15 @@ its states, audio and system integration, is in [voice.md](voice.md) §4.
 
 - **Send with Return** (Settings → Chat, on by default): with a hardware keyboard, Return sends
   and Shift-Return starts a new line. The on-screen keyboard's Return always inserts a new line.
+- **iPhone (compact width):** While reading back in a chat that fills the screen, the bottom bar
+  folds into two 44 pt round glass buttons at the bottom corners (16 pt from each edge): `↓` on
+  the left to jump to unread/latest, and `bubble.left` on the right to expand and focus the
+  composer (with an orange dot whenever text, attachments, files, idle skills, quotes, an edit,
+  a command or queued follow-ups are waiting). Raising the keyboard hides both buttons; once the
+  keyboard dismisses, they return if the chat is still scrolled away from the bottom. Empty or
+  short chats, approval/request cards, active Listen playback, dictation or voice recording, and
+  the post-send glide keep the bar expanded (`ComposerCollapse`, [chat.md](chat.md) §4). iPad
+  (including Slide Over) and Mac keep the full bar.
 - **iPad** (and iPhone with a hardware keyboard): ⌥Return opens the send-mode menu while a turn
   runs, ⌘Return sends as Send Next while a turn runs and sends otherwise, whether or not Return
   sends ([follow-ups.md](follow-ups.md) §4a).
