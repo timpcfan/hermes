@@ -199,6 +199,7 @@ struct ComposerView: View {
         }
         // The Bot's face listens while the person dictates (`docs/bot-faces.md` §5.1).
         .onChange(of: dictation.isActive) { _, active in conversation.isDictating = active }
+        .onChange(of: recorder.isActive) { _, active in conversation.isRecordingVoice = active }
         .alert("Can't Attach", isPresented: Binding(get: { attachError != nil }, set: { if !$0 { attachError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -329,6 +330,8 @@ struct ComposerView: View {
             // Another chat in the same composer: the last one's menus, previews and dictation go.
             if dictation.isActive { dictation.cancel() }
             if recorder.isActive { recorder.cancel() }
+            conversation.isDictating = false
+            conversation.isRecordingVoice = false
             slashSelection = nil
             dismissedQueryStart = nil
             showsAllSkills = false

@@ -52,6 +52,79 @@ struct ChatScreen: View {
     @State private var dockScrolledByPerson = false
     /// The chat with its inspector, for choosing where the Team opens.
     @State private var screenSize: CGSize = .zero
+    /// iPhone composer-collapse state (`ComposerCollapse`, `docs/chat.md` §4).
+    @State private var isComposerCollapsed = false
+    @State private var collapsedUnreadCount = 0
+    @State private var collapsedJumpTrigger = 0
+    @State private var userExpandedComposer = false
+    @State private var keyboardVisible = false
+    @State private var expandedBarHeight: CGFloat = 0
+    @State private var collapsedBarHeight: CGFloat = 50
+
+    /// Strictly iPhone in compact width: iPad (including Slide Over) and Mac keep the bar expanded.
+    private var allowsComposerCollapse: Bool {
+        #if os(iOS)
+        UIDevice.current.userInterfaceIdiom == .phone && horizontalSizeClass == .compact
+        #else
+        false
+        #endif
+    }
+
+    private var keyboardUp: Bool {
+        composerFocused || keyboardVisible
+    }
+
+    private var hasBlockingCollapseCard: Bool {
+        conversation.pendingApproval != nil || !conversation.requests.isEmpty
+    }
+
+    private var estimatedCollapseDelta: CGFloat {
+        guard expandedBarHeight > 0 else { return 0 }
+        return max(0, expandedBarHeight - collapsedBarHeight)
+    }
+
+    private var collapseAnimation: Animation {
+        reduceMotion ? .easeOut(duration: 0.2) : Theme.snappy
+    }
+
+    private var showsCollapsedBar: Bool {
+        allowsComposerCollapse
+            && isComposerCollapsed
+            && !conversation.isEmpty
+            && !keyboardUp
+            && !hasBlockingCollapseCard
+            && !ListenPlayer.shared.isActive
+            && !conversation.isDictating
+            && !conversation.isRecordingVoice
+            && !userExpandedComposer
+    }
+
+    private var collapseContext: ComposerCollapseContext {
+        ComposerCollapseContext(
+            isPhoneCompact: allowsComposerCollapse,
+            keyboardUp: keyboardUp,
+            hasBlockingCard: hasBlockingCollapseCard,
+            isListening: ListenPlayer.shared.isActive,
+            isDictatingOrRecording: conversation.isDictating || conversation.isRecordingVoice,
+            userExpanded: userExpandedComposer,
+            collapseDelta: estimatedCollapseDelta
+        )
+    }
+
+    private var collapsedBinding: Binding<Bool> {
+        Binding(
+            get: { showsCollapsedBar },
+            set: { isComposerCollapsed = $0 }
+        )
+    }
+
+    private func expandAndFocusComposer() {
+        withAnimation(collapseAnimation) {
+            userExpandedComposer = true
+            isComposerCollapsed = false
+        }
+        composerFocused = true
+    }
 
     private var isWide: Bool {
         #if os(macOS)
@@ -127,9 +200,32 @@ struct ChatScreen: View {
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0; refitLift() }
         .safeAreaBar(edge: .bottom) {
-            bottomBar
-                .environment(\.composerCeiling, ceiling)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0; refitLift() }
+            Group {
+                if showsCollapsedBar {
+                    CollapsedComposerBar(
+                        unreadCount: collapsedUnreadCount,
+                        hasDraftBadge: conversation.hasCollapsedDraftBadge,
+                        glass: bottomGlass,
+                        onJump: { collapsedJumpTrigger += 1 },
+                        onReply: expandAndFocusComposer
+                    )
+                    .transition(.opacity)
+                } else {
+                    bottomBar
+                        .environment(\.composerCeiling, ceiling)
+                        .transition(.opacity)
+                }
+            }
+            .animation(collapseAnimation, value: showsCollapsedBar)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                barHeight = height
+                if showsCollapsedBar {
+                    collapsedBarHeight = height
+                } else if !keyboardUp {
+                    expandedBarHeight = height
+                }
+                refitLift()
+            }
         }
         .safeAreaBar(edge: .top) {
             VStack(spacing: 8) {
@@ -283,6 +379,12 @@ struct ChatScreen: View {
             // Another chat in the same screen: nothing of the last one's carries over.
             composerFocused = false
             showsPermissions = false
+            isComposerCollapsed = false
+            userExpandedComposer = false
+            collapsedUnreadCount = 0
+        }
+        .onChange(of: showsCollapsedBar) { _, collapsed in
+            if !collapsed, isComposerCollapsed { isComposerCollapsed = false }
         }
         .onDrop(of: [.image, .fileURL], isTargeted: nil) { providers in
             // A chat that can't send pictures doesn't take them (the composer's own drop says so).
@@ -552,7 +654,15 @@ struct ChatScreen: View {
                 Group {
                     #if os(iOS)
                     // A tap on the chat puts the keyboard away, as dragging it down does.
-                    TranscriptView(conversation: conversation, workspace: workspace, onTap: composerFocused ? { composerFocused = false } : nil)
+                    TranscriptView(
+                        conversation: conversation,
+                        workspace: workspace,
+                        onTap: composerFocused ? { composerFocused = false } : nil,
+                        collapseContext: collapseContext,
+                        isComposerCollapsed: collapsedBinding,
+                        collapsedUnreadCount: $collapsedUnreadCount,
+                        collapsedJumpTrigger: collapsedJumpTrigger
+                    )
                     #else
                     TranscriptView(conversation: conversation, workspace: workspace)
                     #endif
@@ -1259,6 +1369,83 @@ private struct HelperPresentation: ViewModifier {
 /// What the slot above the composer shows: a card, the next one, or the dock while you type. The
 /// contents blur across. The dock's glass is its own: sharing the card's, the change from one to
 /// the other happened in a frame; as two, one flows into the other.
+/// The two round glass buttons replacing the iPhone bottom bar while reading back (`docs/chat.md`
+/// §4): jump to latest/unread on the left, expand & focus the composer on the right.
+private struct CollapsedComposerBar: View {
+    let unreadCount: Int
+    let hasDraftBadge: Bool
+    let glass: Namespace.ID
+    let onJump: () -> Void
+    let onReply: () -> Void
+
+    var body: some View {
+        GlassEffectContainer(spacing: 12) {
+            HStack(alignment: .bottom, spacing: 0) {
+                Button(action: onJump) {
+                    Image(systemName: "arrow.down")
+                        .font(.system(size: 16, weight: .semibold))
+                        .frame(width: 36, height: 36)
+                }
+                .foregroundStyle(Theme.primaryText)
+                .glassButton()
+                .buttonBorderShape(.circle)
+                .glassEffectID("collapsedJump", in: glass)
+                .overlay(alignment: .topTrailing) {
+                    if unreadCount > 0 {
+                        Text(UnreadCounter.label(unreadCount))
+                            .font(.caption2.weight(.bold))
+                            .monospacedDigit()
+                            .foregroundStyle(Theme.inkForeground)
+                            .padding(.horizontal, 5)
+                            .frame(minWidth: 18, minHeight: 18)
+                            .background(Theme.ink, in: Capsule())
+                            .offset(x: 3, y: -3)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .accessibilityLabel(jumpAccessibilityLabel)
+                .accessibilityIdentifier("chat.collapsedJump")
+
+                Spacer(minLength: 0)
+
+                Button(action: onReply) {
+                    Image(systemName: "bubble.left")
+                        .font(.system(size: 16, weight: .medium))
+                        .frame(width: 36, height: 36)
+                }
+                .foregroundStyle(Theme.primaryText)
+                .glassButton()
+                .buttonBorderShape(.circle)
+                .glassEffectID("collapsedReply", in: glass)
+                .overlay(alignment: .topTrailing) {
+                    if hasDraftBadge {
+                        Circle()
+                            .fill(Theme.warning)
+                            .frame(width: 10, height: 10)
+                            .overlay(Circle().stroke(Theme.canvas, lineWidth: 1.5))
+                            .offset(x: -1, y: 1)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .accessibilityLabel(hasDraftBadge ? Text("Reply, draft waiting") : Text("Reply"))
+                .accessibilityIdentifier("chat.collapsedReply")
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 6)
+    }
+
+    private var jumpAccessibilityLabel: Text {
+        switch unreadCount {
+        case 0: Text("Scroll to latest")
+        case 1: Text("1 new message. Jump to it.")
+        default: Text("\(unreadCount) new messages. Jump to the first one.")
+        }
+    }
+}
+
 private struct DockSlot: ViewModifier {
     let id: String
     let glass: Namespace.ID

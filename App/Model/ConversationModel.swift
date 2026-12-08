@@ -163,6 +163,8 @@ final class ConversationModel: Identifiable {
     private(set) var hasDraftText = false
     /// The person is dictating into the composer (its face listens).
     var isDictating = false
+    /// A voice message recording or review is open in the composer (blocks composer collapse).
+    var isRecordingVoice = false
     /// What the running turn is doing, for its Bot's face: thinking (`message.start`, reasoning),
     /// working while a tool runs, idle once it's done. Changes only when the mood does.
     private(set) var turnMood: BotMood = .idle
@@ -632,6 +634,21 @@ final class ConversationModel: Identifiable {
             isStopping: isStopping, isFinishing: isFinishing, isTurnOpen: isBotTurnOpen,
             steersHelper: canSteerHelper, isReachable: isReachable, answersRequest: composerRoute.answers && hasDraftText
         ))
+    }
+
+    /// Anything waiting in the composer or Up Next, for the collapsed iPhone reply button's dot.
+    var hasCollapsedDraftBadge: Bool {
+        ComposerCollapse.hasDraftBadge(
+            hasDraftText: hasDraftText,
+            hasAttachments: !attachments.isEmpty,
+            hasFiles: !files.isEmpty,
+            hasSkills: !skills.isEmpty,
+            isWorking: isWorking,
+            hasQuotes: !replyingTo.isEmpty,
+            hasDraftCommand: draftCommand != nil,
+            isEditing: editing != nil || editingQueued != nil,
+            hasQueued: !queue.isEmpty
+        )
     }
 
     /// Something typed while a turn runs can go out now.
