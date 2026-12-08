@@ -17,11 +17,30 @@ import SwiftUI
 /// past the bottom, the arrow says there's more. Until the reply fills the screen, blank room
 /// after it (`runway`) is what lets the message sit at the top. With Keep chat at bottom when
 /// sending on, the chat stays at its end instead and follows the reply (`SendScroll`).
+/// Low-frequency inputs from `ChatScreen` for folding the iPhone composer away while reading back
+/// (`ComposerCollapse`, `docs/chat.md` §4). Kept off scroll-frame state so scrolling causes no
+/// extra redraws until the folded state itself changes.
+struct ComposerCollapseContext: Equatable {
+    var isPhoneCompact = false
+    var keyboardUp = false
+    var hasBlockingCard = false
+    var isListening = false
+    var isDictatingOrRecording = false
+    var userExpanded = false
+    var collapseDelta: CGFloat = 0
+
+    static let disabled = ComposerCollapseContext()
+}
+
 struct TranscriptView: View {
     let conversation: ConversationModel
     let workspace: BotWorkspace
     /// A tap on the chat itself (not its arrow back to the latest), while the keyboard is up.
     var onTap: (() -> Void)?
+    var collapseContext: ComposerCollapseContext = .disabled
+    var isComposerCollapsed: Binding<Bool> = .constant(false)
+    var collapsedUnreadCount: Binding<Int> = .constant(0)
+    var collapsedJumpTrigger = 0
 
     @State private var position = ScrollPosition(edge: .bottom)
     /// The view keeps to the latest. Only the person scrolling away turns this off: a big block
@@ -144,10 +163,22 @@ struct TranscriptView: View {
     /// built in the moments after a chat opened (or in one frame as an earlier page came in).
     private static let pageScreens: CGFloat = 6
 
-    init(conversation: ConversationModel, workspace: BotWorkspace, onTap: (() -> Void)? = nil) {
+    init(
+        conversation: ConversationModel,
+        workspace: BotWorkspace,
+        onTap: (() -> Void)? = nil,
+        collapseContext: ComposerCollapseContext = .disabled,
+        isComposerCollapsed: Binding<Bool> = .constant(false),
+        collapsedUnreadCount: Binding<Int> = .constant(0),
+        collapsedJumpTrigger: Int = 0
+    ) {
         self.conversation = conversation
         self.workspace = workspace
         self.onTap = onTap
+        self.collapseContext = collapseContext
+        self.isComposerCollapsed = isComposerCollapsed
+        self.collapsedUnreadCount = collapsedUnreadCount
+        self.collapsedJumpTrigger = collapsedJumpTrigger
         _settled = State(initialValue: conversation.pendingUser != nil || conversation.isWorking)
     }
 
@@ -386,10 +417,24 @@ struct TranscriptView: View {
                 visibleTop: geometry.visibleRect.minY + geometry.contentInsets.top
             )
         } action: { old, new in
+            let collapsed = isComposerCollapsed.wrappedValue
+            // Guard 1 (`ComposerCollapse`): capture the expanded composer's inset (without keyboard)
+            // and normalize `distance` into expanded-bar coordinates while collapsed, so folding the
+            // bar never drops `distance` across 72 pt and flips `isFollowing`.
+            if !collapsed, !collapseContext.keyboardUp, !edge.keyboardHiding, new.inset > 0 {
+                edge.expandedBottomInset = new.inset
+            }
             // How far the chat's last content is below the composer: the runway after it is
             // blank, and nothing to come back to.
             let distance = new.distance - runway
+            let effectiveDistance = CGFloat(ComposerCollapse.effectiveDistance(
+                rawDistance: Double(distance),
+                isCollapsed: collapsed,
+                expandedBottomInset: Double(edge.expandedBottomInset),
+                currentBottomInset: Double(new.inset)
+            ))
             edge.distance = distance
+            edge.effectiveDistance = effectiveDistance
             edge.top = new.top
             edge.visibleTop = new.visibleTop
             edge.container = new.container
@@ -402,7 +447,8 @@ struct TranscriptView: View {
             // composer alone; none at all is the first frame, before the bars): the runway takes
             // that room the moment the keyboard starts to go (`keyboardWillHide`), before the
             // view grows, or the scroll view would pull the message down to fill it.
-            if new.inset > 0 { edge.minInset = min(edge.minInset, new.inset) }
+            // Guard 2: never let the shorter collapsed bar pull `minInset` down.
+            if new.inset > 0, !collapsed { edge.minInset = min(edge.minInset, new.inset) }
             let viewport = new.container + new.inset - min(edge.minInset, new.inset) - Self.landingGap
             let room = new.container - Self.landingGap
             if abs(viewport - edge.viewport) > 0.5 || abs(room - edge.room) > 0.5 {
@@ -421,6 +467,8 @@ struct TranscriptView: View {
             // Near the top while reading back (or a short page that doesn't fill the screen):
             // the next page of earlier messages, from memory or from the gateway.
             let fillsScreen = new.height > new.container
+            edge.fillsScreen = fillsScreen
+            evaluateComposerCollapse()
             // Near the top of the rows shown (below any room left by rows gone above).
             let nearTop = new.visibleTop < 20 + aboveRoom + Self.nearEdge
             let wasNearTop = old.visibleTop < 20 + aboveRoom + Self.nearEdge
@@ -432,7 +480,7 @@ struct TranscriptView: View {
                 showLater()
             }
             if isScrolledByHand {
-                let atEnd = distance <= 72 && lastShownKey == nil
+                let atEnd = ComposerCollapse.isAtEnd(effectiveDistance: Double(effectiveDistance), hasLaterRows: lastShownKey != nil)
                 if isFollowing != atEnd { isFollowing = atEnd }
                 return
             }
@@ -441,7 +489,8 @@ struct TranscriptView: View {
             // Reading the newest turn from its start: nothing moves the view. Past the bottom,
             // the arrow shows there's more.
             if holdsTurn {
-                if isFollowing != (distance <= 72) { isFollowing = distance <= 72 }
+                let atEnd = ComposerCollapse.isAtEnd(effectiveDistance: Double(effectiveDistance), hasLaterRows: false)
+                if isFollowing != atEnd { isFollowing = atEnd }
                 return
             }
             // Following: the content grew (text, a row opening, a reply settling) or the composer
@@ -504,7 +553,7 @@ struct TranscriptView: View {
             if (old == .loading) != (new == .loading) { voiceOverOnLoading(new == .loading) }
         }
         .overlay(alignment: .bottom) {
-            if !isFollowing && settled && pillFits {
+            if !isFollowing && settled && pillFits && !isComposerCollapsed.wrappedValue {
                 ActivityJumpPill(pill: pill, conversation: conversation, workspace: workspace, face: botFace, action: jump)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                         // A taller pill (larger text) may no longer fit the room it was shown in.
@@ -565,6 +614,7 @@ struct TranscriptView: View {
         .onChange(of: pageDue) { _, due in
             if due { fillWindow() }
         }
+        .modifier(CollapseBehaviour(view: self))
         .opacity(settled ? 1 : 0)
         .modifier(TakesOfferedSize())
     }
@@ -662,17 +712,90 @@ struct TranscriptView: View {
             if !isScrolledByHand { isScrolledByHand = true }
             edge.pinned = false // where the person scrolls it, it stays
             if edge.landing || isGliding { abandonGlide() }
+            // Start the independent 120 ms collapse debounce only on actual drags (not `.tracking`,
+            // which fires on link taps and long presses), and keep it running across `.decelerating`.
+            if phase == .interacting { beginCollapseDrag() }
         case .idle:
             // (The end of the window isn't the end of the chat while reading far back.)
-            let atEnd = edge.distance <= 72 && lastShownKey == nil
+            let atEnd = ComposerCollapse.isAtEnd(effectiveDistance: Double(edge.effectiveDistance), hasLaterRows: lastShownKey != nil)
             if isScrolledByHand, isFollowing != atEnd { isFollowing = atEnd }
             // Scrolled down to the end of a reply longer than the screen: follow it from here.
             if isScrolledByHand, holdsTurn, runway == 0, atEnd { holdsTurn = false }
             if isScrolledByHand { isScrolledByHand = false }
+            endCollapseDrag()
         case .animating:
             break
         @unknown default:
             break
+        }
+    }
+
+    private func beginCollapseDrag() {
+        guard collapseContext.isPhoneCompact else { return }
+        edge.suppressedBriefTapMs = nil
+        if edge.collapseDragStartedAt == nil {
+            edge.collapseDragStartedAt = .now
+            edge.collapseDragStartTop = edge.top
+        }
+        edge.collapseDebounceTask?.cancel()
+        edge.collapseDebounceTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(ComposerCollapse.debounceMilliseconds))
+            guard !Task.isCancelled else { return }
+            evaluateComposerCollapse()
+        }
+    }
+
+    private func endCollapseDrag() {
+        edge.collapseDebounceTask?.cancel()
+        edge.collapseDebounceTask = nil
+        defer { edge.collapseDragStartedAt = nil }
+        guard collapseContext.isPhoneCompact else { return }
+        if let startedAt = edge.collapseDragStartedAt {
+            let elapsedMs = elapsedMilliseconds(since: startedAt)
+            let displacement = Double(edge.top - edge.collapseDragStartTop)
+            if ComposerCollapse.isBriefTap(elapsedMs: elapsedMs, displacement: displacement) {
+                edge.suppressedBriefTapMs = elapsedMs
+                return
+            }
+        }
+        edge.suppressedBriefTapMs = nil
+        evaluateComposerCollapse()
+    }
+
+    private func elapsedMilliseconds(since start: ContinuousClock.Instant) -> Int {
+        let duration = start.duration(to: .now)
+        let seconds = Int(duration.components.seconds)
+        let ms = Int(duration.components.attoseconds / 1_000_000_000_000_000)
+        return max(0, seconds * 1000 + ms)
+    }
+
+    fileprivate func evaluateComposerCollapse() {
+        let elapsedMs: Int?
+        if let startedAt = edge.collapseDragStartedAt {
+            elapsedMs = elapsedMilliseconds(since: startedAt)
+        } else {
+            elapsedMs = edge.suppressedBriefTapMs
+        }
+        let next = ComposerCollapse.decide(ComposerCollapse.State(
+            isCollapsed: isComposerCollapsed.wrappedValue,
+            isPhoneCompact: collapseContext.isPhoneCompact,
+            fillsScreen: edge.fillsScreen,
+            isEmpty: conversation.isEmpty,
+            settled: settled,
+            effectiveDistance: Double(edge.effectiveDistance),
+            collapseDelta: Double(collapseContext.collapseDelta),
+            hasLaterRows: lastShownKey != nil,
+            keyboardUp: collapseContext.keyboardUp,
+            hasBlockingCard: collapseContext.hasBlockingCard,
+            isListening: collapseContext.isListening,
+            isDictatingOrRecording: collapseContext.isDictatingOrRecording,
+            isLandingOrGliding: edge.landing || isGliding,
+            scrollElapsedMs: elapsedMs,
+            userExpanded: collapseContext.userExpanded
+        ))
+        guard next != isComposerCollapsed.wrappedValue else { return }
+        withAnimation(reduceMotion ? .easeOut(duration: 0.2) : Theme.snappy) {
+            isComposerCollapsed.wrappedValue = next
         }
     }
 
@@ -1301,6 +1424,19 @@ struct TranscriptView: View {
     final class EdgeTracker {
         /// Not measured yet: as far from the end as can be.
         var distance: CGFloat = .greatestFiniteMagnitude
+        /// Distance from the end normalized to the expanded composer's inset (`ComposerCollapse`).
+        var effectiveDistance: CGFloat = .greatestFiniteMagnitude
+        /// Reference bottom inset while the composer is expanded and the keyboard is down.
+        var expandedBottomInset: CGFloat = 0
+        /// Whether the transcript content is taller than its visible container.
+        var fillsScreen = false
+        /// Independent 120 ms debounce state for folding the composer (never delays `isScrolledByHand`).
+        var collapseDragStartedAt: ContinuousClock.Instant?
+        var collapseDragStartTop: CGFloat = 0
+        var collapseDebounceTask: Task<Void, Never>?
+        /// Non-nil after a brief (< 120 ms) tiny-displacement touch, suppressing collapse until the
+        /// next real scroll or gate change.
+        var suppressedBriefTapMs: Int?
         var flip = false
         var settle: Task<Void, Never>?
         /// Where the newest turn's message starts and the chat's content ends, in the content's
@@ -1442,6 +1578,7 @@ struct TranscriptView: View {
         edge.pinned = false
         edge.landing = true
         edge.landingArmed = false
+        evaluateComposerCollapse()
         edge.landingFallback?.cancel()
         edge.landingFallback = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(300))
@@ -1544,6 +1681,7 @@ struct TranscriptView: View {
         edge.landing = false
         edge.landingArmed = false
         edge.landingFallback?.cancel()
+        evaluateComposerCollapse()
     }
 
     /// The person scrolled while a message was on its way up: it stops where it is.
@@ -1850,6 +1988,32 @@ struct TranscriptView: View {
 // MARK: - Unread (`docs/inbox.md` §4)
 
 extension TranscriptView {
+    /// Composer-collapse listeners applied apart so `body` stays quick to type-check.
+    private struct CollapseBehaviour: ViewModifier {
+        let view: TranscriptView
+
+        func body(content: Content) -> some View {
+            content
+                .onChange(of: view.collapsedJumpTrigger) { view.jump() }
+                .onChange(of: view.below.count, initial: true) { _, count in
+                    if view.collapsedUnreadCount.wrappedValue != count {
+                        view.collapsedUnreadCount.wrappedValue = count
+                    }
+                }
+                .onChange(of: view.collapseContext) {
+                    view.edge.suppressedBriefTapMs = nil
+                    view.evaluateComposerCollapse()
+                }
+                .onChange(of: view.settled) { view.evaluateComposerCollapse() }
+                .onChange(of: view.isGliding) { view.evaluateComposerCollapse() }
+                .onChange(of: view.lastShownKey) { view.evaluateComposerCollapse() }
+                .onDisappear {
+                    view.edge.collapseDebounceTask?.cancel()
+                    view.edge.collapseDebounceTask = nil
+                }
+        }
+    }
+
     /// The transcript's part of the inbox (`docs/inbox.md` §4), applied apart so the body stays
     /// quick to type-check.
     struct InboxBehaviour: ViewModifier {
@@ -2094,7 +2258,9 @@ extension TranscriptView {
     /// A scroll the app made (not the reader) that ended at the end: the chat follows again,
     /// and what's there is read a second later.
     fileprivate func followIfAtEnd() {
-        guard !isFollowing, !isScrolledByHand, edge.distance <= 72, lastShownKey == nil else { return }
+        guard !isFollowing, !isScrolledByHand,
+              ComposerCollapse.isAtEnd(effectiveDistance: Double(edge.effectiveDistance), hasLaterRows: lastShownKey != nil)
+        else { return }
         isFollowing = true
     }
 
