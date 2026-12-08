@@ -1425,7 +1425,7 @@ private struct CollapsedComposerBar: View {
                 Button(action: onJump) {
                     Image(systemName: "arrow.down")
                         .font(.system(size: 16, weight: .semibold))
-                        .frame(width: 36, height: 36)
+                        .frame(width: 30, height: 30)
                 }
                 .foregroundStyle(Theme.primaryText)
                 .glassButton()
@@ -1453,7 +1453,7 @@ private struct CollapsedComposerBar: View {
                 Button(action: onReply) {
                     Image(systemName: "bubble.left")
                         .font(.system(size: 16, weight: .medium))
-                        .frame(width: 36, height: 36)
+                        .frame(width: 30, height: 30)
                 }
                 .foregroundStyle(Theme.primaryText)
                 .glassButton()

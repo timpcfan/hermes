@@ -77,20 +77,25 @@ public enum ComposerCollapse {
         }
     }
 
-    /// Distance from the end normalized to the expanded composer's inset.
+    /// Distance from the end normalized to the expanded composer's geometry.
     ///
-    /// While collapsed, `contentInsets.bottom` shrinks by `Δ`, which immediately reduces the raw
-    /// distance by `Δ`. Adding back `max(0, expandedBottomInset - currentBottomInset)` keeps the
-    /// distance invariant across collapse/expand transitions and eliminates `[72, 72 + Δ]` false
-    /// `atEnd` flips.
+    /// While collapsed, `containerSize.height` grows immediately on frame 1 (often before SwiftUI
+    /// finishes animating `contentInsets.bottom`), which immediately shrinks the raw distance by
+    /// `Δ`. Taking `max(insetDelta, containerDelta)` keeps `effectiveDistance` invariant from the
+    /// very first collapse frame through spring settle and eliminates `[72, 72 + Δ]` false `atEnd`
+    /// flips and oscillation.
     public static func effectiveDistance(
         rawDistance: Double,
         isCollapsed: Bool,
         expandedBottomInset: Double,
-        currentBottomInset: Double
+        currentBottomInset: Double,
+        expandedContainerHeight: Double = 0,
+        currentContainerHeight: Double = 0
     ) -> Double {
-        guard isCollapsed, expandedBottomInset > 0 else { return rawDistance }
-        return rawDistance + max(0, expandedBottomInset - currentBottomInset)
+        guard isCollapsed else { return rawDistance }
+        let insetDelta = expandedBottomInset > 0 ? max(0, expandedBottomInset - currentBottomInset) : 0
+        let containerDelta = expandedContainerHeight > 0 ? max(0, currentContainerHeight - expandedContainerHeight) : 0
+        return rawDistance + max(insetDelta, containerDelta)
     }
 
     /// The single `atEnd` predicate shared by `TranscriptView` (`isFollowing`) and collapse logic.

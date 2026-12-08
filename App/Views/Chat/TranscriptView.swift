@@ -418,11 +418,20 @@ struct TranscriptView: View {
             )
         } action: { old, new in
             let collapsed = isComposerCollapsed.wrappedValue
-            // Guard 1 (`ComposerCollapse`): capture the expanded composer's inset (without keyboard)
-            // and normalize `distance` into expanded-bar coordinates while collapsed, so folding the
-            // bar never drops `distance` across 72 pt and flips `isFollowing`.
-            if !collapsed, !collapseContext.keyboardUp, !edge.keyboardHiding, new.inset > 0 {
-                edge.expandedBottomInset = new.inset
+            // Guard 1 (`ComposerCollapse`): capture the expanded composer's bottom inset and
+            // container height (without keyboard) and normalize `distance` into expanded-bar
+            // coordinates while collapsed. Using both inset and container deltas keeps
+            // `effectiveDistance` invariant even on frame 1 when `containerSize.height` grows
+            // before SwiftUI animates `contentInsets.bottom`.
+            if !collapsed {
+                if (!edge.wasCollapsed || edge.expandedBottomInset == 0),
+                   !collapseContext.keyboardUp, !edge.keyboardHiding, new.inset > 0 {
+                    edge.expandedBottomInset = new.inset
+                    edge.expandedContainerHeight = new.container
+                }
+                edge.wasCollapsed = false
+            } else {
+                edge.wasCollapsed = true
             }
             // How far the chat's last content is below the composer: the runway after it is
             // blank, and nothing to come back to.
@@ -431,7 +440,9 @@ struct TranscriptView: View {
                 rawDistance: Double(distance),
                 isCollapsed: collapsed,
                 expandedBottomInset: Double(edge.expandedBottomInset),
-                currentBottomInset: Double(new.inset)
+                currentBottomInset: Double(new.inset),
+                expandedContainerHeight: Double(edge.expandedContainerHeight),
+                currentContainerHeight: Double(new.container)
             ))
             edge.distance = distance
             edge.effectiveDistance = effectiveDistance
@@ -1426,8 +1437,10 @@ struct TranscriptView: View {
         var distance: CGFloat = .greatestFiniteMagnitude
         /// Distance from the end normalized to the expanded composer's inset (`ComposerCollapse`).
         var effectiveDistance: CGFloat = .greatestFiniteMagnitude
-        /// Reference bottom inset while the composer is expanded and the keyboard is down.
+        /// Reference bottom inset and container height while the composer is expanded without keyboard.
         var expandedBottomInset: CGFloat = 0
+        var expandedContainerHeight: CGFloat = 0
+        var wasCollapsed = false
         /// Whether the transcript content is taller than its visible container.
         var fillsScreen = false
         /// Independent 120 ms debounce state for folding the composer (never delays `isScrolledByHand`).

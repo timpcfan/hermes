@@ -17,6 +17,33 @@ struct ComposerCollapseTests {
         #expect(ComposerCollapse.isAtEnd(effectiveDistance: collapsed, hasLaterRows: false) == false)
     }
 
+    @Test func effectiveDistanceStaysInvariantOnFrame1BeforeInsetAnimates() {
+        // On iOS 27, frame 1 of `.safeAreaBar` collapse grows `containerSize.height` immediately
+        // (626 -> 674, +48 pt) while `contentInsets.bottom` still reads 132 pt. Raw distance drops
+        // immediately from 105 pt to 57 pt; normalizing via containerDelta keeps it at 105 pt.
+        let frame1 = ComposerCollapse.effectiveDistance(
+            rawDistance: 57,
+            isCollapsed: true,
+            expandedBottomInset: 132,
+            currentBottomInset: 132,
+            expandedContainerHeight: 626,
+            currentContainerHeight: 674
+        )
+        #expect(frame1 == 105)
+        #expect(ComposerCollapse.isAtEnd(effectiveDistance: frame1, hasLaterRows: false) == false)
+
+        // Settled collapsed state: both insetDelta and containerDelta equal 48 pt.
+        let settled = ComposerCollapse.effectiveDistance(
+            rawDistance: 57,
+            isCollapsed: true,
+            expandedBottomInset: 132,
+            currentBottomInset: 84,
+            expandedContainerHeight: 626,
+            currentContainerHeight: 674
+        )
+        #expect(settled == 105)
+    }
+
     @Test func effectiveDistanceNeverSubtractsWhenInsetGrows() {
         let value = ComposerCollapse.effectiveDistance(
             rawDistance: 120, isCollapsed: true, expandedBottomInset: 132, currentBottomInset: 150
