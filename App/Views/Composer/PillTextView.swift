@@ -207,6 +207,8 @@ final class PillUITextView: UITextView {
     var pasteFiles: (([URL]) async -> Void)?
     var spokenText: (() -> String)?
     var onLayout: (() -> Void)?
+    /// Called once UIKit attaches the view to a window so a pre-mount focus request still lands.
+    var onMoveToWindow: (() -> Void)?
     /// An input method's word was chosen or cancelled (`docs/composer.md` §5).
     var onCompositionEnd: (() -> Void)?
     /// A word is being composed: the placeholder hides while it sits in the field.
@@ -224,6 +226,11 @@ final class PillUITextView: UITextView {
         super.unmarkText()
         onCompositionChange?()
         onCompositionEnd?()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { onMoveToWindow?() }
     }
 
     override func layoutSubviews() {
@@ -1345,6 +1352,14 @@ extension PillTextView: UIViewRepresentable {
             coordinator?.updatePlaceholder()
             coordinator?.updateCapsule()
             coordinator?.layoutPills()
+        }
+        view.onMoveToWindow = { [weak coordinator] in
+            guard let coordinator, let textView = coordinator.textView,
+                  coordinator.parent.isFocused, !textView.isFirstResponder else { return }
+            DispatchQueue.main.async {
+                guard coordinator.parent.isFocused, !textView.isFirstResponder, textView.window != nil else { return }
+                textView.becomeFirstResponder()
+            }
         }
         view.registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: PillUITextView, _) in
             // Pills are sized for the text; rebuild them at the new size.

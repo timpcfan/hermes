@@ -386,6 +386,14 @@ struct ChatScreen: View {
         .onChange(of: showsCollapsedBar) { _, collapsed in
             if !collapsed, isComposerCollapsed { isComposerCollapsed = false }
         }
+        .modifier(CollapseKeyboardBehaviour(
+            conversation: conversation,
+            allowsCollapse: allowsComposerCollapse,
+            composerFocused: $composerFocused,
+            keyboardVisible: $keyboardVisible,
+            userExpandedComposer: $userExpandedComposer,
+            onExpandAndFocus: expandAndFocusComposer
+        ))
         .onDrop(of: [.image, .fileURL], isTargeted: nil) { providers in
             // A chat that can't send pictures doesn't take them (the composer's own drop says so).
             guard conversation.supportsImages else { return false }
@@ -1369,6 +1377,39 @@ private struct HelperPresentation: ViewModifier {
 /// What the slot above the composer shows: a card, the next one, or the dock while you type. The
 /// contents blur across. The dock's glass is its own: sharing the card's, the change from one to
 /// the other happened in a frame; as two, one flows into the other.
+/// Keyboard visibility and edit/quote auto-expand listeners for iPhone composer collapse.
+private struct CollapseKeyboardBehaviour: ViewModifier {
+    let conversation: ConversationModel
+    let allowsCollapse: Bool
+    @Binding var composerFocused: Bool
+    @Binding var keyboardVisible: Bool
+    @Binding var userExpandedComposer: Bool
+    let onExpandAndFocus: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: conversation.editing?.id) { _, id in
+                if id != nil, allowsCollapse { onExpandAndFocus() }
+            }
+            .onChange(of: conversation.editingQueued?.original.id) { _, id in
+                if id != nil, allowsCollapse { onExpandAndFocus() }
+            }
+            .onChange(of: conversation.replyingTo.passages.last?.id) { _, id in
+                if id != nil, allowsCollapse { onExpandAndFocus() }
+            }
+            .onChange(of: composerFocused) { _, focused in
+                if !focused, !keyboardVisible, userExpandedComposer { userExpandedComposer = false }
+            }
+            #if os(iOS)
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardVisible = true }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
+                keyboardVisible = false
+                if !composerFocused { userExpandedComposer = false }
+            }
+            #endif
+    }
+}
+
 /// The two round glass buttons replacing the iPhone bottom bar while reading back (`docs/chat.md`
 /// §4): jump to latest/unread on the left, expand & focus the composer on the right.
 private struct CollapsedComposerBar: View {
