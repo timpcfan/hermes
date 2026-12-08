@@ -564,7 +564,8 @@ struct TranscriptView: View {
             if (old == .loading) != (new == .loading) { voiceOverOnLoading(new == .loading) }
         }
         .overlay(alignment: .bottom) {
-            if !isFollowing && settled && pillFits && !isComposerCollapsed.wrappedValue {
+            if !isFollowing && settled && pillFits && !isComposerCollapsed.wrappedValue
+                && !(collapseContext.isPhoneCompact && collapseContext.keyboardUp) {
                 ActivityJumpPill(pill: pill, conversation: conversation, workspace: workspace, face: botFace, action: jump)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                         // A taller pill (larger text) may no longer fit the room it was shown in.
