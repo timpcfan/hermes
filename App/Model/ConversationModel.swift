@@ -6093,16 +6093,13 @@ extension ConversationModel {
             return try await attachForSend()
         }
         let createdProfile = gatewayProfile
-        // The desktop platform, so Hermes gets its Inspector tools (`docs/inspector.md` §2). The
-        // key is the same on every try: a create whose answer was lost gets the same chat back.
-        // Both fields are spelled for the dispatcher that serves the socket (`SessionCreateContract`).
-        let created = try await roster.createSession(SessionCreateContract(
-            profile: createdProfile,
-            model: model?.model,
-            provider: model?.provider,
-            reasoningEffort: reasoningEffort,
-            idempotencyKey: newChatCreateKey
-        ))
+        let chat = SessionWire.NewChat(
+            requestKey: newChatCreateKey, profile: createdProfile, model: model?.model, provider: model?.provider,
+            reasoningEffort: reasoningEffort?.rawValue
+        )
+        // In the shape the socket's gateway takes (`docs/chat.md` §2): the old one on Hermes Agent
+        // 1.0 would turn the socket's prompts into requests a Bot's answer never reaches.
+        let created = try await roster.request { SessionCall(method: "session.create", params: SessionWire.create(chat, sessionAuthority: $0)) }
         guard let runtime = created["session_id"]?.stringValue, let stored = created["stored_session_id"]?.stringValue else {
             throw HermesError.invalidResponse("session.create")
         }
@@ -6890,15 +6887,25 @@ extension ConversationModel {
     /// reads), or nil when it can't be asked.
     private func openRequestIDs() async -> Set<String>? {
         guard let roster = gatewayRoster, let runtime = runtimeSessionID,
-              let result = try? await roster.request("session.events.since", replayCursor.sinceParams(sessionID: runtime))
+              let result = try? await eventsSince(replayCursor, runtime: runtime, on: roster)
         else { return nil }
         return RequestSync.openIDs(result["open_requests"])
+    }
+
+    /// `session.events.since` for this chat's live session. The session authority finds a Bot's
+    /// session only in its profile, so it's named there; older gateways never took it.
+    private func eventsSince(_ cursor: ReplayCursor, runtime: String, on roster: BotRoster) async throws -> JSONValue {
+        let profile = gatewayProfile
+        return try await roster.request {
+            SessionCall(method: "session.events.since", params: cursor.sinceParams(sessionID: runtime, profile: $0 ? profile : nil))
+        }
     }
 
     /// Whether Hermes still waits on request `id`; true when it can't be asked (the answer then
     /// goes as before, kept until an attach shows how it went).
     private func stillWaitsOn(_ id: String) async -> Bool {
-        guard let open = await openRequestIDs() else { return true }
+        // The list never names Hermes Agent 1.0's relay requests (`RequestSync.isListed`).
+        guard RequestSync.isListed(id), let open = await openRequestIDs() else { return true }
         if !open.contains(id) { takeDownEndedRequests(open: open) }
         return open.contains(id)
     }
@@ -7085,11 +7092,14 @@ extension ConversationModel {
 
     /// A turn started elsewhere while this chat was open: another device, a routine, another Bot.
     /// Its events carry no message, so the live session is asked for it (`session.activate`, which
-    /// keeps the other device attached too) and it shows at once (`docs/chat.md` §2).
+    /// keeps the other device attached too, or `session.resume` on a gateway with the session
+    /// authority, `SessionWire`) and it shows at once (`docs/chat.md` §2).
     private func readRemoteTurn() async {
         guard let roster = gatewayRoster, let runtime = runtimeSessionID, let turnID = live?.turn.id else { return }
-        let params: [String: JSONValue] = ["session_id": .string(runtime), "omit_messages": .bool(true)]
-        guard let snapshot = try? await roster.request("session.activate", params, timeout: .seconds(20)),
+        let profile = gatewayProfile
+        guard let snapshot = try? await roster.request(timeout: .seconds(20), {
+                  SessionWire.readLiveTurn(sessionID: runtime, profile: profile, sessionAuthority: $0)
+              }),
               live?.turn.id == turnID, let inflight = InflightTurn(snapshot: snapshot)
         else { return }
         adopt(inflight)
@@ -7558,7 +7568,9 @@ extension ConversationModel {
         // The banners show these sentences as written; `.invalidResponse` would wrap them as a reply
         // the app doesn't understand.
         let notConnected = String(localized: "\(gatewayName) isn't connected, so that didn't go. Answer again when it's back.")
-        guard let runtime = runtimeSessionID, let call = sessionPrompts.answer(id, result: result, sessionID: runtime) else {
+        // A Bot's session is found by its profile; without it the answer comes back `not_found`.
+        guard let runtime = runtimeSessionID,
+              let call = sessionPrompts.answer(id, result: result, sessionID: runtime, profile: gatewayProfile) else {
             banner = .server(status: 0, code: nil, message: notConnected)
             return
         }
@@ -7576,7 +7588,14 @@ extension ConversationModel {
             case .answeredElsewhere:
                 addReceipt(String(localized: "Not sent · already answered on another device"), symbol: "info.circle")
             case .stoppedWaiting:
-                addReceipt(String(localized: "Hermes stopped waiting before your answer got there · \(summary)"), symbol: "clock")
+                if !markNotSent(id, .stoppedWaiting) {
+                    addReceipt(String(localized: "Hermes stopped waiting before your answer got there · \(summary)"), symbol: "clock")
+                }
+            case .notWaiting:
+                // The session is gone or moved on: the card stays down rather than asking again.
+                if !markNotSent(id, .stoppedWaiting) {
+                    addReceipt(String(localized: "Hermes isn't waiting on this answer any more · \(summary)"), symbol: "clock")
+                }
             case .refused(let message):
                 banner = .server(status: 0, code: nil, message: message)
             case .notSent:
@@ -7667,7 +7686,7 @@ extension ConversationModel {
             replayRuntime = nil
             var replay: EventReplay?
             if live != nil, let roster = gatewayRoster, let runtime = runtimeSessionID, runtime == previous,
-               let result = try? await roster.request("session.events.since", cursor.sinceParams(sessionID: runtime)) {
+               let result = try? await eventsSince(cursor, runtime: runtime, on: roster) {
                 replay = EventReplay(result, runtime: runtime, sentEpoch: cursor.epoch)
             }
             let held = catchUpBuffer ?? []
@@ -7846,7 +7865,7 @@ extension ConversationModel {
         }
         var replay: EventReplay?
         if running == true, let roster = gatewayRoster, let runtime = runtimeSessionID, runtime == previous,
-           let result = try? await roster.request("session.events.since", cursor.sinceParams(sessionID: runtime)) {
+           let result = try? await eventsSince(cursor, runtime: runtime, on: roster) {
             replay = EventReplay(result, runtime: runtime, sentEpoch: cursor.epoch)
         }
         let held = catchUpBuffer ?? []
