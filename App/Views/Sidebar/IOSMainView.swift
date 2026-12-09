@@ -102,7 +102,7 @@ struct IOSMainView: View {
     /// Stats is the monitor link, not a gateway's page: it opens with no chat connection and
     /// never changes which list the sidebar is on.
     private var statsTab: some TabContent<IOSMainTab> {
-        Tab(Self.statsTabTitle, systemImage: "chart.bar.xaxis", value: IOSMainTab.stats) {
+        Tab(Self.statsTabTitle, systemImage: "chart.bar", value: IOSMainTab.stats) {
             MonitoringView(model: app.monitoring)
                 .safeAreaInset(edge: .bottom, alignment: .trailing, spacing: 0) {
                     if #available(iOS 27.0, *) {

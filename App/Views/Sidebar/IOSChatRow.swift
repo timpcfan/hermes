@@ -95,6 +95,22 @@ struct IOSChatRow: View {
 
     /// Line two: external source icon and word (`terminal`, `telegram`…; omitted for the default
     /// app/desktop source), then the model name and any live-work counts (`INTERFACES.md` §3.4).
+    /// `LiveWorkChip` always sits flush trailing, aligned with line one's timestamp/status axis.
+    ///
+    /// TODO(FIX-A): `LiveActivity.swift` data-side causes for missing iPhone live-work counts:
+    /// 1. `triggerRosterPoll()` cancels `rosterTask` and spawns a new poll while `isPollingRoster`
+    ///    is still `true` on the suspended task, causing `guard !isPollingRoster` to drop the
+    ///    initial multi-profile poll triggered by `sessionsListUpdated()` after `rosterConnected()`.
+    /// 2. `rosterProfiles(in:home:)` derives targets solely from `allSessions` (omitting
+    ///    `selectedProfile` / `roster.profiles` and pruning them), and a single profile's transient
+    ///    error breaks the loop into global backoff (`20s…300s`).
+    /// 3. `poll()` awaits `projects.activeSessions()` before `pollRosterIfNeeded`, serializing
+    ///    roster updates behind `session.active_list`.
+    /// 4. Attached Bot Main Chats (`bot:<name>`) miss `LiveWorkRoster.read(forKey:)` (parsed under
+    ///    `homeProfile` with literal `"bot:<name>"`), and unattached Snoozed rows are skipped in
+    ///    `refresh()` (`allSessions` excludes archived/snoozed rows).
+    /// 5. On iPhone push/pop, `IOSChatList.onAppear` → `listAppeared()` runs `poll(forceRoster: false)`
+    ///    which skips `subagent.roster` for up to 10 s after returning from a chat.
     @ViewBuilder
     private func subtitleLine(_ row: ChatRowReading) -> some View {
         let sourceGroup = InboxSourceGroup(source: session.source)
@@ -126,15 +142,34 @@ struct IOSChatRow: View {
                         .truncationMode(.tail)
                         .accessibilityHidden(true)
                 }
-                if !showsSource, row.modelLine != nil, row.liveWork != nil {
+                if !showsSource, row.liveWork != nil {
                     Spacer(minLength: 8)
                 }
                 if let liveWork = row.liveWork {
-                    LiveWorkChip(counts: liveWork, font: .footnote)
-                        .layoutPriority(1)
-                        .padding(.leading, showsSource && row.modelLine != nil ? 2 : 0)
+                    liveWorkView(liveWork, leadingPad: showsSource && row.modelLine != nil ? 2 : 0)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    private func liveWorkView(_ counts: LiveWorkCounts, leadingPad: CGFloat) -> some View {
+        #if DEBUG
+        assert(!counts.isEmpty, "IOSChatRow rendered liveWorkView with empty counts for \(session.stableID)")
+        return LiveWorkChip(counts: counts, font: .footnote)
+            .layoutPriority(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.leading, leadingPad)
+            .background(
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(Color.yellow.opacity(0.2))
+            )
+            .accessibilityIdentifier("chatRow.liveWork.\(session.stableID)")
+        #else
+        return LiveWorkChip(counts: counts, font: .footnote)
+            .layoutPriority(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.leading, leadingPad)
+        #endif
     }
 }

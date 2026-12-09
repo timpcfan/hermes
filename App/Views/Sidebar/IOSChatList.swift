@@ -3,7 +3,7 @@ import HermesKit
 import SwiftUI
 
 /// The iPhone Chats tab root (`ux-design-v4.html` Panel 5): the currently selected Profile's name
-/// with gateway status, paired funnel filter and search circles, the 74 pt horizontal Profile
+/// with gateway status, paired funnel filter and search circles, the 78 pt horizontal Profile
 /// strip, an optional Bot Main Chat floating card as row 1, then the inbox regions (Pinned, Main,
 /// Working, Snoozed, Settled) with soft inset dividers and capsule-count region headers.
 struct IOSChatList: View {
@@ -259,7 +259,8 @@ struct IOSChatList: View {
             SidebarRegionHeader(
                 title: String(localized: "Working"),
                 count: sections.working.count,
-                isExpanded: $workspace.workingExpanded
+                isExpanded: $workspace.workingExpanded,
+                showsActivity: !workspace.workingExpanded
             )
             if workspace.workingExpanded {
                 let lastWorkingID = sections.working.last?.stableID
@@ -387,13 +388,13 @@ struct IOSChatList: View {
     /// Whether the Settled region has a header to draw (`settledRegion`).
     private var settledRegionShown: Bool {
         guard let settled = workspace.settled else { return false }
-        return (settled.isAvailable && settled.list.total != 0) || settled.revealed != nil
+        return (settled.isAvailable && settled.count > 0) || settled.revealed != nil
     }
 
     /// Settled's rows as the list shows them: open, its pages; folded, only a settled chat revealed
     /// from search, if one is. The revealed chat is first when its page doesn't hold it.
     private func settledRows(_ settled: SettledChats) -> [HermesSession] {
-        var rows = settled.isExpanded ? settled.list.rows : []
+        var rows = settled.isExpanded ? settled.rows : []
         if let revealed = settled.revealed, !rows.contains(where: { $0.stableID == revealed.stableID }) {
             rows.insert(revealed, at: 0)
         }
@@ -406,7 +407,7 @@ struct IOSChatList: View {
         if settledRegionShown {
             SidebarRegionHeader(
                 title: String(localized: "Settled"),
-                count: settled.list.total,
+                count: settled.list.total != nil ? settled.count : nil,
                 isExpanded: $settled.isExpanded,
                 showsActivity: settled.hasActivity
             )
@@ -419,7 +420,7 @@ struct IOSChatList: View {
             if settled.isExpanded {
                 // A reload keeps the rows it has (`SettledChats.reload`): the skeleton is only for
                 // a first page nothing sits behind, or it would flash the region on every refresh.
-                if settled.isLoading && settled.list.rows.isEmpty {
+                if settled.isLoading && settled.rows.isEmpty {
                     SkeletonRows(count: 2)
                         .padding(.vertical, 4)
                         .modifier(SidebarRowInsets())
@@ -476,7 +477,7 @@ struct IOSChatList: View {
 
     @ViewBuilder
     private func settledRow(_ session: HermesSession) -> some View {
-        SettledRow(session: session, workspace: workspace)
+        row(session)
             .contextMenu {
                 Button("Un-settle", systemImage: "tray.and.arrow.up") { unsettle(session) }
                 Divider()
