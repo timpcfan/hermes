@@ -33,8 +33,14 @@ struct SidebarOverChat: View {
     private var panel: some View {
         HStack(spacing: 0) {
             // Compact 54 pt rail inside the narrow overlay: switching profile only updates the
-            // list and keeps the overlay open until a specific chat is chosen.
+            // list and keeps the overlay open until a specific chat is chosen. Unify the top 36 pt
+            // strip (window y 8...44) with `Theme.sidebar` so no tint seam passes near the traffic lights.
             ProfileRailView(workspace: workspace, compactOverride: true, topSafePadding: 38)
+                .overlay(alignment: .top) {
+                    Theme.sidebar
+                        .frame(height: 36)
+                        .allowsHitTesting(false)
+                }
             Rectangle()
                 .fill(Theme.hairline)
                 .frame(width: 0.5)
@@ -82,17 +88,8 @@ struct SidebarOverChat: View {
             Spacer(minLength: 4)
 
             InboxFilterButton(workspace: workspace, isSidebarIcon: true)
-            Button(action: close) {
-                Image(systemName: "sidebar.left")
-                    .font(.system(size: 14, weight: .regular))
-                    .frame(width: 28, height: 28)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.borderless)
-            .foregroundStyle(Theme.secondaryText)
-            .accessibilityLabel("Hide Sidebar")
-            .help("Hide Sidebar (⌃⌘S)")
-            .accessibilityFocused($voiceOverInPanel)
+            OverChatCollapseButton(action: close)
+                .accessibilityFocused($voiceOverInPanel)
             // Esc puts the sidebar away from anywhere in the window. The chat's own Esc (an
             // approval's Deny) steps aside while it shows (`panelOverChat`).
             Button("Hide Sidebar", action: close)
@@ -101,13 +98,45 @@ struct SidebarOverChat: View {
                 .opacity(0)
                 .accessibilityHidden(true)
         }
-        .padding(.leading, 18)
+        // Panel sits at x 8 + 54 pt rail + 0.5 pt hairline = 62.5 pt; 32 pt leading puts the title
+        // at x 94.5 pt, leaving 16 pt clear of the third traffic light (right edge ~78.5 pt).
+        .padding(.leading, 32)
         .padding(.trailing, 10)
         .frame(height: 40)
     }
 
     private func close() {
         router.layout.closeSidebarOver()
+    }
+}
+
+private struct OverChatCollapseButton: View {
+    let action: () -> Void
+
+    @Environment(\.appearsActive) private var appearsActive
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "sidebar.left")
+                .font(.system(size: 14, weight: .regular))
+                .foregroundStyle(isHovered ? Theme.primaryText : Theme.secondaryText)
+                .frame(width: 28, height: 28)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(isHovered ? Theme.rowHover : .clear)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .animation(.easeOut(duration: 0.12), value: isHovered)
+        .onHover { isHovered = $0 && appearsActive }
+        .onChange(of: appearsActive) { _, active in
+            if !active { isHovered = false }
+        }
+        .onDisappear { isHovered = false }
+        .accessibilityLabel("Hide Sidebar")
+        .help("Hide Sidebar (⌃⌘S)")
     }
 }
 #endif

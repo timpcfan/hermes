@@ -6,34 +6,48 @@ import SwiftUI
 /// `ProfileAvatarView`. Completely orthogonal to the top-right corner badge so both can show at once.
 struct ProfileWorkingDots: View {
     enum Style {
-        /// Mac / iPad vertical profile rail (4.5 pt dots, 13 pt pill height).
+        /// Mac / iPad vertical profile rail (3.5 pt dots, 10.5 pt pill height, 19.5 pt pill width).
         case rail
-        /// iPhone horizontal profile strip (5 pt dots, 14 pt pill height).
+        /// iPhone horizontal profile strip (4 pt dots, 11.5 pt pill height, 22 pt pill width).
         case strip
 
         var dotSize: CGFloat {
             switch self {
-            case .rail: 4.5
-            case .strip: 5
+            case .rail: 3.5
+            case .strip: 4.0
+            }
+        }
+
+        var dotSpacing: CGFloat {
+            switch self {
+            case .rail: 2.0
+            case .strip: 2.0
             }
         }
 
         var pillHeight: CGFloat {
             switch self {
-            case .rail: 13
-            case .strip: 14
+            case .rail: 10.5
+            case .strip: 11.5
             }
         }
 
         var horizontalPadding: CGFloat {
             switch self {
-            case .rail: 3.5
-            case .strip: 4
+            case .rail: 2.5
+            case .strip: 3.0
+            }
+        }
+
+        var bounceLift: CGFloat {
+            switch self {
+            case .rail: 2.0
+            case .strip: 2.2
             }
         }
 
         var pillWidth: CGFloat {
-            3 * dotSize + 2 * 2.5 + 2 * horizontalPadding
+            3 * dotSize + 2 * dotSpacing + 2 * horizontalPadding
         }
     }
 
@@ -79,14 +93,14 @@ struct ProfileWorkingDots: View {
     }
 
     private func dotsRow(time: Double?) -> some View {
-        HStack(spacing: 2.5) {
+        HStack(spacing: style.dotSpacing) {
             ForEach(0..<3, id: \.self) { index in
                 let lift = dotLift(index: index, time: time)
                 Circle()
                     .fill(Self.dotColors[index])
                     .frame(width: style.dotSize, height: style.dotSize)
                     .opacity(baseOpacity * (0.72 + 0.28 * lift))
-                    .offset(y: -3.0 * lift)
+                    .offset(y: -style.bounceLift * lift)
             }
         }
     }
@@ -119,49 +133,86 @@ struct ProfileAvatarView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.pausesDecorativeMotion) private var motionPaused
 
-    private static let cutoutRing: CGFloat = 1.5
-    private static let cornerOffset = CGSize(width: 5, height: -5)
-    private static let workOffset = CGSize(width: 5, height: 2)
+    private static let cutoutRing: CGFloat = 1.25
+
+    private var badgeHorizontalOffset: CGFloat {
+        size <= 34 ? 4.5 : 5
+    }
+
+    private var cornerOffset: CGSize {
+        CGSize(width: badgeHorizontalOffset, height: -4)
+    }
+
+    private var workOffset: CGSize {
+        CGSize(width: badgeHorizontalOffset, height: 2.5)
+    }
+
+    private var hasCornerBadge: Bool {
+        switch state.corner {
+        case .none:
+            false
+        case .needsYou, .failed:
+            true
+        case .unread, .mutedUnread:
+            state.unreadText != nil
+        }
+    }
+
+    private var hasVisibleBadge: Bool {
+        hasCornerBadge || state.work != .idle
+    }
 
     private var appearance: BotAppearance? {
         guard let roster = workspace.roster, let bot = roster.bot(named: profile) else { return nil }
         return roster.appearance(for: bot)
     }
 
-    var body: some View {
+    private var avatarBaseWithSelectionRing: some View {
         ZStack {
-            // Punched avatar layer: `.destinationOut` carves a 1.5 pt transparent halo for both
-            // badges so any underlying surface (rail, hovered, selected, light/dark) shows through
-            // cleanly with zero mismatched cutout color.
-            ZStack {
-                avatarBase
-                    .overlay {
-                        if showsSelectionRing {
-                            RoundedRectangle(cornerRadius: size * 0.28 + 3, style: .continuous)
-                                .strokeBorder(Theme.link, lineWidth: 2)
-                                .padding(-3.5)
-                        }
+            avatarBase
+                .overlay {
+                    if showsSelectionRing {
+                        RoundedRectangle(cornerRadius: size * 0.28 + 3, style: .continuous)
+                            .strokeBorder(Theme.link, lineWidth: 2)
+                            .padding(-3.5)
                     }
-            }
-            .frame(width: size, height: size)
-            .overlay(alignment: .topTrailing) {
-                cornerBadgeCutout
-                    .blendMode(.destinationOut)
-            }
-            .overlay(alignment: .bottomTrailing) {
-                workBadgeCutout
-                    .blendMode(.destinationOut)
-            }
-            .compositingGroup()
+                }
+        }
+        .frame(width: size, height: size)
+    }
 
-            Color.clear
-                .frame(width: size, height: size)
-                .overlay(alignment: .topTrailing) {
-                    cornerBadge
+    var body: some View {
+        Group {
+            if hasVisibleBadge {
+                ZStack {
+                    // Punched avatar layer: `.destinationOut` carves a 1.25 pt transparent halo for
+                    // active badges so any underlying surface (rail, hovered, selected, light/dark)
+                    // shows through cleanly with zero mismatched cutout color.
+                    avatarBaseWithSelectionRing
+                        .overlay(alignment: .topTrailing) {
+                            cornerBadgeCutout
+                                .blendMode(.destinationOut)
+                        }
+                        .overlay(alignment: .bottomTrailing) {
+                            workBadgeCutout
+                                .blendMode(.destinationOut)
+                        }
+                        .compositingGroup()
+
+                    Color.clear
+                        .frame(width: size, height: size)
+                        .overlay(alignment: .topTrailing) {
+                            cornerBadge
+                        }
+                        .overlay(alignment: .bottomTrailing) {
+                            workBadge
+                        }
                 }
-                .overlay(alignment: .bottomTrailing) {
-                    workBadge
-                }
+            } else {
+                // Idle avatars skip `.compositingGroup()` and the cutout overlays so `FaceLayers`
+                // keeps its render-server animation path without offscreen compositing.
+                avatarBaseWithSelectionRing
+            }
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
@@ -178,6 +229,8 @@ struct ProfileAvatarView: View {
                 needsYou: false,
                 dots: false
             )
+            // Compensate for BotFace's 1.1× vertical frame so the face sits optically centered.
+            .offset(y: size * 0.05)
             // Drawn sleeping faces already dim their body inside `BotFace`; photo faces need the
             // matching 0.52 dimming explicitly when offline.
             .opacity(state.isOffline && hasPhoto ? 0.52 : 1)
@@ -209,7 +262,7 @@ struct ProfileAvatarView: View {
             Circle()
                 .fill(.black)
                 .frame(width: 16 + Self.cutoutRing * 2, height: 16 + Self.cutoutRing * 2)
-                .offset(Self.cornerOffset)
+                .offset(cornerOffset)
         case .unread, .mutedUnread:
             if let text = state.unreadText {
                 Text(text)
@@ -222,7 +275,7 @@ struct ProfileAvatarView: View {
                     .frame(minWidth: 15, minHeight: 15)
                     .padding(Self.cutoutRing)
                     .background(.black, in: Capsule())
-                    .offset(Self.cornerOffset)
+                    .offset(cornerOffset)
             }
         }
     }
@@ -239,7 +292,7 @@ struct ProfileAvatarView: View {
                     width: dotsStyle.pillWidth + Self.cutoutRing * 2,
                     height: dotsStyle.pillHeight + Self.cutoutRing * 2
                 )
-                .offset(Self.workOffset)
+                .offset(workOffset)
         }
     }
 
@@ -258,7 +311,7 @@ struct ProfileAvatarView: View {
                     .background(Theme.warning, in: Circle())
                     .shadow(color: Color.black.opacity(0.06), radius: 1, y: 0.5)
             }
-            .offset(Self.cornerOffset)
+            .offset(cornerOffset)
         case .failed:
             Image(systemName: "xmark")
                 .font(.system(size: 8.5, weight: .bold))
@@ -266,7 +319,7 @@ struct ProfileAvatarView: View {
                 .frame(width: 16, height: 16)
                 .background(Theme.danger, in: Circle())
                 .shadow(color: Color.black.opacity(0.06), radius: 1, y: 0.5)
-                .offset(Self.cornerOffset)
+                .offset(cornerOffset)
         case .unread:
             if let text = state.unreadText {
                 numericBadge(text: text, fill: Theme.success, foreground: .white)
@@ -289,7 +342,7 @@ struct ProfileAvatarView: View {
             .frame(minWidth: 15, minHeight: 15)
             .background(fill, in: Capsule())
             .shadow(color: Color.black.opacity(0.06), radius: 1, y: 0.5)
-            .offset(Self.cornerOffset)
+            .offset(cornerOffset)
     }
 
     @ViewBuilder
@@ -299,10 +352,10 @@ struct ProfileAvatarView: View {
             EmptyView()
         case .working:
             ProfileWorkingDots(style: dotsStyle, isBackgroundOnly: false, isOffline: state.isOffline)
-                .offset(Self.workOffset)
+                .offset(workOffset)
         case .backgroundOnly:
             ProfileWorkingDots(style: dotsStyle, isBackgroundOnly: true, isOffline: state.isOffline)
-                .offset(Self.workOffset)
+                .offset(workOffset)
         }
     }
 }
@@ -315,8 +368,8 @@ private struct NeedsYouPulseHalo: View {
         if !isFrozen {
             Circle()
                 .fill(Theme.warning)
-                .frame(width: 20, height: 20)
-                .scaleEffect(pulsing ? 1.18 : 1.0)
+                .frame(width: 18, height: 18)
+                .scaleEffect(pulsing ? 1.15 : 1.0)
                 .opacity(pulsing ? 0.12 : 0.55)
                 .animation(.easeInOut(duration: 1.0).repeatForever(autoreverses: true), value: pulsing)
                 .onAppear { pulsing = true }
