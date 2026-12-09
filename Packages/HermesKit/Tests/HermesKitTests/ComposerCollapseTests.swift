@@ -69,52 +69,18 @@ struct ComposerCollapseTests {
 
     @Test func nearBottomRangeDoesNotOscillate() {
         // With a tall bar (Δ = 100 -> collapseThreshold = 116), distance 90 stays expanded when
-        // expanded, and stays collapsed when already collapsed until the uncompensated distance
-        // comes inside `uncollapseDistance`.
+        // expanded, and stays collapsed when already collapsed (until <= 72).
         var expanded = ComposerCollapse.State(isCollapsed: false, effectiveDistance: 90, collapseDelta: 100)
         #expect(ComposerCollapse.decide(expanded) == false)
 
         expanded.effectiveDistance = 117
         #expect(ComposerCollapse.decide(expanded) == true)
 
-        // Collapsed: still away from the end on both measures, so the bar stays folded.
-        var collapsed = ComposerCollapse.State(
-            isCollapsed: true, effectiveDistance: 100, rawDistance: 90, collapseDelta: 100
-        )
+        var collapsed = ComposerCollapse.State(isCollapsed: true, effectiveDistance: 90, collapseDelta: 100)
         #expect(ComposerCollapse.decide(collapsed) == true)
 
-        // Coming back: the bar returns at `uncollapseDistance` on the raw distance, 8 pt before
-        // `atEnd` flips, so the reader no longer pulls past the space the bar gave up.
-        collapsed.rawDistance = ComposerCollapse.uncollapseDistance
+        collapsed.effectiveDistance = 72
         #expect(ComposerCollapse.decide(collapsed) == false)
-
-        // ...and returning there cannot re-fold it: the same raw distance stays inside
-        // `collapseThreshold`, so the expanded state is stable across the whole band.
-        var back = collapsed
-        back.isCollapsed = false
-        #expect(ComposerCollapse.decide(back) == false)
-    }
-
-    /// The bar returns on the uncompensated distance, so the reader stops short of the space the
-    /// bar itself gave up. P0 measured Δ = 34 pt: reading `effectiveDistance` here meant pulling
-    /// to within 38 pt of the bottom, which looked like being at the end already.
-    @Test func barReturnsWithoutPullingPastTheFreedSpace() {
-        // Just outside `uncollapseDistance`: still folded.
-        let stillAway = ComposerCollapse.State(
-            isCollapsed: true, effectiveDistance: 100, rawDistance: 66, collapseDelta: 34
-        )
-        #expect(ComposerCollapse.decide(stillAway) == true)
-
-        // At `uncollapseDistance`: back, 8 pt before the old trigger and 26 pt sooner than reading
-        // the compensated distance.
-        let closeEnough = ComposerCollapse.State(
-            isCollapsed: true, effectiveDistance: 98, rawDistance: 64, collapseDelta: 34
-        )
-        #expect(ComposerCollapse.decide(closeEnough) == false)
-
-        // `uncollapseDistance` never reaches `collapseThreshold`, so returning cannot re-fold.
-        #expect(ComposerCollapse.uncollapseDistance < ComposerCollapse.collapseThreshold(estimatedCollapseDelta: 34))
-        #expect(ComposerCollapse.uncollapseDistance < ComposerCollapse.collapseThreshold(estimatedCollapseDelta: 0))
     }
 
     @Test func p0FailureCaseAt90ptNeverFlipsToAtEnd() {
