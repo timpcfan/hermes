@@ -60,6 +60,17 @@ public struct SettledList: Equatable, Sendable {
         return generation
     }
 
+    /// Starts over for a different profile: drops cached rows, offset, and total so the previous
+    /// profile's count and rows never flash while the new profile loads.
+    @discardableResult
+    public mutating func resetForProfileChange() -> Int {
+        generation += 1
+        rows = []
+        nextOffset = 0
+        total = nil
+        return generation
+    }
+
     /// Starts a reload while the region stays open (the list moved): pages on their way are
     /// dropped, but the rows already shown stay until the new first page replaces them, so the
     /// region never blanks out while a refresh is in flight. Returns the generation new loads

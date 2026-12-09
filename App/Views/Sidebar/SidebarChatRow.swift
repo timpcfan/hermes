@@ -49,8 +49,8 @@ struct SidebarChatRow: View {
                 trailingStatus(row)
                     .opacity(showsHoverButton ? 0 : 1)
             }
-            .overlay(alignment: .topTrailing) {
-                if showsHoverButton, let hoverAction {
+            .overlay(alignment: .trailing) {
+                if let hoverAction {
                     let fadeColor = rowSelected ? Theme.rowSelectedOpaque : Theme.rowHoverOpaque
                     HStack(spacing: 0) {
                         LinearGradient(
@@ -60,11 +60,14 @@ struct SidebarChatRow: View {
                         )
                         .frame(width: 18)
                         .allowsHitTesting(false)
-                        ChatRowHoverButton(action: hoverAction)
-                            .background(fadeColor)
+                        VStack {
+                            ChatRowHoverButton(action: hoverAction)
+                        }
+                        .frame(maxHeight: .infinity)
+                        .background(fadeColor)
                     }
-                    .offset(y: -2)
-                    .transition(.opacity)
+                    .opacity(showsHoverButton ? 1 : 0)
+                    .allowsHitTesting(showsHoverButton)
                 }
             }
             .animation(.easeOut(duration: 0.12), value: showsHoverButton)
@@ -96,12 +99,12 @@ struct SidebarChatRow: View {
                             .truncationMode(.tail)
                             .accessibilityHidden(true)
                     }
-                    if !showsSource, row.modelLine != nil, row.liveWork != nil {
-                        Spacer(minLength: 8)
+                    if !showsSource, row.liveWork != nil {
+                        Spacer(minLength: row.modelLine != nil ? 8 : 0)
                     }
                     if let liveWork = row.liveWork {
                         LiveWorkChip(counts: liveWork, font: SidebarMetrics.chatMetaFont)
-                            .layoutPriority(1)
+                            .layoutPriority(2)
                             .padding(.leading, showsSource && row.modelLine != nil ? 2 : 0)
                     }
                 }
@@ -178,6 +181,7 @@ struct ChatRowHoverAction {
 /// never reflows the title.
 struct ChatRowHoverButton: View {
     let action: ChatRowHoverAction
+    @Environment(\.appearsActive) private var appearsActive
     @State private var isHovered = false
 
     var body: some View {
@@ -193,7 +197,7 @@ struct ChatRowHoverButton: View {
             .padding(.vertical, 2.5)
             .background(
                 Capsule()
-                    .fill(isHovered ? Theme.canvas : Theme.hoverPillFill)
+                    .fill(isHovered ? Theme.hoverPillFillHover : Theme.hoverPillFill)
             )
             .overlay(
                 Capsule()
@@ -203,7 +207,12 @@ struct ChatRowHoverButton: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .animation(.easeOut(duration: 0.12), value: isHovered)
         .onHover { isHovered = $0 }
+        .onDisappear { isHovered = false }
+        .onChange(of: appearsActive) { _, active in
+            if !active { isHovered = false }
+        }
         .help(action.title)
         .accessibilityLabel(Text(action.title))
     }

@@ -154,9 +154,26 @@ public struct LiveWorkRoster: Equatable, Sendable {
     /// and its `lineageID` (a child started before compression still names the older tip id).
     /// Returns `nil` when this session's profile has no bucket yet.
     public func read(for session: HermesSession, homeProfile: String = "default") -> Snapshot? {
-        let profile = Self.bucketKey(session.keyProfile ?? homeProfile)
+        let profile = Self.bucketKey(Self.normalizedProfile(session.keyProfile) ?? homeProfile)
         guard let bucket = buckets[profile] else { return nil }
         return Snapshot(counts: Self.lookup(id: session.id, lineageID: session.lineageID, in: bucket.sessions), at: bucket.at)
+    }
+
+    /// O(1) lookup for explicit stored session ids in one profile (e.g. a Bot's canonical chat,
+    /// whose row key is `bot:<name>` rather than a stored session id).
+    public func read(storedIDs: [String], profile: String) -> Snapshot? {
+        let key = Self.bucketKey(profile)
+        guard let bucket = buckets[key] else { return nil }
+        var seen = Set<String>()
+        var subagents = 0
+        var processes = 0
+        for id in storedIDs where !id.isEmpty && seen.insert(id).inserted {
+            if let counts = bucket.sessions[id] {
+                subagents += counts.subagents
+                processes += counts.processes
+            }
+        }
+        return Snapshot(counts: LiveWorkCounts(subagents: subagents, processes: processes), at: bucket.at)
     }
 
     /// O(1) counts for one session (`.zero` when its profile has no bucket or no live work).
@@ -175,7 +192,7 @@ public struct LiveWorkRoster: Equatable, Sendable {
             return read(for: session, homeProfile: homeProfile)
         }
         let parsed = ProfileRowKey.parse(key)
-        let profile = Self.bucketKey(parsed.profile ?? homeProfile)
+        let profile = Self.bucketKey(Self.normalizedProfile(parsed.profile) ?? homeProfile)
         guard let bucket = buckets[profile] else { return nil }
         return Snapshot(counts: bucket.sessions[parsed.lineageID] ?? .zero, at: bucket.at)
     }
@@ -235,6 +252,25 @@ public struct LiveWorkRoster: Equatable, Sendable {
         case (let a?, let b?):
             return LiveWorkCounts(subagents: a.subagents + b.subagents, processes: a.processes + b.processes)
         }
+    }
+
+    /// Trims a profile candidate and treats empty/whitespace strings as absent.
+    public static func normalizedProfile(_ candidate: String?) -> String? {
+        guard let trimmed = candidate?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else { return nil }
+        return trimmed
+    }
+
+    /// Resolves the gateway's home profile name while rejecting blank strings.
+    public static func resolveHomeProfile(
+        configured: String?,
+        firstHomeSessionProfile: String?,
+        defaultRosterProfile: String?
+    ) -> String {
+        normalizedProfile(configured)
+            ?? normalizedProfile(firstHomeSessionProfile)
+            ?? normalizedProfile(defaultRosterProfile)
+            ?? "default"
     }
 
     private static func bucketKey(_ profile: String) -> String {

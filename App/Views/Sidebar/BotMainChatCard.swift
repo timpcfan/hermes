@@ -33,9 +33,11 @@ struct BotMainChatCard: View {
     var onError: (HermesError) -> Void = { _ in }
 
     @Environment(\.sidebarShowsSelection) private var showsSelection
-    @State private var isHovered = false
+    @Environment(SidebarHoverModel.self) private var hoverModel: SidebarHoverModel?
 
     var body: some View {
+        let hoverTarget = SidebarHoverModel.Target.botCard(bot.name)
+        let isHovered = hoverModel?.isHovered(hoverTarget) ?? false
         let key = UnreadStore.botKey(bot.name)
         let unread = workspace.unread
         let badge = BadgeScope.rowBadge(unread.badge(for: key), key: key, open: unread.openKey)
@@ -121,12 +123,13 @@ struct BotMainChatCard: View {
             .padding(.vertical, style == .sidebar ? 9 : 11)
             .background(
                 RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous)
-                    .fill(cardFill(isSelected: isSelected))
+                    .fill(cardFill(isSelected: isSelected, isHovered: isHovered))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous)
-                    .strokeBorder(cardBorder(isSelected: isSelected), lineWidth: isSelected ? 1 : 0.5)
+                    .strokeBorder(cardBorder(isSelected: isSelected, isHovered: isHovered), lineWidth: isSelected ? 1 : 0.5)
             )
+            .animation(.easeOut(duration: 0.12), value: isHovered)
             .shadow(
                 color: style == .sidebar ? Color.black.opacity(0.04) : .clear,
                 radius: style == .sidebar ? 2 : 0,
@@ -135,7 +138,7 @@ struct BotMainChatCard: View {
             .contentShape(RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous))
         }
         .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
+        .onHover { hoverModel?.set(hoverTarget, hovering: $0) }
         .contextMenu {
             BotActions(roster: roster, bot: bot, onError: onError)
         }
@@ -166,15 +169,18 @@ struct BotMainChatCard: View {
         }
     }
 
-    private func cardFill(isSelected: Bool) -> Color {
+    private func cardFill(isSelected: Bool, isHovered: Bool) -> Color {
         if isSelected {
             return style == .sidebar ? Theme.botCardSelectedFill : Theme.surfaceRaised
+        }
+        if isHovered, style == .sidebar {
+            return Theme.botCardHoverFill
         }
         return style == .sidebar ? Theme.canvas : Theme.surface
     }
 
-    private func cardBorder(isSelected: Bool) -> Color {
-        if isSelected { return Theme.ink.opacity(0.18) }
+    private func cardBorder(isSelected: Bool, isHovered: Bool) -> Color {
+        if isSelected { return Theme.ink.opacity(0.22) }
         return isHovered ? Theme.separator.opacity(0.45) : Theme.hairline
     }
 

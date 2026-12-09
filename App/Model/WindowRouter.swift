@@ -87,11 +87,18 @@ final class WindowRouter {
 
     func focusSidebarSearch() {
         #if os(macOS)
-        // A narrow window's sidebar comes over the chat first, and its field takes the focus once
-        // it's on screen (`SidebarOverChat`).
-        if layout.isNarrow, !layout.showsSidebarOver {
+        // If the sidebar is hidden (narrow overlay or collapsed wide column), show it first so
+        // its search field is on screen before taking focus (`F-P1-5`).
+        if !layout.showsSidebar {
             layout.toggleSidebar()
-            searchesWhenSidebarShows = true
+            if layout.isNarrow {
+                searchesWhenSidebarShows = true
+                return
+            }
+            Task { @MainActor [weak self] in
+                await Task.yield()
+                self?.sidebarSearchFocus += 1
+            }
             return
         }
         #endif

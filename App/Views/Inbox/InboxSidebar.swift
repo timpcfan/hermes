@@ -217,21 +217,41 @@ struct SnoozeCustomSheet: View {
 }
 
 /// "Show 25 more" at the end of an open Settled region, while Hermes has more (a page on its way
-/// shows skeleton rows in its place).
+/// shows skeleton rows on first load, and an inline spinner + disabled state on subsequent pages).
 struct SettledMoreRow: View {
     let settled: SettledChats
 
+    @Environment(SidebarHoverModel.self) private var hoverModel: SidebarHoverModel?
+
     var body: some View {
+        let hoverTarget = SidebarHoverModel.Target.row("sidebar.settledMore")
+        let isHovered = !settled.isLoading && (hoverModel?.isHovered(hoverTarget) ?? false)
         Button {
             Task { await settled.loadMore() }
         } label: {
-            Text("Show \(SettledList.morePage) more")
+            HStack(spacing: 6) {
+                if settled.isLoading {
+                    Spinner(size: .small)
+                    Text("Loading…")
+                } else {
+                    Text("Show \(SettledList.morePage) more")
+                }
+            }
             .font(.footnote.weight(.medium))
-            .foregroundStyle(Theme.secondaryText)
+            .foregroundStyle(isHovered ? Theme.primaryText : Theme.secondaryText)
             .frame(maxWidth: .infinity, minHeight: InboxMetrics.slimRowHeight, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .modifier(SidebarRowInsets())
+        .disabled(settled.isLoading)
+        .onHover { hoverModel?.set(hoverTarget, hovering: $0 && !settled.isLoading) }
+        .listRowInsets(SidebarMetrics.rowInsets)
+        .listRowSeparator(.hidden)
+        .listRowBackground(
+            RoundedRectangle(cornerRadius: SidebarMetrics.rowRadius, style: .continuous)
+                .fill(isHovered ? Theme.rowHover : .clear)
+                .padding(.horizontal, SidebarMetrics.listInset)
+                .animation(.easeOut(duration: 0.12), value: isHovered)
+        )
     }
 }

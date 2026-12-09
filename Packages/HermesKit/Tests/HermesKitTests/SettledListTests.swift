@@ -284,4 +284,35 @@ struct SettledListTests {
         #expect(list.hasMore)
         #expect(list.rows.isEmpty)
     }
+
+    @Test func resetForProfileChangeClearsTotalAndRejectsStalePages() {
+        var list = SettledList()
+        let firstGen = list.reset()
+        list.apply(Self.page(["old1", "old2"], total: 42), offset: 0, limit: 10, generation: firstGen)
+        #expect(list.total == 42)
+        #expect(list.rows.count == 2)
+
+        // Switching profiles immediately clears rows, offset, and total so the previous profile
+        // never flashes while the new profile loads.
+        let nextGen = list.resetForProfileChange()
+        #expect(nextGen > firstGen)
+        #expect(list.rows.isEmpty)
+        #expect(list.total == nil)
+        #expect(list.nextOffset == 0)
+        #expect(!list.hasMore)
+
+        // A late in-flight page from the previous profile is rejected cleanly.
+        let staleApplied = list.apply(Self.page(["stale"], total: 42), offset: 0, limit: 10, generation: firstGen)
+        let staleReplaced = list.replace(Self.page(["stale"], total: 42), limit: 10, generation: firstGen)
+        #expect(!staleApplied)
+        #expect(!staleReplaced)
+        #expect(list.rows.isEmpty)
+        #expect(list.total == nil)
+
+        // A page for the new profile lands normally.
+        let freshApplied = list.apply(Self.page(["new1"], total: 1), offset: 0, limit: 10, generation: nextGen)
+        #expect(freshApplied)
+        #expect(list.rows.map(\.id) == ["new1"])
+        #expect(list.total == 1)
+    }
 }

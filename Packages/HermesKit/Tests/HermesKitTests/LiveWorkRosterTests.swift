@@ -273,4 +273,40 @@ struct LiveWorkRosterTests {
         #expect(recorded[2].0 == "subagent.roster")
         #expect(recorded[2].1.isEmpty)
     }
+
+    @Test func blankKeyProfileAndHomeResolutionNormalizeToHomeBucket() {
+        var roster = LiveWorkRoster()
+        roster.set(profile: "default", at: t0, sessions: [
+            "sess_home": LiveWorkCounts(subagents: 2, processes: 1),
+        ])
+
+        // Empty or whitespace keyProfile must fall back to homeProfile instead of missing on "".
+        let emptyKeyProfile = session(id: "sess_home", keyProfile: "")
+        let whitespaceKeyProfile = session(id: "sess_home", keyProfile: "   ")
+        #expect(roster.counts(for: emptyKeyProfile, homeProfile: "default") == LiveWorkCounts(subagents: 2, processes: 1))
+        #expect(roster.counts(for: whitespaceKeyProfile, homeProfile: "default") == LiveWorkCounts(subagents: 2, processes: 1))
+
+        #expect(LiveWorkRoster.resolveHomeProfile(configured: "   ", firstHomeSessionProfile: "", defaultRosterProfile: "main") == "main")
+        #expect(LiveWorkRoster.resolveHomeProfile(configured: "", firstHomeSessionProfile: nil, defaultRosterProfile: nil) == "default")
+        #expect(LiveWorkRoster.resolveHomeProfile(configured: " work ", firstHomeSessionProfile: "default", defaultRosterProfile: "main") == "work")
+    }
+
+    @Test func readStoredIDsResolvesBotCanonicalSessionAndDeduplicates() {
+        var roster = LiveWorkRoster()
+        roster.set(profile: "engineer", at: t0, sessions: [
+            "bot_root": LiveWorkCounts(subagents: 1, processes: 2),
+            "bot_tip": LiveWorkCounts(subagents: 2, processes: 0),
+        ])
+
+        // Same id passed twice is counted once.
+        let sameID = roster.read(storedIDs: ["bot_root", "bot_root"], profile: "engineer")
+        #expect(sameID == LiveWorkRoster.Snapshot(counts: LiveWorkCounts(subagents: 1, processes: 2), at: t0))
+
+        // Distinct canonical id + resolvedID combine counts.
+        let rotated = roster.read(storedIDs: ["bot_root", "bot_tip"], profile: "engineer")
+        #expect(rotated == LiveWorkRoster.Snapshot(counts: LiveWorkCounts(subagents: 3, processes: 2), at: t0))
+
+        // Unread profile returns nil.
+        #expect(roster.read(storedIDs: ["bot_root"], profile: "unknown") == nil)
+    }
 }

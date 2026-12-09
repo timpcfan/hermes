@@ -139,7 +139,7 @@ struct SearchPalette: View {
         case .open(let newWindow):
             if items.indices.contains(selected) { open(items[selected], newWindow: newWindow) }
         case .command:
-            return false
+            return true
         }
         return true
     }

@@ -198,6 +198,18 @@ public enum SessionSearch {
     }
 
     /// Chats whose title matches every word of `query` (prefix match, case and diacritics
+    /// ignored), scoped to `profile`.
+    public static func titleMatches(
+        _ query: String,
+        in sessions: [HermesSession],
+        profile: String,
+        home: String?
+    ) -> [HermesSession] {
+        let scoped = sessions.filter { ProfileRows.profileName(of: $0, home: home) == profile }
+        return titleMatches(query, in: scoped)
+    }
+
+    /// Chats whose title matches every word of `query` (prefix match, case and diacritics
     /// ignored). For offline and gateways without Bot Mode.
     public static func titleMatches(_ query: String, in sessions: [HermesSession]) -> [HermesSession] {
         let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
