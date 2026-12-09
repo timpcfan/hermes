@@ -806,6 +806,7 @@ struct TranscriptView: View {
             isEmpty: conversation.isEmpty,
             settled: settled,
             effectiveDistance: Double(edge.effectiveDistance),
+            rawDistance: Double(edge.distance),
             collapseDelta: Double(collapseContext.collapseDelta),
             hasLaterRows: lastShownKey != nil,
             keyboardUp: collapseContext.keyboardUp,

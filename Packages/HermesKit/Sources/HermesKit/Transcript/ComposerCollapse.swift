@@ -9,6 +9,14 @@ public enum ComposerCollapse {
     /// one rule.
     public static let expandThreshold: Double = 72
 
+    /// How close to the bottom the reader must come for the folded bar to return, measured on the
+    /// uncompensated distance.
+    ///
+    /// Below `expandThreshold` so the bar is already back before `atEnd` flips, and `rawDistance`
+    /// does not jump when the bar returns (the inset compensation only applies while collapsed),
+    /// so `uncollapseDistance <= collapseThreshold` always holds and the two states cannot meet.
+    public static let uncollapseDistance: Double = 64
+
     /// Extra margin above the expected inset drop before collapsing, so collapsing never shrinks
     /// `UIScrollView`'s maximum offset past the current position and pushes content down.
     public static let hysteresisMargin: Double = 16
@@ -29,6 +37,11 @@ public enum ComposerCollapse {
         public var isEmpty: Bool
         public var settled: Bool
         public var effectiveDistance: Double
+        /// Distance from the bottom before the collapsed-state inset compensation, or `nil` when
+        /// the caller has none. Bringing the bar back reads this instead of `effectiveDistance`:
+        /// the compensation exists to stop false `atEnd` flips, and reusing it here made the reader
+        /// pull 34 pt past the last line before the bar returned.
+        public var rawDistance: Double?
         public var collapseDelta: Double
         public var hasLaterRows: Bool
         public var keyboardUp: Bool
@@ -49,6 +62,7 @@ public enum ComposerCollapse {
             isEmpty: Bool = false,
             settled: Bool = true,
             effectiveDistance: Double = 0,
+            rawDistance: Double? = nil,
             collapseDelta: Double = 48,
             hasLaterRows: Bool = false,
             keyboardUp: Bool = false,
@@ -65,6 +79,7 @@ public enum ComposerCollapse {
             self.isEmpty = isEmpty
             self.settled = settled
             self.effectiveDistance = effectiveDistance
+            self.rawDistance = rawDistance
             self.collapseDelta = collapseDelta
             self.hasLaterRows = hasLaterRows
             self.keyboardUp = keyboardUp
@@ -157,12 +172,13 @@ public enum ComposerCollapse {
               !state.userExpanded
         else { return false }
 
-        // Back at the end: always expand.
-        if isAtEnd(effectiveDistance: state.effectiveDistance, hasLaterRows: state.hasLaterRows) {
+        // Back at the end: always expand. Measured on the uncompensated distance, so the reader
+        // does not have to pull past the space the bar itself gave up.
+        if !state.hasLaterRows && (state.rawDistance ?? state.effectiveDistance) <= uncollapseDistance {
             return false
         }
 
-        // Already collapsed and still away from the end: stay collapsed down to `expandThreshold`.
+        // Already collapsed and still away from the end: stay collapsed.
         if state.isCollapsed {
             return true
         }
