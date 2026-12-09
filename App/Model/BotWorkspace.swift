@@ -668,11 +668,11 @@ final class BotWorkspace: Identifiable {
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .flatMap { $0.isEmpty ? nil : $0 }
         #if DEBUG
-        let hasDebugScope = UserDefaults.standard.string(forKey: "HERMES_INBOX_SCOPE") != nil
+        let debugProfile = UserDefaults.standard.string(forKey: "HERMES_INBOX_SCOPE") != nil ? storedScope.profile : nil
+        let initialProfile = debugProfile ?? savedSelected ?? storedScope.profile ?? home
         #else
-        let hasDebugScope = false
+        let initialProfile = savedSelected ?? storedScope.profile ?? home
         #endif
-        let initialProfile = (hasDebugScope ? storedScope.profile : nil) ?? savedSelected ?? storedScope.profile ?? home
         var syncedScope = storedScope
         syncedScope.profile = initialProfile
         inboxScope = syncedScope
