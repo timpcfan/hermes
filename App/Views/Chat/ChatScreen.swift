@@ -60,7 +60,8 @@ struct ChatScreen: View {
     @State private var userExpandedComposer = false
     @State private var keyboardVisible = false
     @State private var expandedBarHeight: CGFloat = 0
-    @State private var collapsedBarHeight: CGFloat = 50
+    /// The collapsed buttons float over the chat, so the bar itself takes no room at the bottom.
+    private let collapsedBarHeight: CGFloat = 0
 
     /// Strictly iPhone in compact width: iPad (including Slide Over) and Mac keep the bar expanded.
     private var allowsComposerCollapse: Bool {
@@ -194,32 +195,32 @@ struct ChatScreen: View {
             #endif
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0; refitLift() }
-        .safeAreaBar(edge: .bottom) {
-            Group {
-                if showsCollapsedBar {
-                    CollapsedComposerBar(
-                        unreadCount: collapsedUnreadCount,
-                        hasDraftBadge: conversation.hasCollapsedDraftBadge,
-                        glass: bottomGlass,
-                        onJump: { collapsedJumpTrigger += 1 },
-                        onReply: expandAndFocusComposer
-                    )
-                    .transition(.opacity)
-                } else {
-                    bottomBar
-                        .environment(\.composerCeiling, ceiling)
-                        .transition(.opacity)
-                }
+        // The collapsed buttons float over the chat, not in a bar: a `safeAreaBar` draws its own
+        // glass across the whole bottom edge, which hid the messages it was supposed to uncover.
+        .overlay(alignment: .bottom) {
+            if showsCollapsedBar {
+                CollapsedComposerBar(
+                    unreadCount: collapsedUnreadCount,
+                    hasDraftBadge: conversation.hasCollapsedDraftBadge,
+                    glass: bottomGlass,
+                    onJump: { collapsedJumpTrigger += 1 },
+                    onReply: expandAndFocusComposer
+                )
+                .transition(.opacity)
+                .animation(collapseAnimation, value: showsCollapsedBar)
             }
-            .animation(collapseAnimation, value: showsCollapsedBar)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                barHeight = height
-                if showsCollapsedBar {
-                    collapsedBarHeight = height
-                } else if !keyboardUp {
-                    expandedBarHeight = height
-                }
-                refitLift()
+        }
+        .safeAreaBar(edge: .bottom) {
+            if !showsCollapsedBar {
+                bottomBar
+                    .environment(\.composerCeiling, ceiling)
+                    .transition(.opacity)
+                    .animation(collapseAnimation, value: showsCollapsedBar)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                        barHeight = height
+                        if !keyboardUp { expandedBarHeight = height }
+                        refitLift()
+                    }
             }
         }
         .safeAreaBar(edge: .top) {
@@ -1439,7 +1440,7 @@ private struct CollapsedComposerBar: View {
             }
         }
         .padding(.horizontal, 16)
-        .padding(.bottom, 6)
+        .padding(.bottom, 46)
     }
 
     private var jumpAccessibilityLabel: Text {
