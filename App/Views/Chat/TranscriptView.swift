@@ -824,8 +824,10 @@ struct TranscriptView: View {
         let next = ComposerCollapse.decide(state)
         // Every decision, changed or not, with every gate: a decision that keeps returning the same
         // answer on every animation frame is the thing to see, and a replay needs the gates too or
-        // it reports flips that never happened.
-        CollapseProbe.shared.record(callSite: site, state: state, decided: next)
+        // it reports flips that never happened. `isWorking` is not a gate - it is recorded so a
+        // streaming reply can be told apart from a finished one, because the room left under the
+        // last row differs between them.
+        CollapseProbe.shared.record(callSite: site, state: state, isWorking: conversation.isWorking, decided: next)
         guard next != was else { return }
         withAnimation(reduceMotion ? .easeOut(duration: 0.2) : Theme.snappy) {
             isComposerCollapsed.wrappedValue = next

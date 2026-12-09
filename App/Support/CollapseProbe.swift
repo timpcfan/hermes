@@ -35,14 +35,15 @@ nonisolated final class CollapseProbe: @unchecked Sendable {
     /// several callers asked, so a per-frame caller can be told apart from a one-shot one.
     ///
     /// The gates are written as `key=value` pairs so a replay can read them back without knowing
-    /// their order.
-    func record(callSite: String, state: ComposerCollapse.State, decided: Bool) {
+    /// their order. `isWorking` is not a gate: it is recorded so a reply that is still streaming can
+    /// be told apart from a finished one, since the room under the last row differs between them.
+    func record(callSite: String, state: ComposerCollapse.State, isWorking: Bool, decided: Bool) {
         guard Self.isOn else { return }
         let raw = state.rawDistance ?? -9999
         let line = String(
             format: "%@ site=%@ was=%@ eff=%.4f delta=%.4f later=%@ elapsed=%@ "
                 + "phone=%@ settled=%@ empty=%@ fills=%@ kb=%@ card=%@ listen=%@ dict=%@ glide=%@ user=%@ "
-                + "raw=%.4f inset=%.4f cont=%.4f -> %@",
+                + "raw=%.4f inset=%.4f cont=%.4f working=%@ -> %@",
             Date.now.formatted(.iso8601), callSite, state.isCollapsed ? "collapsed" : "expanded",
             state.effectiveDistance, state.collapseDelta,
             state.hasLaterRows ? "yes" : "no", state.scrollElapsedMs.map(String.init) ?? "nil",
@@ -52,6 +53,7 @@ nonisolated final class CollapseProbe: @unchecked Sendable {
             state.isListening ? "1" : "0", state.isDictatingOrRecording ? "1" : "0",
             state.isLandingOrGliding ? "1" : "0", state.userExpanded ? "1" : "0",
             raw, state.inset, state.container,
+            isWorking ? "1" : "0",
             decided ? "COLLAPSE" : "expand"
         )
         writing.async {
