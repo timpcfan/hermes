@@ -14,7 +14,6 @@ struct ProfileRailView: View {
 
     @AppStorage(PreferenceKey.railShowsNames) private var railShowsNames = true
     @AppStorage(PreferenceKey.showsBotMainChat) private var showsBotMainChat = true
-    @State private var dragTarget: String?
 
     private var isCompact: Bool {
         if let compactOverride { return compactOverride }
@@ -28,7 +27,7 @@ struct ProfileRailView: View {
     private var railWidth: CGFloat {
         if isCompact { return 54 }
         #if os(macOS)
-        return 78
+        return 82
         #else
         return 68
         #endif
@@ -39,39 +38,22 @@ struct ProfileRailView: View {
         let selected = workspace.selectedProfile
         VStack(spacing: 0) {
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 6) {
+                VStack(spacing: isCompact ? 8 : 6) {
                     ForEach(Array(profiles.enumerated()), id: \.element) { index, profile in
-                        ProfileRailItem(
+                        ProfileRailRow(
                             profile: profile,
                             index: index,
                             isSelected: profile == selected,
                             isCompact: isCompact,
-                            isDropTargeted: dragTarget == profile,
                             showsBotMainChat: showsBotMainChat,
                             allowsToggleNames: compactOverride == nil,
                             railShowsNames: $railShowsNames,
                             workspace: workspace
                         )
-                        .draggable(profile)
-                        .dropDestination(for: String.self) { items, _ in
-                            dragTarget = nil
-                            guard let dropped = items.first, dropped != profile else { return false }
-                            withAnimation(Theme.snappy) {
-                                workspace.moveProfile(dropped, to: profile)
-                            }
-                            return true
-                        } isTargeted: { targeted in
-                            if targeted {
-                                dragTarget = profile
-                            } else if dragTarget == profile {
-                                dragTarget = nil
-                            }
-                        }
                     }
                 }
                 .padding(.top, max(6, topSafePadding))
                 .padding(.bottom, 8)
-                .padding(.horizontal, 4)
             }
 
             if let roster = workspace.roster {
@@ -105,6 +87,61 @@ struct ProfileRailView: View {
     }
 }
 
+/// Full-width rail row that hosts the leading selection bar outside `.draggable(profile)` so the
+/// bar is never clipped by the drag wrapper or dragged away with the avatar, and isolates drop
+/// targeting state to the single hovered row.
+private struct ProfileRailRow: View {
+    let profile: String
+    let index: Int
+    let isSelected: Bool
+    let isCompact: Bool
+    let showsBotMainChat: Bool
+    let allowsToggleNames: Bool
+    @Binding var railShowsNames: Bool
+    let workspace: BotWorkspace
+
+    @State private var isDropTargeted = false
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            if isSelected {
+                Capsule()
+                    .fill(Theme.link)
+                    .frame(width: 3, height: 22)
+                    .padding(.leading, 2)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+
+            ProfileRailItem(
+                profile: profile,
+                index: index,
+                isSelected: isSelected,
+                isCompact: isCompact,
+                isDropTargeted: isDropTargeted,
+                showsBotMainChat: showsBotMainChat,
+                allowsToggleNames: allowsToggleNames,
+                railShowsNames: $railShowsNames,
+                workspace: workspace
+            )
+            .draggable(profile)
+            .dropDestination(for: String.self) { items, _ in
+                isDropTargeted = false
+                guard let dropped = items.first, dropped != profile else { return false }
+                withAnimation(Theme.snappy) {
+                    workspace.moveProfile(dropped, to: profile)
+                }
+                return true
+            } isTargeted: { targeted in
+                isDropTargeted = targeted
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .frame(maxWidth: .infinity)
+        .onDisappear { isDropTargeted = false }
+    }
+}
+
 private struct ProfileRailItem: View {
     let profile: String
     let index: Int
@@ -116,6 +153,7 @@ private struct ProfileRailItem: View {
     @Binding var railShowsNames: Bool
     let workspace: BotWorkspace
 
+    @Environment(\.appearsActive) private var appearsActive
     @State private var isHovered = false
 
     private var shortcutLabel: String? {
@@ -127,21 +165,30 @@ private struct ProfileRailItem: View {
         return workspace.profileAvatarState(for: profile)
     }
 
-    private var itemWidth: CGFloat {
-        if isCompact { return 42 }
+    private var avatarSize: CGFloat {
+        if isCompact { return 34 }
         #if os(macOS)
-        return 60
+        return 36
         #else
-        return 56
+        return 35
         #endif
     }
 
-    private var selectionBarOffset: CGFloat {
-        if isCompact { return -5 }
+    private var itemWidth: CGFloat {
+        if isCompact { return 44 }
         #if os(macOS)
-        return -7.5
+        return 64
         #else
-        return -5
+        return 58
+        #endif
+    }
+
+    private var itemMinHeight: CGFloat {
+        if isCompact { return 44 }
+        #if os(macOS)
+        return 58
+        #else
+        return 56
         #endif
     }
 
@@ -155,7 +202,7 @@ private struct ProfileRailItem: View {
                     profile: profile,
                     workspace: workspace,
                     state: state,
-                    size: 32,
+                    size: avatarSize,
                     dotsStyle: .rail
                 )
                 if !isCompact {
@@ -164,13 +211,13 @@ private struct ProfileRailItem: View {
                         .foregroundStyle(isSelected ? Theme.primaryText : Theme.secondaryText)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                        .frame(maxWidth: 56)
+                        .frame(maxWidth: itemWidth - 4)
                         .opacity(state.isOffline ? 0.6 : 1)
                 }
             }
             .frame(width: itemWidth)
-            .frame(minHeight: isCompact ? 42 : 54)
-            .padding(.top, isCompact ? 0 : 7)
+            .frame(minHeight: itemMinHeight)
+            .padding(.top, isCompact ? 0 : 8)
             .padding(.bottom, isCompact ? 0 : 5)
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -182,18 +229,15 @@ private struct ProfileRailItem: View {
                         .strokeBorder(Theme.link, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
                 }
             }
-            .overlay(alignment: .leading) {
-                if isSelected {
-                    Capsule()
-                        .fill(Theme.link)
-                        .frame(width: 3, height: 22)
-                        .offset(x: selectionBarOffset)
-                }
-            }
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
+        .animation(.easeOut(duration: 0.12), value: isHovered)
+        .onHover { isHovered = $0 && appearsActive }
+        .onChange(of: appearsActive) { _, active in
+            if !active { isHovered = false }
+        }
+        .onDisappear { isHovered = false }
         .help(helpText)
         .contextMenu { contextMenuContent }
         .accessibilityElement(children: .ignore)
@@ -259,6 +303,7 @@ private struct RailNewBotButton: View {
     let isEnabled: Bool
     let action: () -> Void
 
+    @Environment(\.appearsActive) private var appearsActive
     @State private var isHovered = false
 
     var body: some View {
@@ -276,7 +321,12 @@ private struct RailNewBotButton: View {
         .buttonStyle(.plain)
         .disabled(!isEnabled)
         .opacity(isEnabled ? 1 : 0.4)
-        .onHover { isHovered = $0 }
+        .animation(.easeOut(duration: 0.12), value: isHovered)
+        .onHover { isHovered = $0 && appearsActive }
+        .onChange(of: appearsActive) { _, active in
+            if !active { isHovered = false }
+        }
+        .onDisappear { isHovered = false }
         .help("New Bot (⇧⌘N)")
         .accessibilityLabel("New Bot")
         .accessibilityIdentifier("rail.newBot")

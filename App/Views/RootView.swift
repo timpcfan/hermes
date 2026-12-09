@@ -929,6 +929,15 @@ struct MainView: View {
             HStack(spacing: 0) {
                 #if os(macOS)
                 ProfileRailView(workspace: workspace, topSafePadding: 46)
+                    // In compact 54 pt mode, unify the top 44 pt chrome strip with `Theme.sidebar`
+                    // so neither the hairline nor a rail/sidebar tint seam crosses the traffic lights.
+                    .overlay(alignment: .top) {
+                        if !railShowsNames {
+                            Theme.sidebar
+                                .frame(height: 44)
+                                .allowsHitTesting(false)
+                        }
+                    }
                     .ignoresSafeArea(.container, edges: .top)
                 Rectangle()
                     .fill(Theme.hairline)
@@ -952,7 +961,11 @@ struct MainView: View {
             // counts its wrapping text at its narrowest, taller than the window, and the whole
             // window was laid out that tall, its top under the title bar and its bottom cut off.
             .frame(minHeight: 0, maxHeight: .infinity)
-            .navigationSplitViewColumnWidth(min: 305, ideal: 358, max: 460)
+            .navigationSplitViewColumnWidth(
+                min: railShowsNames ? 320 : 296,
+                ideal: railShowsNames ? 362 : 334,
+                max: 464
+            )
             #else
             .navigationSplitViewColumnWidth(min: 295, ideal: 348, max: 450)
             #endif
@@ -1088,18 +1101,17 @@ private struct NarrowWindow: ViewModifier {
             .environment(\.panelOverChat, over)
             .toolbar(removing: over ? .title : nil)
             .toolbar {
-                if !layout.showsSidebar {
-                    ToolbarItem(placement: .navigation) {
-                        Button {
-                            router?.toggleSidebar()
-                        } label: {
-                            Image(systemName: "sidebar.left")
-                        }
-                        .accessibilityLabel("Show Sidebar")
-                        .help("Show Sidebar (⌃⌘S)")
-                        .accessibilityFocused($voiceOverOnButton)
+                ToolbarItem(placement: .navigation) {
+                    Button {
+                        router?.toggleSidebar()
+                    } label: {
+                        Image(systemName: "sidebar.left")
                     }
+                    .accessibilityLabel("Show Sidebar")
+                    .help("Show Sidebar (⌃⌘S)")
+                    .accessibilityFocused($voiceOverOnButton)
                 }
+                .hidden(layout.showsSidebar)
             }
             .overlay {
                 if over, let router {
