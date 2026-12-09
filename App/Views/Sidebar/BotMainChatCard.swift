@@ -6,7 +6,7 @@ import SwiftUI
 /// and intentionally does not offer Settle.
 struct BotMainChatCard: View {
     enum Style {
-        /// Mac / iPad sidebar card (`Theme.canvas` fill, `r=11`, 34 pt avatar).
+        /// Mac / iPad sidebar card (`Theme.canvas` fill, `r=10`, 34 pt avatar).
         case sidebar
         /// iPhone card (`Theme.surface` fill, `r=14`, 40 pt avatar).
         case ios
@@ -20,7 +20,7 @@ struct BotMainChatCard: View {
 
         var cornerRadius: CGFloat {
             switch self {
-            case .sidebar: 11
+            case .sidebar: 10
             case .ios: 14
             }
         }
@@ -68,8 +68,8 @@ struct BotMainChatCard: View {
                     dots: false
                 )
 
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(bot.title)
                             .font(titleFont)
                             .foregroundStyle(Theme.primaryText)
@@ -80,42 +80,44 @@ struct BotMainChatCard: View {
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1)
                             .background(Theme.controlFill, in: Capsule())
-                    }
-                    previewView(line: line, draft: draft, lastLine: lastLine, bright: badge.isUnread)
-                        .lineLimit(1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                VStack(alignment: .trailing, spacing: 3) {
-                    if let date {
-                        if style == .ios {
-                            InboxTimeText(date: date, emphasized: badge.isUnread || (line?.isLive ?? false))
-                        } else {
-                            ChatRowAgoText(date: date)
-                                .font(.system(size: 11))
+                        Spacer(minLength: 4)
+                        if let date {
+                            if style == .ios {
+                                InboxTimeText(date: date, emphasized: badge.isUnread || (line?.isLive ?? false))
+                            } else {
+                                ChatRowAgoText(date: date)
+                                    .font(.system(size: 11))
+                            }
                         }
                     }
-                    if line?.needsYou == true {
-                        Text(verbatim: "!")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 17, height: 17)
-                            .background(Theme.warning, in: Circle())
-                    } else if let unreadLabel = unreadText(for: badge) {
-                        Text(unreadLabel)
-                            .font(.system(size: 10, weight: .bold))
-                            .monospacedDigit()
-                            .foregroundStyle(muted ? Theme.secondaryText : .white)
+
+                    HStack(spacing: 6) {
+                        previewView(line: line, draft: draft, lastLine: lastLine, bright: badge.isUnread)
                             .lineLimit(1)
-                            .fixedSize()
-                            .padding(.horizontal, 5)
-                            .frame(minWidth: 17, minHeight: 17)
-                            .background(muted ? Theme.surfaceRaised : Theme.success, in: Capsule())
+                        if line?.needsYou == true {
+                            Spacer(minLength: 4)
+                            Text(verbatim: "!")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 17, height: 17)
+                                .background(Theme.warning, in: Circle())
+                        } else if let unreadLabel = unreadText(for: badge) {
+                            Spacer(minLength: 4)
+                            Text(unreadLabel)
+                                .font(.system(size: 10, weight: .bold))
+                                .monospacedDigit()
+                                .foregroundStyle(muted ? Theme.secondaryText : .white)
+                                .lineLimit(1)
+                                .fixedSize()
+                                .padding(.horizontal, 5)
+                                .frame(minWidth: 17, minHeight: 17)
+                                .background(muted ? Theme.surfaceRaised : Theme.success, in: Capsule())
+                        }
                     }
                 }
-                .fixedSize()
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, style == .sidebar ? 10 : 12)
+            .padding(.horizontal, style == .sidebar ? 8 : 12)
             .padding(.vertical, style == .sidebar ? 9 : 11)
             .background(
                 RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous)
@@ -123,7 +125,12 @@ struct BotMainChatCard: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous)
-                    .strokeBorder(cardBorder(isSelected: isSelected), lineWidth: 1)
+                    .strokeBorder(cardBorder(isSelected: isSelected), lineWidth: isSelected ? 1 : 0.5)
+            )
+            .shadow(
+                color: style == .sidebar ? Color.black.opacity(0.04) : .clear,
+                radius: style == .sidebar ? 2 : 0,
+                y: style == .sidebar ? 1 : 0
             )
             .contentShape(RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous))
         }
@@ -160,12 +167,14 @@ struct BotMainChatCard: View {
     }
 
     private func cardFill(isSelected: Bool) -> Color {
-        if isSelected { return Theme.infoTint }
+        if isSelected {
+            return style == .sidebar ? Theme.botCardSelectedFill : Theme.surfaceRaised
+        }
         return style == .sidebar ? Theme.canvas : Theme.surface
     }
 
     private func cardBorder(isSelected: Bool) -> Color {
-        if isSelected { return Theme.link.opacity(0.34) }
+        if isSelected { return Theme.ink.opacity(0.18) }
         return isHovered ? Theme.separator.opacity(0.45) : Theme.hairline
     }
 

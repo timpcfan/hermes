@@ -24,10 +24,17 @@ struct SidebarChatRow: View {
     var trailingText: String?
 
     @Environment(\.sidebarRowHovered) private var rowHovered
+    @Environment(\.sidebarRowSelected) private var rowSelected
 
     var body: some View {
         let row = ChatRowReading(session: session, workspace: workspace)
-        VStack(alignment: .leading, spacing: 4) {
+        let showsHoverButton = rowHovered && hoverAction != nil
+        let sourceGroup = InboxSourceGroup(source: session.source)
+        let showsSource = sourceGroup != .thisApp
+        let sourceWord = SidebarChatRow.sourceText(session)
+        let hasMetaLine = showsSource || row.modelLine != nil || row.liveWork != nil
+
+        VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 if session.pinned {
                     Image(systemName: "pin.fill")
@@ -37,54 +44,66 @@ struct SidebarChatRow: View {
                 }
                 title(row)
                 Spacer(minLength: 6)
-                // Under the pointer the state gives way to the row's action (`docs/inbox.md` §2):
-                // the same corner, one click to settle or un-settle the chat.
-                if rowHovered, let hoverAction {
-                    ChatRowHoverButton(action: hoverAction)
-                        .transition(.opacity)
-                } else if let trailingText {
-                    Text(trailingText)
-                        .font(SidebarMetrics.chatDetailFont.weight(.medium))
-                        .foregroundStyle(Theme.secondaryText)
-                        .lineLimit(1)
-                        .transition(.opacity)
-                } else {
-                    ChatRowStatusBadge(state: row.state, startedAt: row.startedAt,
-                                       font: SidebarMetrics.chatDetailFont.weight(.semibold),
-                                       showsWorkingWord: false)
-                        .transition(.opacity)
+                // Always keep the regular status/timestamp in layout so hovering never narrows the
+                // title or reflows a 1-line title into 2 lines.
+                trailingStatus(row)
+                    .opacity(showsHoverButton ? 0 : 1)
+            }
+            .overlay(alignment: .topTrailing) {
+                if showsHoverButton, let hoverAction {
+                    let fadeColor = rowSelected ? Theme.rowSelectedOpaque : Theme.rowHoverOpaque
+                    HStack(spacing: 0) {
+                        LinearGradient(
+                            colors: [.clear, fadeColor],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                        .frame(width: 18)
+                        .allowsHitTesting(false)
+                        ChatRowHoverButton(action: hoverAction)
+                            .background(fadeColor)
+                    }
+                    .offset(y: -2)
+                    .transition(.opacity)
                 }
             }
-            .animation(.easeOut(duration: 0.12), value: rowHovered)
-            HStack(spacing: 4) {
-                Image(systemName: InboxSourceGroup(source: session.source).symbol)
-                    .font(.system(size: SidebarMetrics.chatGlyphSize))
-                    .foregroundStyle(Theme.tertiaryText)
-                    .accessibilityHidden(true)
-                Text(SidebarChatRow.sourceText(session))
-                    .font(SidebarMetrics.chatMetaFont)
-                    .foregroundStyle(Theme.tertiaryText)
-                    // A source word is short ("app", "terminal"): it never gives up letters, the
-                    // long model name beside it truncates first (`docs/inbox.md` §2).
-                    .fixedSize(horizontal: true, vertical: false)
-                // The model and any live-work counts close the line, flush right (`docs/inbox.md`
-                // §2). In a narrow sidebar a long model id truncates first while the live-work
-                // chip keeps its full width.
-                if row.modelLine != nil || row.liveWork != nil {
-                    Spacer(minLength: 8)
-                }
-                if let modelLine = row.modelLine {
-                    Text(modelLine)
-                        .font(SidebarMetrics.chatMetaFont)
-                        .foregroundStyle(Theme.tertiaryText)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .accessibilityHidden(true)
-                }
-                if let liveWork = row.liveWork {
-                    LiveWorkChip(counts: liveWork, font: SidebarMetrics.chatMetaFont)
-                        .layoutPriority(1)
-                        .padding(.leading, row.modelLine != nil ? 2 : 0)
+            .animation(.easeOut(duration: 0.12), value: showsHoverButton)
+
+            if hasMetaLine {
+                HStack(spacing: 4) {
+                    if showsSource {
+                        Image(systemName: sourceGroup.symbol)
+                            .font(.system(size: SidebarMetrics.chatGlyphSize))
+                            .foregroundStyle(Theme.mutedMetaText)
+                            .accessibilityHidden(true)
+                        if !sourceWord.isEmpty {
+                            Text(sourceWord)
+                                .font(SidebarMetrics.chatMetaFont)
+                                .foregroundStyle(Theme.mutedMetaText)
+                                // A source word is short ("terminal", "telegram"): it never gives
+                                // up letters, the long model name beside it truncates first.
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        if row.modelLine != nil || row.liveWork != nil {
+                            Spacer(minLength: 8)
+                        }
+                    }
+                    if let modelLine = row.modelLine {
+                        Text(modelLine)
+                            .font(SidebarMetrics.chatMetaFont)
+                            .foregroundStyle(Theme.mutedMetaText)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .accessibilityHidden(true)
+                    }
+                    if !showsSource, row.modelLine != nil, row.liveWork != nil {
+                        Spacer(minLength: 8)
+                    }
+                    if let liveWork = row.liveWork {
+                        LiveWorkChip(counts: liveWork, font: SidebarMetrics.chatMetaFont)
+                            .layoutPriority(1)
+                            .padding(.leading, showsSource && row.modelLine != nil ? 2 : 0)
+                    }
                 }
             }
             if case .failed(let reason) = row.state {
@@ -95,9 +114,27 @@ struct SidebarChatRow: View {
                     .padding(.top, 1)
             }
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, 8.5)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(trailingText.map { "\(row.spoken), \($0)" } ?? row.spoken)
+    }
+
+    @ViewBuilder
+    private func trailingStatus(_ row: ChatRowReading) -> some View {
+        if let trailingText {
+            Text(trailingText)
+                .font(SidebarMetrics.chatDetailFont.weight(.medium))
+                .foregroundStyle(Theme.mutedMetaText)
+                .lineLimit(1)
+        } else {
+            ChatRowStatusBadge(
+                state: row.state,
+                startedAt: row.startedAt,
+                font: SidebarMetrics.chatDetailFont.weight(.semibold),
+                symbolSize: 12,
+                showsWorkingWord: false
+            )
+        }
     }
 
     /// Line two's left side: where the chat came from — "app", "terminal", "telegram".
@@ -124,7 +161,7 @@ struct ChatRowHoverAction {
     let action: () -> Void
 
     static func settle(_ action: @escaping () -> Void) -> ChatRowHoverAction {
-        ChatRowHoverAction(title: "Settle", symbol: "checkmark.circle", action: action)
+        ChatRowHoverAction(title: "Settle", symbol: "tray.and.arrow.down", action: action)
     }
 
     static func unsettle(_ action: @escaping () -> Void) -> ChatRowHoverAction {
@@ -136,9 +173,9 @@ struct ChatRowHoverAction {
     }
 }
 
-/// The affordance a chat row shows under the pointer, where its state was (`docs/inbox.md` §2):
-/// a glyph and the word, one click. It reads as quiet as the state it replaces, and warms to
-/// primary ink under its own pointer.
+/// The affordance a chat row floats at the trailing edge of line one under the pointer
+/// (`docs/inbox.md` §2): a subtle pill over a fade mask, flush with the timestamp axis so hovering
+/// never reflows the title.
 struct ChatRowHoverButton: View {
     let action: ChatRowHoverAction
     @State private var isHovered = false
@@ -149,12 +186,21 @@ struct ChatRowHoverButton: View {
                 Image(systemName: action.symbol)
                     .font(.system(size: 12, weight: .regular))
                 Text(action.title)
-                    .font(SidebarMetrics.chatDetailFont)
+                    .font(SidebarMetrics.chatDetailFont.weight(.medium))
             }
             .foregroundStyle(isHovered ? Theme.primaryText : Theme.secondaryText)
-            .padding(.horizontal, 4)
-            .padding(.vertical, 2)
-            .contentShape(Rectangle())
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2.5)
+            .background(
+                Capsule()
+                    .fill(isHovered ? Theme.canvas : Theme.hoverPillFill)
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(isHovered ? Theme.separator.opacity(0.45) : Theme.hairline, lineWidth: 0.5)
+            )
+            .shadow(color: Color.black.opacity(0.06), radius: 2, y: 1)
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }

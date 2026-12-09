@@ -256,6 +256,16 @@ struct HermesCommands: Commands {
         }
         .keyboardShortcut("2", modifiers: [.command, .shift])
         .disabled(workspace == nil)
+        Button(statsString("Stats")) {
+            if let router {
+                #if os(macOS)
+                router.showsSearchPalette = false
+                #endif
+                router.sheet = .monitoring
+            }
+        }
+        .keyboardShortcut("3", modifiers: [.command, .shift])
+        .disabled(workspace == nil || router == nil)
         Divider()
     }
 

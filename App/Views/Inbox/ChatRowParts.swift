@@ -188,6 +188,8 @@ struct ChatRowStatusBadge: View {
     let startedAt: Date?
     /// The iPhone's `.footnote`; the sidebar's smaller type passes its own.
     var font = Font.footnote.weight(.semibold)
+    /// Glyph size for status symbols (`Done`, `Needs you`, `Failed`).
+    var symbolSize: CGFloat = 13.5
     /// The Mac's sidebar writes the word "Working" beside the ring; the iPhone and iPad show the
     /// ring and the running time alone (`docs/inbox.md` §2, §10).
     var showsWorkingWord = false
@@ -221,7 +223,7 @@ struct ChatRowStatusBadge: View {
     private func label(symbol: String, text: String, color: Color) -> some View {
         label(text: text, color: color) {
             Image(systemName: symbol)
-                .font(.system(size: 14, weight: .regular))
+                .font(.system(size: symbolSize, weight: .regular))
         }
     }
 
@@ -267,7 +269,7 @@ struct ChatRowAgoText: View {
             Text(ChatRowAgo.text(context.date.timeIntervalSince(date)))
                 .fontWeight(.regular)
                 .monospacedDigit()
-                .foregroundStyle(Theme.tertiaryText)
+                .foregroundStyle(Theme.mutedMetaText)
         }
     }
 

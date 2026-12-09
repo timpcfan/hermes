@@ -28,9 +28,11 @@ struct MacSearchField: NSViewRepresentable {
     var focusesOnAppear = false
     /// Answers whether the owner took the key. Esc the owner leaves clears the field.
     var onKey: (Key) -> Bool = { _ in false }
+    /// Fires when the field gains or loses keyboard focus.
+    var onFocusChange: (Bool) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(text: $text, focusRequest: focusRequest, onKey: onKey)
+        Coordinator(text: $text, focusRequest: focusRequest, onKey: onKey, onFocusChange: onFocusChange)
     }
 
     func makeNSView(context: Context) -> Field {
@@ -51,6 +53,7 @@ struct MacSearchField: NSViewRepresentable {
         let coordinator = context.coordinator
         field.onSet = { [weak coordinator] value in coordinator?.take(value) }
         field.onKey = { [weak coordinator] key in coordinator?.onKey(key) ?? false }
+        field.onFocusChange = { [weak coordinator] focused in coordinator?.setFocused(focused) }
         return field
     }
 
@@ -58,6 +61,7 @@ struct MacSearchField: NSViewRepresentable {
         let coordinator = context.coordinator
         coordinator.text = $text
         coordinator.onKey = onKey
+        coordinator.onFocusChange = onFocusChange
         if field.stringValue != text {
             field.stringValue = text
         }
@@ -82,10 +86,24 @@ struct MacSearchField: NSViewRepresentable {
 
         var focusesOnAppear = false
         var onKey: ((Key) -> Bool)?
+        var onFocusChange: ((Bool) -> Void)?
 
         var onSet: ((String) -> Void)? {
             get { (cell as? Cell)?.onSet }
             set { (cell as? Cell)?.onSet = newValue }
+        }
+
+        override func becomeFirstResponder() -> Bool {
+            let became = super.becomeFirstResponder()
+            if became {
+                onFocusChange?(true)
+            }
+            return became
+        }
+
+        override func textDidEndEditing(_ notification: Notification) {
+            super.textDidEndEditing(notification)
+            onFocusChange?(false)
         }
 
         override func viewDidMoveToWindow() {
@@ -149,17 +167,42 @@ struct MacSearchField: NSViewRepresentable {
         var text: Binding<String>
         var focusRequest: Int
         var onKey: (Key) -> Bool
+        var onFocusChange: (Bool) -> Void
+        private var isFocused = false
 
-        init(text: Binding<String>, focusRequest: Int, onKey: @escaping (Key) -> Bool) {
+        init(
+            text: Binding<String>,
+            focusRequest: Int,
+            onKey: @escaping (Key) -> Bool,
+            onFocusChange: @escaping (Bool) -> Void
+        ) {
             self.text = text
             self.focusRequest = focusRequest
             self.onKey = onKey
+            self.onFocusChange = onFocusChange
+        }
+
+        func setFocused(_ focused: Bool) {
+            guard isFocused != focused else { return }
+            isFocused = focused
+            let handler = onFocusChange
+            Task { @MainActor in
+                handler(focused)
+            }
         }
 
         func take(_ value: String) {
             if text.wrappedValue != value {
                 text.wrappedValue = value
             }
+        }
+
+        func controlTextDidBeginEditing(_ notification: Notification) {
+            setFocused(true)
+        }
+
+        func controlTextDidEndEditing(_ notification: Notification) {
+            setFocused(false)
         }
 
         func controlTextDidChange(_ notification: Notification) {

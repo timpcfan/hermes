@@ -120,13 +120,12 @@ private struct IOSProfilePill: View {
 
     var body: some View {
         Button(action: onSelect) {
-            VStack(spacing: 1) {
+            VStack(spacing: 5) {
                 ProfileAvatarView(
                     profile: profile,
                     workspace: workspace,
                     state: state,
                     size: 40,
-                    cutoutColor: Theme.canvas,
                     dotsStyle: .strip,
                     showsSelectionRing: isSelected
                 )

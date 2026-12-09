@@ -33,6 +33,7 @@ struct ChatScreen: View {
     @State private var barHeight: CGFloat = 0
     #if os(macOS)
     @State private var titleBarHeight: CGFloat = 52
+    @State private var isScrolledUnderTitleBar = false
     #endif
     @State private var composerHeight: CGFloat = 0
     @State private var chipsHeight: CGFloat = 0
@@ -185,11 +186,9 @@ struct ChatScreen: View {
             content
                 .id(ObjectIdentifier(conversation))
             #if os(macOS)
-            // The Mac's title bar is a bar of its own, as the iPhone's is: messages scrolled up
-            // under it are blurred out and the title stays clear (`docs/chat.md` §4). The system's
-            // scroll edge effect doesn't reach this window's chat, so it's drawn here: above the
-            // messages, below the banners and the find bar.
-            MacTitleBarBacking(height: titleBarHeight)
+            // The Mac's title bar is a solid 52 pt canvas bar aligned with the sidebar's top title
+            // row, with a hairline that fades in once content scrolls beneath it (`docs/chat.md` §4).
+            MacTitleBarBacking(height: titleBarHeight, showsDivider: isScrolledUnderTitleBar)
                 .frame(maxHeight: .infinity, alignment: .top)
                 .ignoresSafeArea(edges: .top)
             #endif
@@ -365,6 +364,9 @@ struct ChatScreen: View {
             isComposerCollapsed = false
             userExpandedComposer = false
             collapsedUnreadCount = 0
+            #if os(macOS)
+            isScrolledUnderTitleBar = false
+            #endif
         }
         .onChange(of: showsCollapsedBar) { _, collapsed in
             if !collapsed, isComposerCollapsed { isComposerCollapsed = false }
@@ -655,7 +657,11 @@ struct ChatScreen: View {
                         collapsedJumpTrigger: collapsedJumpTrigger
                     )
                     #else
-                    TranscriptView(conversation: conversation, workspace: workspace)
+                    TranscriptView(
+                        conversation: conversation,
+                        workspace: workspace,
+                        onTopScrolledChange: { isScrolledUnderTitleBar = $0 }
+                    )
                     #endif
                 }
                 // Voice messages and the Bot's audio play from the chat's gateway; replies are
@@ -955,38 +961,31 @@ struct ChatScreen: View {
 }
 
 #if os(macOS)
-/// The Mac's title bar over the chat: the canvas over a blur, solid behind the title and fading
-/// out just below the bar, so a message scrolled up under it is softened out of the way instead of
-/// crossing the title (`docs/chat.md` §4). Nothing in it takes a click.
+/// The Mac's title bar over the chat: a fully opaque 52 pt canvas bar so content below it stays
+/// crisp with no grey fade band, plus a subtle 0.5 pt hairline that appears once content scrolls
+/// underneath (`docs/chat.md` §4). Nothing in it takes a click.
 private struct MacTitleBarBacking: View {
     let height: CGFloat
+    var showsDivider = false
 
-    /// How far below the bar the backing fades out.
-    static let fade: CGFloat = 14
     /// The unified toolbar's height. The measured inset can read 0 or 2 for a while (a window
     /// opening or coming back, the title bar hidden in full screen until the pointer reaches it),
     /// and the bar followed it down to nothing: the messages ran across the title again.
     static let toolbarHeight: CGFloat = 52
 
     var body: some View {
-        let total = max(height, Self.toolbarHeight) + Self.fade
-        let solid = (total - Self.fade) / total
-        let mask = LinearGradient(
-            stops: [
-                .init(color: .black, location: 0),
-                .init(color: .black, location: solid),
-                .init(color: .clear, location: 1),
-            ],
-            startPoint: .top, endPoint: .bottom
-        )
-        ZStack {
-            Rectangle().fill(.regularMaterial)
-            Theme.canvas.opacity(0.94)
-        }
-        .mask(mask)
-        .frame(height: total)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+        let total = max(height, Self.toolbarHeight)
+        Theme.canvas
+            .frame(height: total)
+            .overlay(alignment: .bottom) {
+                Rectangle()
+                    .fill(Theme.hairline)
+                    .frame(height: 0.5)
+                    .opacity(showsDivider ? 1 : 0)
+                    .animation(.easeOut(duration: 0.16), value: showsDivider)
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 #endif

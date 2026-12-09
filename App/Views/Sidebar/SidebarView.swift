@@ -235,7 +235,7 @@ struct SidebarView: View {
                 topTitleRow
             }
             SearchField(text: $workspace.searchText, prompt: searchPrompt, focusRequest: router?.sidebarSearchFocus ?? 0)
-                .padding(.horizontal, 12)
+                .padding(.horizontal, SidebarMetrics.listInset)
                 .padding(.top, showsTopTitleRow ? 0 : 4)
                 .padding(.bottom, 10)
         }
@@ -255,7 +255,7 @@ struct SidebarView: View {
                     .foregroundStyle(Theme.primaryText)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                StatusDot(color: status.color, size: 7)
+                StatusDot(color: status.color, size: 6)
             }
             .help(Text(verbatim: "\(workspace.bot.name) · \(status.line)"))
             .accessibilityElement(children: .ignore)
@@ -273,14 +273,17 @@ struct SidebarView: View {
             }
             #endif
         }
-        .frame(height: 44)
         #if os(macOS)
-        // Leave extra leading space when the compact 54 pt rail sits beside macOS traffic lights.
-        .padding(.leading, (!windowIsNarrow && !railShowsNames) ? 24 : 14)
+        .frame(height: 52)
+        // Leave extra leading space when the compact 54 pt rail sits beside macOS traffic lights;
+        // at 78 pt the traffic lights live inside the rail so the title aligns on the 18 pt grid.
+        .padding(.leading, (!windowIsNarrow && !railShowsNames) ? 26 : 18)
+        .padding(.trailing, 10)
         #else
-        .padding(.leading, 14)
+        .frame(height: 44)
+        .padding(.leading, 18)
+        .padding(.trailing, 10)
         #endif
-        .padding(.trailing, 12)
     }
 
     // MARK: Navigation rows
@@ -293,7 +296,7 @@ struct SidebarView: View {
             DestinationRow(workspace: workspace, title: "Skills", symbol: "book.closed", item: .skills, shortcut: "⇧⌘2")
             // Stats is the app-wide monitor link, not a gateway page: it opens over the window and
             // leaves the sidebar's selection where it was.
-            SidebarNavRow(localizedTitle: statsString("Stats"), symbol: "chart.bar.xaxis") {
+            SidebarNavRow(localizedTitle: statsString("Stats"), symbol: "chart.bar") {
                 router?.sheet = .monitoring
             }
         }
@@ -343,7 +346,7 @@ struct SidebarView: View {
             BotMainChatCard(bot: botCard.bot, roster: botCard.roster, workspace: workspace, style: .sidebar) {
                 actionError = $0
             }
-            .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 8, trailing: 8))
+            .listRowInsets(EdgeInsets(top: 2, leading: SidebarMetrics.listInset, bottom: 10, trailing: SidebarMetrics.listInset))
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
             #if os(macOS)
@@ -706,7 +709,7 @@ struct SidebarView: View {
             }
             // Settle first: a full swipe settles (`docs/inbox.md` §5).
             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                Button("Settle", systemImage: "checkmark.circle") { archive(session) }
+                Button("Settle", systemImage: "tray.and.arrow.down") { archive(session) }
                     .tint(Theme.swipeAction)
                 Button(muted ? "Unmute" : "Mute", systemImage: muted ? "bell" : "bell.slash") { toggleMute(key, muted: muted) }
                     .tint(Theme.swipeActionQuiet)
@@ -786,7 +789,7 @@ struct SidebarView: View {
         }
         .disabled(!workspace.snoozed.canWrite(session))
         // Every platform: the menu is how a Mac and iPad settle (with ⇧⌘S for the open chat).
-        Button("Settle", systemImage: "checkmark.circle") {
+        Button("Settle", systemImage: "tray.and.arrow.down") {
             archive(session)
         }
         Button("Delete…", systemImage: "trash", role: .destructive) {
@@ -926,7 +929,7 @@ private struct SidebarCollapseButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: "sidebar.left")
-                .font(.system(size: 13.5, weight: .medium))
+                .font(.system(size: 14, weight: .regular))
                 .foregroundStyle(isHovered ? Theme.primaryText : Theme.secondaryText)
                 .frame(width: 28, height: 28)
                 .background(
@@ -1390,21 +1393,23 @@ struct ConnectionStatus {
     }
 }
 
-/// The search field at the top of the sidebar (iPad, Mac): harmonized soft rounded rectangle
-/// (32 pt / r=9 on Mac, 36 pt / r=10 on iPad) with soft blue focus border.
+/// The search field at the top of the sidebar (iPad, Mac): slim paper-lifted rounded rectangle
+/// (28 pt / r=8 on Mac, 36 pt / r=10 on iPad) with crisp blue focus border.
 struct SearchField: View {
     @Binding var text: String
     var prompt = String(localized: "Search chats")
     /// Bumped to put the field in focus (⌥⌘F, Show All Results).
     var focusRequest = 0
 
-    #if !os(macOS)
+    #if os(macOS)
+    @State private var macFocused = false
+    #else
     @FocusState private var focused: Bool
     #endif
 
     private var isEmphasized: Bool {
         #if os(macOS)
-        !text.isEmpty
+        macFocused || !text.isEmpty
         #else
         focused || !text.isEmpty
         #endif
@@ -1412,19 +1417,25 @@ struct SearchField: View {
 
     private var cornerRadius: CGFloat {
         #if os(macOS)
-        9
+        8
         #else
         10
         #endif
     }
 
     var body: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Theme.tertiaryText)
+                .font(.system(size: 12, weight: .regular))
+                .foregroundStyle(isEmphasized ? Theme.secondaryText : Theme.mutedMetaText)
             #if os(macOS)
-            MacSearchField(text: $text, prompt: prompt, font: .systemFont(ofSize: 12.5), focusRequest: focusRequest)
+            MacSearchField(
+                text: $text,
+                prompt: prompt,
+                font: .systemFont(ofSize: 12.5),
+                focusRequest: focusRequest,
+                onFocusChange: { macFocused = $0 }
+            )
             #else
             TextField(prompt, text: $text)
                 .textFieldStyle(.plain)
@@ -1448,24 +1459,19 @@ struct SearchField: View {
                 .accessibilityLabel("Clear search")
             } else {
                 #if os(macOS)
-                Text(verbatim: "⌘K")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(Theme.tertiaryText)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1)
-                    .background(Theme.sidebar, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .strokeBorder(Theme.hairline, lineWidth: 0.5)
-                    )
-                    .allowsHitTesting(false)
+                if !macFocused {
+                    Text(verbatim: "⌥⌘F")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(Theme.placeholderText)
+                        .allowsHitTesting(false)
+                }
                 #endif
             }
         }
         #if os(macOS)
         .font(.system(size: 12.5))
-        .padding(.horizontal, 10)
-        .frame(height: 32)
+        .padding(.horizontal, 8)
+        .frame(height: 28)
         #else
         .font(.subheadline)
         .padding(.horizontal, 10)
@@ -1473,11 +1479,15 @@ struct SearchField: View {
         #endif
         .background(
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .fill(isEmphasized ? Theme.canvas : Theme.controlFill)
+                .fill(isEmphasized ? Theme.canvas : Theme.searchFieldFill)
         )
         .overlay(
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .strokeBorder(isEmphasized ? Theme.link.opacity(0.38) : .clear, lineWidth: 1)
+                .strokeBorder(
+                    isEmphasized ? Theme.link.opacity(0.45) : Theme.hairline,
+                    lineWidth: isEmphasized ? 1 : 0.5
+                )
         )
+        .animation(.easeOut(duration: 0.12), value: isEmphasized)
     }
 }

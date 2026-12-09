@@ -93,37 +93,47 @@ struct IOSChatRow: View {
             .lineLimit(2)
     }
 
-    /// Line two: source icon and word (`app`, `terminal`, `telegram`…), then the model name and
-    /// any live-work counts flush right (`INTERFACES.md` §3.4).
+    /// Line two: external source icon and word (`terminal`, `telegram`…; omitted for the default
+    /// app/desktop source), then the model name and any live-work counts (`INTERFACES.md` §3.4).
+    @ViewBuilder
     private func subtitleLine(_ row: ChatRowReading) -> some View {
+        let sourceGroup = InboxSourceGroup(source: session.source)
+        let showsSource = sourceGroup != .thisApp
         let sourceWord = ChatRowSubtitle.platformName(session.source) ?? ""
-        return HStack(spacing: 5) {
-            pinGutter
-            Image(systemName: InboxSourceGroup(source: session.source).symbol)
-                .font(.system(size: 11.5))
-                .foregroundStyle(Theme.tertiaryText)
-                .accessibilityHidden(true)
-            if !sourceWord.isEmpty {
-                Text(sourceWord)
-                    .font(.footnote)
-                    .foregroundStyle(Theme.tertiaryText)
-                    .fixedSize(horizontal: true, vertical: false)
-            }
-            if row.modelLine != nil || row.liveWork != nil {
-                Spacer(minLength: 8)
-            }
-            if let modelLine = row.modelLine {
-                Text(modelLine)
-                    .font(.footnote)
-                    .foregroundStyle(Theme.tertiaryText)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .accessibilityHidden(true)
-            }
-            if let liveWork = row.liveWork {
-                LiveWorkChip(counts: liveWork, font: .footnote)
-                    .layoutPriority(1)
-                    .padding(.leading, row.modelLine != nil ? 2 : 0)
+        if showsSource || row.modelLine != nil || row.liveWork != nil {
+            HStack(spacing: 5) {
+                pinGutter
+                if showsSource {
+                    Image(systemName: sourceGroup.symbol)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Theme.mutedMetaText)
+                        .accessibilityHidden(true)
+                    if !sourceWord.isEmpty {
+                        Text(sourceWord)
+                            .font(.footnote)
+                            .foregroundStyle(Theme.mutedMetaText)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    if row.modelLine != nil || row.liveWork != nil {
+                        Spacer(minLength: 8)
+                    }
+                }
+                if let modelLine = row.modelLine {
+                    Text(modelLine)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.mutedMetaText)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .accessibilityHidden(true)
+                }
+                if !showsSource, row.modelLine != nil, row.liveWork != nil {
+                    Spacer(minLength: 8)
+                }
+                if let liveWork = row.liveWork {
+                    LiveWorkChip(counts: liveWork, font: .footnote)
+                        .layoutPriority(1)
+                        .padding(.leading, showsSource && row.modelLine != nil ? 2 : 0)
+                }
             }
         }
     }

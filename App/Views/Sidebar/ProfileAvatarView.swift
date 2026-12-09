@@ -31,10 +31,13 @@ struct ProfileWorkingDots: View {
             case .strip: 4
             }
         }
+
+        var pillWidth: CGFloat {
+            3 * dotSize + 2 * 2.5 + 2 * horizontalPadding
+        }
     }
 
     var style: Style = .rail
-    var cutoutColor: Color = Theme.rail
     var isBackgroundOnly = false
     var isOffline = false
 
@@ -71,8 +74,6 @@ struct ProfileWorkingDots: View {
         }
         .padding(.horizontal, style.horizontalPadding)
         .frame(height: style.pillHeight)
-        .background(cutoutColor, in: Capsule())
-        .shadow(color: Color.black.opacity(0.14), radius: 2, y: 1)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
@@ -111,7 +112,6 @@ struct ProfileAvatarView: View {
     let workspace: BotWorkspace
     let state: ProfileAvatarState
     var size: CGFloat = 32
-    var cutoutColor: Color = Theme.rail
     var dotsStyle: ProfileWorkingDots.Style = .rail
     /// Optional selection ring (used on iPhone's horizontal strip; Mac/iPad rail uses its left bar).
     var showsSelectionRing = false
@@ -119,31 +119,51 @@ struct ProfileAvatarView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.pausesDecorativeMotion) private var motionPaused
 
+    private static let cutoutRing: CGFloat = 1.5
+    private static let cornerOffset = CGSize(width: 5, height: -5)
+    private static let workOffset = CGSize(width: 5, height: 2)
+
     private var appearance: BotAppearance? {
         guard let roster = workspace.roster, let bot = roster.bot(named: profile) else { return nil }
         return roster.appearance(for: bot)
     }
 
-    private var boxSize: CGFloat { size + 12 }
-
     var body: some View {
         ZStack {
-            avatarBase
-                .overlay {
-                    if showsSelectionRing {
-                        RoundedRectangle(cornerRadius: size * 0.28 + 3, style: .continuous)
-                            .strokeBorder(Theme.link, lineWidth: 2)
-                            .padding(-3.5)
+            // Punched avatar layer: `.destinationOut` carves a 1.5 pt transparent halo for both
+            // badges so any underlying surface (rail, hovered, selected, light/dark) shows through
+            // cleanly with zero mismatched cutout color.
+            ZStack {
+                avatarBase
+                    .overlay {
+                        if showsSelectionRing {
+                            RoundedRectangle(cornerRadius: size * 0.28 + 3, style: .continuous)
+                                .strokeBorder(Theme.link, lineWidth: 2)
+                                .padding(-3.5)
+                        }
                     }
+            }
+            .frame(width: size, height: size)
+            .overlay(alignment: .topTrailing) {
+                cornerBadgeCutout
+                    .blendMode(.destinationOut)
+            }
+            .overlay(alignment: .bottomTrailing) {
+                workBadgeCutout
+                    .blendMode(.destinationOut)
+            }
+            .compositingGroup()
+
+            Color.clear
+                .frame(width: size, height: size)
+                .overlay(alignment: .topTrailing) {
+                    cornerBadge
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    workBadge
                 }
         }
-        .frame(width: boxSize, height: boxSize)
-        .overlay(alignment: .topTrailing) {
-            cornerBadge
-        }
-        .overlay(alignment: .bottomTrailing) {
-            workBadge
-        }
+        .frame(width: size, height: size)
         .accessibilityHidden(true)
     }
 
@@ -181,6 +201,49 @@ struct ProfileAvatarView: View {
     }
 
     @ViewBuilder
+    private var cornerBadgeCutout: some View {
+        switch state.corner {
+        case .none:
+            EmptyView()
+        case .needsYou, .failed:
+            Circle()
+                .fill(.black)
+                .frame(width: 16 + Self.cutoutRing * 2, height: 16 + Self.cutoutRing * 2)
+                .offset(Self.cornerOffset)
+        case .unread, .mutedUnread:
+            if let text = state.unreadText {
+                Text(text)
+                    .font(.system(size: 10, weight: .bold))
+                    .monospacedDigit()
+                    .foregroundStyle(.clear)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.horizontal, 4)
+                    .frame(minWidth: 15, minHeight: 15)
+                    .padding(Self.cutoutRing)
+                    .background(.black, in: Capsule())
+                    .offset(Self.cornerOffset)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var workBadgeCutout: some View {
+        switch state.work {
+        case .idle:
+            EmptyView()
+        case .working, .backgroundOnly:
+            Capsule()
+                .fill(.black)
+                .frame(
+                    width: dotsStyle.pillWidth + Self.cutoutRing * 2,
+                    height: dotsStyle.pillHeight + Self.cutoutRing * 2
+                )
+                .offset(Self.workOffset)
+        }
+    }
+
+    @ViewBuilder
     private var cornerBadge: some View {
         switch state.corner {
         case .none:
@@ -193,21 +256,17 @@ struct ProfileAvatarView: View {
                     .foregroundStyle(.white)
                     .frame(width: 16, height: 16)
                     .background(Theme.warning, in: Circle())
-                    .padding(2)
-                    .background(cutoutColor, in: Circle())
-                    .shadow(color: Color.black.opacity(0.15), radius: 2, y: 1)
+                    .shadow(color: Color.black.opacity(0.06), radius: 1, y: 0.5)
             }
-            .offset(x: 1, y: -1)
+            .offset(Self.cornerOffset)
         case .failed:
             Image(systemName: "xmark")
                 .font(.system(size: 8.5, weight: .bold))
                 .foregroundStyle(.white)
                 .frame(width: 16, height: 16)
                 .background(Theme.danger, in: Circle())
-                .padding(2)
-                .background(cutoutColor, in: Circle())
-                .shadow(color: Color.black.opacity(0.15), radius: 2, y: 1)
-                .offset(x: 1, y: -1)
+                .shadow(color: Color.black.opacity(0.06), radius: 1, y: 0.5)
+                .offset(Self.cornerOffset)
         case .unread:
             if let text = state.unreadText {
                 numericBadge(text: text, fill: Theme.success, foreground: .white)
@@ -229,10 +288,8 @@ struct ProfileAvatarView: View {
             .padding(.horizontal, 4)
             .frame(minWidth: 15, minHeight: 15)
             .background(fill, in: Capsule())
-            .padding(2)
-            .background(cutoutColor, in: Capsule())
-            .shadow(color: Color.black.opacity(0.14), radius: 2, y: 1)
-            .offset(x: 1, y: -1)
+            .shadow(color: Color.black.opacity(0.06), radius: 1, y: 0.5)
+            .offset(Self.cornerOffset)
     }
 
     @ViewBuilder
@@ -241,11 +298,11 @@ struct ProfileAvatarView: View {
         case .idle:
             EmptyView()
         case .working:
-            ProfileWorkingDots(style: dotsStyle, cutoutColor: cutoutColor, isBackgroundOnly: false, isOffline: state.isOffline)
-                .offset(x: 2, y: 1)
+            ProfileWorkingDots(style: dotsStyle, isBackgroundOnly: false, isOffline: state.isOffline)
+                .offset(Self.workOffset)
         case .backgroundOnly:
-            ProfileWorkingDots(style: dotsStyle, cutoutColor: cutoutColor, isBackgroundOnly: true, isOffline: state.isOffline)
-                .offset(x: 2, y: 1)
+            ProfileWorkingDots(style: dotsStyle, isBackgroundOnly: true, isOffline: state.isOffline)
+                .offset(Self.workOffset)
         }
     }
 }

@@ -41,6 +41,8 @@ struct TranscriptView: View {
     var isComposerCollapsed: Binding<Bool> = .constant(false)
     var collapsedUnreadCount: Binding<Int> = .constant(0)
     var collapsedJumpTrigger = 0
+    /// Fires when content scrolls past the top edge (used on macOS to fade in the title-bar hairline).
+    var onTopScrolledChange: ((Bool) -> Void)?
 
     @State private var position = ScrollPosition(edge: .bottom)
     /// The view keeps to the latest. Only the person scrolling away turns this off: a big block
@@ -170,7 +172,8 @@ struct TranscriptView: View {
         collapseContext: ComposerCollapseContext = .disabled,
         isComposerCollapsed: Binding<Bool> = .constant(false),
         collapsedUnreadCount: Binding<Int> = .constant(0),
-        collapsedJumpTrigger: Int = 0
+        collapsedJumpTrigger: Int = 0,
+        onTopScrolledChange: ((Bool) -> Void)? = nil
     ) {
         self.conversation = conversation
         self.workspace = workspace
@@ -179,6 +182,7 @@ struct TranscriptView: View {
         self.isComposerCollapsed = isComposerCollapsed
         self.collapsedUnreadCount = collapsedUnreadCount
         self.collapsedJumpTrigger = collapsedJumpTrigger
+        self.onTopScrolledChange = onTopScrolledChange
         _settled = State(initialValue: conversation.pendingUser != nil || conversation.isWorking)
     }
 
@@ -448,6 +452,11 @@ struct TranscriptView: View {
             edge.effectiveDistance = effectiveDistance
             edge.top = new.top
             edge.visibleTop = new.visibleTop
+            let scrolledPastTop = new.top > 4
+            if scrolledPastTop != edge.isScrolledPastTop {
+                edge.isScrolledPastTop = scrolledPastTop
+                onTopScrolledChange?(scrolledPastTop)
+            }
             edge.container = new.container
             if new.inset != bottomInset { bottomInset = new.inset }
             let fits = new.container >= pillHeight + Self.pillGap
@@ -1444,6 +1453,8 @@ struct TranscriptView: View {
         var wasCollapsed = false
         /// Whether the transcript content is taller than its visible container.
         var fillsScreen = false
+        /// Whether the top of the transcript has scrolled under the Mac title bar.
+        var isScrolledPastTop = false
         /// Independent 120 ms debounce state for folding the composer (never delays `isScrolledByHand`).
         var collapseDragStartedAt: ContinuousClock.Instant?
         var collapseDragStartTop: CGFloat = 0

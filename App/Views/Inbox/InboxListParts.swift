@@ -69,7 +69,7 @@ struct InboxFilterButton: View {
                 InboxFilterMenuContent(workspace: workspace)
             } label: {
                 Image(systemName: isActive ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
-                    .font(.system(size: 13.5, weight: .medium))
+                    .font(.system(size: 14, weight: .regular))
                     .foregroundStyle(isActive ? Theme.link : (isHovered ? Theme.primaryText : Theme.secondaryText))
                     .frame(width: 28, height: 28)
                     .background(

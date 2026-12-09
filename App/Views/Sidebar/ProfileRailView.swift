@@ -26,7 +26,12 @@ struct ProfileRailView: View {
     }
 
     private var railWidth: CGFloat {
-        isCompact ? 54 : 68
+        if isCompact { return 54 }
+        #if os(macOS)
+        return 78
+        #else
+        return 68
+        #endif
     }
 
     var body: some View {
@@ -34,7 +39,7 @@ struct ProfileRailView: View {
         let selected = workspace.selectedProfile
         VStack(spacing: 0) {
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 4) {
+                VStack(spacing: 6) {
                     ForEach(Array(profiles.enumerated()), id: \.element) { index, profile in
                         ProfileRailItem(
                             profile: profile,
@@ -82,15 +87,21 @@ struct ProfileRailView: View {
     }
 
     private func railFooter(roster: BotRoster) -> some View {
-        VStack(spacing: 6) {
+        RailNewBotButton(isEnabled: roster.isConnected) {
+            roster.isCreatingBot = true
+        }
+        .frame(maxWidth: .infinity)
+        #if os(macOS)
+        .frame(height: SidebarMetrics.footerHeight)
+        #else
+        .padding(.vertical, 6)
+        .frame(minHeight: SidebarMetrics.footerHeight)
+        #endif
+        .overlay(alignment: .top) {
             Rectangle()
                 .fill(Theme.hairline)
-                .frame(width: 42, height: 0.5)
-            RailNewBotButton(isEnabled: roster.isConnected) {
-                roster.isCreatingBot = true
-            }
+                .frame(height: 0.5)
         }
-        .padding(.bottom, 8)
     }
 }
 
@@ -116,18 +127,35 @@ private struct ProfileRailItem: View {
         return workspace.profileAvatarState(for: profile)
     }
 
+    private var itemWidth: CGFloat {
+        if isCompact { return 42 }
+        #if os(macOS)
+        return 60
+        #else
+        return 56
+        #endif
+    }
+
+    private var selectionBarOffset: CGFloat {
+        if isCompact { return -5 }
+        #if os(macOS)
+        return -7.5
+        #else
+        return -5
+        #endif
+    }
+
     var body: some View {
         Button {
             // Only switches the active profile in the sidebar; never touches `workspace.selection`.
             workspace.selectProfile(profile)
         } label: {
-            VStack(spacing: isCompact ? 0 : 2) {
+            VStack(spacing: isCompact ? 0 : 4) {
                 ProfileAvatarView(
                     profile: profile,
                     workspace: workspace,
                     state: state,
                     size: 32,
-                    cutoutColor: Theme.rail,
                     dotsStyle: .rail
                 )
                 if !isCompact {
@@ -136,13 +164,14 @@ private struct ProfileRailItem: View {
                         .foregroundStyle(isSelected ? Theme.primaryText : Theme.secondaryText)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                        .frame(maxWidth: 54)
+                        .frame(maxWidth: 56)
                         .opacity(state.isOffline ? 0.6 : 1)
                 }
             }
-            .frame(width: isCompact ? 42 : 56)
+            .frame(width: itemWidth)
             .frame(minHeight: isCompact ? 42 : 54)
-            .padding(.vertical, isCompact ? 0 : 4)
+            .padding(.top, isCompact ? 0 : 7)
+            .padding(.bottom, isCompact ? 0 : 5)
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(isSelected ? Theme.rowSelected : (isHovered ? Theme.rowHover : .clear))
@@ -155,26 +184,10 @@ private struct ProfileRailItem: View {
             }
             .overlay(alignment: .leading) {
                 if isSelected {
-                    UnevenRoundedRectangle(
-                        topLeadingRadius: 0,
-                        bottomLeadingRadius: 0,
-                        bottomTrailingRadius: 3,
-                        topTrailingRadius: 3
-                    )
-                    .fill(Theme.link)
-                    .frame(width: 3.5)
-                    .padding(.vertical, 10)
-                    .offset(x: -6)
-                }
-            }
-            .overlay(alignment: .bottomTrailing) {
-                if isHovered, let shortcutLabel {
-                    Text(shortcutLabel)
-                        .font(.system(size: 8.5, weight: .medium))
-                        .foregroundStyle(Theme.tertiaryText)
-                        .padding(.trailing, 3)
-                        .padding(.bottom, 2)
-                        .allowsHitTesting(false)
+                    Capsule()
+                        .fill(Theme.link)
+                        .frame(width: 3, height: 22)
+                        .offset(x: selectionBarOffset)
                 }
             }
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -251,14 +264,14 @@ private struct RailNewBotButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: "plus")
-                .font(.system(size: 14, weight: .medium))
+                .font(.system(size: 14, weight: .regular))
                 .foregroundStyle(isHovered && isEnabled ? Theme.primaryText : Theme.secondaryText)
-                .frame(width: 30, height: 30)
+                .frame(width: 28, height: 28)
                 .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .fill(isHovered && isEnabled ? Theme.rowHover : .clear)
                 )
-                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
         .buttonStyle(.plain)
         .disabled(!isEnabled)

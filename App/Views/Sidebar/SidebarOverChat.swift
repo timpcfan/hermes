@@ -34,10 +34,11 @@ struct SidebarOverChat: View {
         HStack(spacing: 0) {
             // Compact 54 pt rail inside the narrow overlay: switching profile only updates the
             // list and keeps the overlay open until a specific chat is chosen.
-            ProfileRailView(workspace: workspace, compactOverride: true, topSafePadding: 34)
+            ProfileRailView(workspace: workspace, compactOverride: true, topSafePadding: 38)
             Rectangle()
                 .fill(Theme.hairline)
                 .frame(width: 0.5)
+                .padding(.top, 36)
             VStack(spacing: 0) {
                 // Keep `topRow` above `SidebarView`'s soft top scroll-edge effect so the profile
                 // title, filter and collapse buttons stay crisp.
@@ -72,7 +73,7 @@ struct SidebarOverChat: View {
                     .foregroundStyle(Theme.primaryText)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                StatusDot(color: status.color, size: 7)
+                StatusDot(color: status.color, size: 6)
             }
             .help(Text(verbatim: "\(workspace.bot.name) · \(status.line)"))
             .accessibilityElement(children: .ignore)
@@ -83,7 +84,7 @@ struct SidebarOverChat: View {
             InboxFilterButton(workspace: workspace, isSidebarIcon: true)
             Button(action: close) {
                 Image(systemName: "sidebar.left")
-                    .font(.system(size: 13.5, weight: .medium))
+                    .font(.system(size: 14, weight: .regular))
                     .frame(width: 28, height: 28)
                     .contentShape(Rectangle())
             }

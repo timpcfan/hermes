@@ -1070,9 +1070,10 @@ Check with the mock: "video links".
   iPhone and iPad, a swipe left. See `docs/inbox.md` §4. Content
   scrolls under the toolbar and the composer with a soft scroll edge effect. On the Mac the system's
   edge effect doesn't reach the chat, so the title bar is a bar of its own (`MacTitleBarBacking`):
-  the canvas over a blur behind the title, fading out 14 pt below it, so a message scrolled up under
-  it is softened out of the way instead of crossing the title. It sits above the messages and below
-  the banners and the find bar, and takes no clicks. It's never shorter than the toolbar (52 pt):
+  a fully opaque 52 pt canvas bar with a subtle 0.5 pt hairline along its bottom edge that fades in
+  once content scrolls underneath, keeping the first line of the transcript crisp with no grey wash.
+  It sits above the messages and below the banners and the find bar, and takes no clicks. It's never
+  shorter than the toolbar (52 pt):
   the measured top inset reads 0 or 2 for a while as a window opens or comes back, and a bar that
   followed it vanished, the messages crossing the title again.
 - **Loading.** A chat whose messages are on their way shows its shape after a beat (`chatSkeleton`):

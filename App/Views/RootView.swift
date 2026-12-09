@@ -761,6 +761,9 @@ struct MainView: View {
     @SceneStorage("window.selectionGateway") private var storedSelectionGateway: String?
     /// iPhone: the window was back on the list, so it opens there again with the chat unpushed.
     @SceneStorage("window.onList") private var storedOnList = false
+    #if os(macOS)
+    @AppStorage(PreferenceKey.railShowsNames) private var railShowsNames = true
+    #endif
 
     var body: some View {
         Group {
@@ -925,11 +928,12 @@ struct MainView: View {
         NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $compactColumn) {
             HStack(spacing: 0) {
                 #if os(macOS)
-                ProfileRailView(workspace: workspace, topSafePadding: 34)
+                ProfileRailView(workspace: workspace, topSafePadding: 46)
                     .ignoresSafeArea(.container, edges: .top)
                 Rectangle()
                     .fill(Theme.hairline)
                     .frame(width: 0.5)
+                    .padding(.top, railShowsNames ? 0 : 44)
                     .ignoresSafeArea(.container, edges: .top)
                 #else
                 if horizontalSizeClass != .compact {
@@ -948,8 +952,10 @@ struct MainView: View {
             // counts its wrapping text at its narrowest, taller than the window, and the whole
             // window was laid out that tall, its top under the title bar and its bottom cut off.
             .frame(minHeight: 0, maxHeight: .infinity)
-            #endif
+            .navigationSplitViewColumnWidth(min: 305, ideal: 358, max: 460)
+            #else
             .navigationSplitViewColumnWidth(min: 295, ideal: 348, max: 450)
+            #endif
             #if os(macOS)
             // Both wide and narrow Mac windows draw their own sidebar toggle inside the
             // sidebar's top-right corner beside `InboxFilterButton`, and `NarrowWindow` shows a

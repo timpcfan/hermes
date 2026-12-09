@@ -7,8 +7,9 @@ enum SidebarMetrics {
     #if os(macOS)
     static let rowHeight: CGFloat = 30
     static let botRowHeight: CGFloat = 44
+    static let footerHeight: CGFloat = 40
     static let rowRadius: CGFloat = 9
-    static let rowPadding: CGFloat = 10
+    static let rowPadding: CGFloat = 8
     static let glyphSize: CGFloat = 15
     static let avatarSize: CGFloat = 22
     /// Roster rows (`docs/bot-faces.md` §4).
@@ -24,8 +25,9 @@ enum SidebarMetrics {
     #else
     static let rowHeight: CGFloat = 44
     static let botRowHeight: CGFloat = 60
+    static let footerHeight: CGFloat = 48
     static let rowRadius: CGFloat = 11
-    static let rowPadding: CGFloat = 10
+    static let rowPadding: CGFloat = 8
     static let glyphSize: CGFloat = 20
     static let avatarSize: CGFloat = 32
     static let faceSize: CGFloat = 36
@@ -41,12 +43,12 @@ enum SidebarMetrics {
     /// A slim 2-line chat row in the sidebar: title + status on line 1, source + model on line 2.
     static let chatFaceSize: CGFloat = 20
     #if os(macOS)
-    static let chatRowHeight: CGFloat = 52
+    static let chatRowHeight: CGFloat = 50
     static let chatTitleFont = Font.system(size: 13.5, weight: .semibold)
     static let chatUnreadTitleFont = Font.system(size: 13.5, weight: .semibold)
     static let chatReadTitleFont = Font.system(size: 13.5, weight: .regular)
-    static let chatDetailFont = Font.system(size: 11.5)
-    static let chatMetaFont = Font.system(size: 11.5)
+    static let chatDetailFont = Font.system(size: 11)
+    static let chatMetaFont = Font.system(size: 11)
     #else
     static let chatRowHeight: CGFloat = 56
     static let chatTitleFont = Font.subheadline.weight(.semibold)
@@ -58,8 +60,9 @@ enum SidebarMetrics {
     static let chatGlyphSize: CGFloat = 10.5
     static let chatLineSpacing: CGFloat = 3
 
-    /// The rows' inset from the sidebar's edges; the highlight sits inside it.
-    static let listInset: CGFloat = 8
+    /// The rows' inset from the sidebar's edges; the highlight sits inside it (`10 pt` outer grid,
+    /// `18 pt` content grid with `rowPadding = 8`).
+    static let listInset: CGFloat = 10
     static var rowInsets: EdgeInsets {
         EdgeInsets(top: 0, leading: listInset + rowPadding, bottom: 0, trailing: listInset + rowPadding)
     }
@@ -69,9 +72,12 @@ extension EnvironmentValues {
     /// Whether rows show which one is open. On iPhone the list is its own screen, so a row
     /// stays plain once its chat is pushed and the person comes back.
     @Entry var sidebarShowsSelection = true
-    /// Whether the pointer is over a row (`SidebarRow`): a chat row swaps its state for Settle
-    /// while it reads true (`docs/inbox.md` §2).
+    /// Whether the pointer is over a row (`SidebarRow`): a chat row shows its hover overlay while
+    /// it reads true (`docs/inbox.md` §2).
     @Entry var sidebarRowHovered = false
+    /// Whether the row is currently highlighted as selected (`SidebarRow`), used by the hover
+    /// overlay fade gradient to blend smoothly into the row surface.
+    @Entry var sidebarRowSelected = false
     /// Whether the window is as narrow as an iPhone, so the list is a screen of its own. Read from
     /// the window: inside a split view's sidebar column the size class is always compact, even on
     /// an iPad in landscape.
@@ -105,6 +111,7 @@ struct SidebarRow<Label: View>: View {
             onHoverChanged?(hovering)
         }
         .environment(\.sidebarRowHovered, isHovered)
+        .environment(\.sidebarRowSelected, isLit)
         .listRowBackground(
             RoundedRectangle(cornerRadius: SidebarMetrics.rowRadius, style: .continuous)
                 .fill(isLit ? Theme.rowSelected : isHovered ? Theme.rowHover : .clear)
@@ -164,6 +171,8 @@ struct SidebarRegionHeader: View {
     @Binding var isExpanded: Bool
     var showsActivity = false
 
+    @State private var isHovered = false
+
     var body: some View {
         Button {
             withAnimation(Theme.snappy) { isExpanded.toggle() }
@@ -171,11 +180,12 @@ struct SidebarRegionHeader: View {
             HStack(spacing: 6) {
                 Text(title)
                     .textCase(.uppercase)
-                    .tracking(0.3)
+                    .tracking(0.6)
                 if showsActivity {
                     Circle()
-                        .fill(Theme.secondaryText)
+                        .fill(Theme.working)
                         .frame(width: 5, height: 5)
+                        .help(String(localized: "New activity in \(title)"))
                         .accessibilityHidden(true)
                 }
                 Spacer(minLength: 8)
@@ -191,19 +201,40 @@ struct SidebarRegionHeader: View {
                         .accessibilityHidden(true)
                 }
                 .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(Theme.secondaryText)
+                .foregroundStyle(isHovered ? Theme.primaryText : Theme.secondaryText)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
-                .background(Theme.controlFill, in: Capsule())
+                .background(Theme.controlFill.opacity(isHovered ? 0.8 : 0.55), in: Capsule())
+                // Hang the pill's trailing padding slightly so the chevron aligns visually with
+                // the 18 pt right-edge timestamp axis above it.
+                .padding(.trailing, -4)
             }
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(Theme.tertiaryText)
-            .padding(.top, 12)
-            .padding(.bottom, 5)
-            .contentShape(Rectangle())
+            .font(.system(size: 10.5, weight: .semibold))
+            .foregroundStyle(isHovered ? Theme.secondaryText : Theme.mutedMetaText)
+            .padding(.horizontal, SidebarMetrics.rowPadding)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(isHovered ? Theme.rowHover : .clear)
+                    .animation(.easeOut(duration: 0.12), value: isHovered)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
         .buttonStyle(.plain)
-        .modifier(SidebarRowInsets())
+        .onHover { isHovered = $0 }
+        .help(showsActivity
+            ? String(localized: "New activity in \(title)")
+            : String(localized: "\(isExpanded ? "Collapse" : "Expand") \(title)"))
+        .padding(.top, 16)
+        .padding(.bottom, 2)
+        .listRowInsets(EdgeInsets(
+            top: 0,
+            leading: SidebarMetrics.listInset,
+            bottom: 0,
+            trailing: SidebarMetrics.listInset
+        ))
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
         .accessibilityLabel(accessibilityLabel)
         .accessibilityValue(isExpanded ? Text("Expanded") : Text("Collapsed"))
         .accessibilityAddTraits(.isHeader)
@@ -321,7 +352,8 @@ struct SidebarFooter: View {
             }
             SidebarFooterButton(
                 label: statsString("Stats"),
-                symbol: "chart.bar.xaxis",
+                symbol: "chart.bar",
+                shortcut: "⇧⌘3",
                 identifier: "sidebar.footer.stats"
             ) {
                 router?.sheet = .monitoring
@@ -339,8 +371,13 @@ struct SidebarFooter: View {
                 #endif
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, SidebarMetrics.listInset)
+        #if os(macOS)
+        .frame(height: SidebarMetrics.footerHeight)
+        #else
         .padding(.vertical, 6)
+        .frame(minHeight: SidebarMetrics.footerHeight)
+        #endif
         .overlay(alignment: .top) {
             Rectangle()
                 .fill(Theme.hairline)
@@ -368,7 +405,7 @@ private struct SidebarFooterButton: View {
 
     @State private var isHovered = false
     #if os(macOS)
-    private let iconSize: CGFloat = 15
+    private let iconSize: CGFloat = 14
     private let buttonHeight: CGFloat = 28
     #else
     @ScaledMetric(relativeTo: .body) private var scaledIcon: CGFloat = 17
@@ -379,11 +416,11 @@ private struct SidebarFooterButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: iconSize, weight: .medium))
+                .font(.system(size: iconSize, weight: .regular))
                 .foregroundStyle(isHovered ? Theme.primaryText : Theme.secondaryText)
                 .frame(maxWidth: .infinity, minHeight: buttonHeight)
                 .background(
-                    RoundedRectangle(cornerRadius: SidebarMetrics.rowRadius, style: .continuous)
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .fill(isHovered ? Theme.rowHover : .clear)
                 )
                 .contentShape(Rectangle())

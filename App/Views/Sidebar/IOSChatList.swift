@@ -455,7 +455,7 @@ struct IOSChatList: View {
                     .tint(Theme.swipeActionQuiet)
                 }
                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                    Button("Settle", systemImage: "checkmark.circle") { archive(session) }
+                    Button("Settle", systemImage: "tray.and.arrow.down") { archive(session) }
                         .tint(Theme.swipeAction)
                     Button(workspace.unread.isMuted(session.stableID) ? "Unmute" : "Mute",
                            systemImage: workspace.unread.isMuted(session.stableID) ? "bell" : "bell.slash") {
@@ -564,7 +564,7 @@ struct IOSChatList: View {
                               onCustom: { customSnooze = SnoozeCustom(session: session) })
         }
         .disabled(!workspace.snoozed.canWrite(session))
-        Button("Settle", systemImage: "checkmark.circle") { archive(session) }
+        Button("Settle", systemImage: "tray.and.arrow.down") { archive(session) }
         Button("Delete…", systemImage: "trash", role: .destructive) { deleting = session }
     }
 

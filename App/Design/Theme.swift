@@ -7,27 +7,56 @@ nonisolated enum Theme {
     // The values come from the Elyx design tokens (Palette.swift, generated). These are the
     // names the views use.
 
-    /// The app canvas: pure white or pure black, like ink on paper.
+    /// The app canvas: pure white in Light Mode; on macOS Dark Mode a comfortable dark paper
+    /// (`#18181B`) that completes the monotonic Rail → Sidebar → Canvas ladder, while iOS keeps
+    /// pure OLED black (`Palette.canvas`).
+    #if os(macOS)
+    static let canvas = Color(
+        light: Color(.sRGB, red: 1, green: 1, blue: 1),
+        dark: Color(.sRGB, red: 0.0941, green: 0.0941, blue: 0.1059),
+        increasedContrastLight: Color(.sRGB, red: 1, green: 1, blue: 1),
+        increasedContrastDark: Color(.sRGB, red: 0.0784, green: 0.0784, blue: 0.0902)
+    )
+    #else
     static let canvas = Palette.canvas
+    #endif
     /// The leftmost Profile Rail: a subtle step deeper than the chat sidebar so the three columns
-    /// (rail, sidebar, canvas) separate cleanly with only a hairline between them.
+    /// (rail, sidebar, canvas) step monotonically (`#EFEFF2 → #F7F7F8 → #FFFFFF` light,
+    /// `#0C0C0E → #121215 → #18181B` macOS dark) with only a hairline between them.
     static let rail = Color(
         light: Color(.sRGB, red: 0.9373, green: 0.9373, blue: 0.949),
-        dark: Color(.sRGB, red: 0.0588, green: 0.0588, blue: 0.0706),
+        dark: Color(.sRGB, red: 0.0471, green: 0.0471, blue: 0.0549),
         increasedContrastLight: Color(.sRGB, red: 0.902, green: 0.902, blue: 0.9216),
-        increasedContrastDark: Color(.sRGB, red: 0.0784, green: 0.0784, blue: 0.0941)
+        increasedContrastDark: Color(.sRGB, red: 0.0353, green: 0.0353, blue: 0.0431)
     )
     /// The sidebar's background, a half-step off the canvas and a half-step lighter than the rail.
     static let sidebar = Color(
         light: Color(.sRGB, red: 0.9686, green: 0.9686, blue: 0.9725),
-        dark: Color(.sRGB, red: 0.0784, green: 0.0784, blue: 0.0902),
+        dark: Color(.sRGB, red: 0.0706, green: 0.0706, blue: 0.0824),
         increasedContrastLight: Color(.sRGB, red: 0.949, green: 0.949, blue: 0.9608),
-        increasedContrastDark: Color(.sRGB, red: 0.098, green: 0.098, blue: 0.1176)
+        increasedContrastDark: Color(.sRGB, red: 0.0627, green: 0.0627, blue: 0.0745)
     )
-    /// User bubbles, code blocks, chips, cards in the transcript.
+    /// User bubbles, code blocks, chips, cards in the transcript. On macOS Dark Mode lifted one
+    /// step above the `#18181B` canvas so bubbles and code cards stay clearly separated.
+    #if os(macOS)
+    static let surface = Color(
+        light: Color(.sRGB, red: 0.9451, green: 0.9451, blue: 0.9451),
+        dark: Color(.sRGB, red: 0.1373, green: 0.1373, blue: 0.1529),
+        increasedContrastLight: Color(.sRGB, red: 0.902, green: 0.902, blue: 0.902),
+        increasedContrastDark: Color(.sRGB, red: 0.1608, green: 0.1608, blue: 0.1804)
+    )
+    /// Pressed rows and nested surfaces.
+    static let surfaceRaised = Color(
+        light: Color(.sRGB, red: 0.9059, green: 0.9059, blue: 0.9059),
+        dark: Color(.sRGB, red: 0.1725, green: 0.1725, blue: 0.1922),
+        increasedContrastLight: Color(.sRGB, red: 0.851, green: 0.851, blue: 0.851),
+        increasedContrastDark: Color(.sRGB, red: 0.2078, green: 0.2078, blue: 0.2314)
+    )
+    #else
     static let surface = Palette.surface
     /// Pressed rows and nested surfaces.
     static let surfaceRaised = Palette.surfaceRaised
+    #endif
     /// A selected sidebar row: a quiet wash that reads on the vibrant Mac and iPad sidebars (the
     /// design's surface-raised over the sidebar). Increase Contrast deepens it, but in Dark Mode
     /// only so far that a status line in the row (warning orange) keeps 4.5:1 on the Mac's
@@ -38,6 +67,43 @@ nonisolated enum Theme {
     )
     /// A sidebar row under the pointer.
     static let rowHover = Color(light: .black.opacity(0.035), dark: .white.opacity(0.05))
+    /// Opaque composite of `rowHover` over `sidebar`, used for zero-reflow fade masks behind
+    /// hovered row actions.
+    static let rowHoverOpaque = Color(
+        light: Color(.sRGB, red: 0.9347, green: 0.9347, blue: 0.9385),
+        dark: Color(.sRGB, red: 0.1171, green: 0.1171, blue: 0.1283),
+        increasedContrastLight: Color(.sRGB, red: 0.9158, green: 0.9158, blue: 0.9272),
+        increasedContrastDark: Color(.sRGB, red: 0.1096, green: 0.1096, blue: 0.1208)
+    )
+    /// Opaque composite of `rowSelected` over `sidebar`, used for zero-reflow fade masks behind
+    /// hovered actions on a selected row.
+    static let rowSelectedOpaque = Color(
+        light: Color(.sRGB, red: 0.896, green: 0.896, blue: 0.8996),
+        dark: Color(.sRGB, red: 0.1728, green: 0.1728, blue: 0.1833),
+        increasedContrastLight: Color(.sRGB, red: 0.7972, green: 0.7972, blue: 0.8071),
+        increasedContrastDark: Color(.sRGB, red: 0.2033, green: 0.2033, blue: 0.2133)
+    )
+    /// Quiet capsule surface for floating hover actions (`Settle`, `Un-settle`, `Un-snooze`).
+    static let hoverPillFill = Color(
+        light: Color(.sRGB, red: 1, green: 1, blue: 1, opacity: 0.92),
+        dark: Color(.sRGB, red: 0.1451, green: 0.1451, blue: 0.1647),
+        increasedContrastLight: Color(.sRGB, red: 1, green: 1, blue: 1),
+        increasedContrastDark: Color(.sRGB, red: 0.1804, green: 0.1804, blue: 0.2039)
+    )
+    /// Unfocused sidebar search field: a light paper lift clearly separated from `rowSelected`.
+    static let searchFieldFill = Color(
+        light: Color(.sRGB, red: 1, green: 1, blue: 1, opacity: 0.75),
+        dark: Color(.sRGB, red: 1, green: 1, blue: 1, opacity: 0.06),
+        increasedContrastLight: Color(.sRGB, red: 1, green: 1, blue: 1, opacity: 0.92),
+        increasedContrastDark: Color(.sRGB, red: 1, green: 1, blue: 1, opacity: 0.1)
+    )
+    /// Monochrome selected fill for the pinned Bot main chat card in the sidebar.
+    static let botCardSelectedFill = Color(
+        light: Color(.sRGB, red: 0.9412, green: 0.9412, blue: 0.949),
+        dark: Color(.sRGB, red: 0.1255, green: 0.1255, blue: 0.1412),
+        increasedContrastLight: Color(.sRGB, red: 0.902, green: 0.902, blue: 0.9176),
+        increasedContrastDark: Color(.sRGB, red: 0.1608, green: 0.1608, blue: 0.1843)
+    )
     /// A row's swipe actions. The system draws their symbols white on the tint in both modes, so
     /// ink (white in Dark Mode) hid Read's envelope: the main action is ink in Light Mode and a
     /// raised grey in Dark Mode, the others a quieter grey; white clears 4.5:1 on all of them.
@@ -53,7 +119,7 @@ nonisolated enum Theme {
     static let separator = Palette.separator
     /// Softened list row divider: quiet enough to sit beside rounded row selection without fighting it.
     static let rowSeparator = Color(
-        light: .black.opacity(0.095), dark: .white.opacity(0.095),
+        light: .black.opacity(0.055), dark: .white.opacity(0.06),
         increasedContrastLight: .black.opacity(0.24), increasedContrastDark: .white.opacity(0.24)
     )
     /// Softened region divider: a subtle step above the row separator.
@@ -66,6 +132,15 @@ nonisolated enum Theme {
     // secondary stronger than tertiary.
     static let secondaryText = Palette.textSecondary
     static let tertiaryText = Palette.textTertiary
+    /// Quiet metadata on sidebar rows and region headers (model, source, relative time): softer
+    /// than `tertiaryText` at normal contrast so titles lead, keeping full contrast under Increase
+    /// Contrast.
+    static let mutedMetaText = Color(
+        light: Color(.sRGB, red: 0.3294, green: 0.3294, blue: 0.3294, opacity: 0.68),
+        dark: Color(.sRGB, red: 0.6784, green: 0.6784, blue: 0.6784, opacity: 0.68),
+        increasedContrastLight: Color(.sRGB, red: 0.2588, green: 0.2588, blue: 0.2588),
+        increasedContrastDark: Color(.sRGB, red: 0.749, green: 0.749, blue: 0.749)
+    )
     /// Placeholders and disabled glyphs.
     static let placeholderText = Palette.textPlaceholder
     /// The monochrome action colour: the one primary action in a group. Not the app's accent;
