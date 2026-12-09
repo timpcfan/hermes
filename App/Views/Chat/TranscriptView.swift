@@ -801,13 +801,16 @@ struct TranscriptView: View {
             elapsedMs = edge.suppressedBriefTapMs
         }
         let was = isComposerCollapsed.wrappedValue
-        let next = ComposerCollapse.decide(ComposerCollapse.State(
+        let state = ComposerCollapse.State(
             isCollapsed: was,
             isPhoneCompact: collapseContext.isPhoneCompact,
             fillsScreen: edge.fillsScreen,
             isEmpty: conversation.isEmpty,
             settled: settled,
             effectiveDistance: Double(edge.effectiveDistance),
+            rawDistance: Double(edge.distance),
+            inset: Double(edge.inset),
+            container: Double(edge.container),
             collapseDelta: Double(collapseContext.collapseDelta),
             hasLaterRows: lastShownKey != nil,
             keyboardUp: collapseContext.keyboardUp,
@@ -817,21 +820,12 @@ struct TranscriptView: View {
             isLandingOrGliding: edge.landing || isGliding,
             scrollElapsedMs: elapsedMs,
             userExpanded: collapseContext.userExpanded
-        ))
-        // Every decision, changed or not: a decision that keeps returning the same answer on every
-        // animation frame is the thing to see, and logging only the changes would hide it.
-        CollapseProbe.shared.record(
-            callSite: site,
-            isCollapsed: was,
-            effectiveDistance: Double(edge.effectiveDistance),
-            rawDistance: Double(edge.distance),
-            inset: Double(edge.inset),
-            container: Double(edge.container),
-            collapseDelta: Double(collapseContext.collapseDelta),
-            hasLaterRows: lastShownKey != nil,
-            scrollElapsedMs: elapsedMs,
-            decided: next
         )
+        let next = ComposerCollapse.decide(state)
+        // Every decision, changed or not, with every gate: a decision that keeps returning the same
+        // answer on every animation frame is the thing to see, and a replay needs the gates too or
+        // it reports flips that never happened.
+        CollapseProbe.shared.record(callSite: site, state: state, decided: next)
         guard next != was else { return }
         withAnimation(reduceMotion ? .easeOut(duration: 0.2) : Theme.snappy) {
             isComposerCollapsed.wrappedValue = next

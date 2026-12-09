@@ -29,6 +29,11 @@ public enum ComposerCollapse {
         public var isEmpty: Bool
         public var settled: Bool
         public var effectiveDistance: Double
+        /// Measurements `decide` never reads, kept for `CollapseProbe` to log so a replay can see
+        /// what the geometry did around a flip. Adding them here changes no decision.
+        public var rawDistance: Double?
+        public var inset: Double
+        public var container: Double
         public var collapseDelta: Double
         public var hasLaterRows: Bool
         public var keyboardUp: Bool
@@ -49,6 +54,9 @@ public enum ComposerCollapse {
             isEmpty: Bool = false,
             settled: Bool = true,
             effectiveDistance: Double = 0,
+            rawDistance: Double? = nil,
+            inset: Double = 0,
+            container: Double = 0,
             collapseDelta: Double = 48,
             hasLaterRows: Bool = false,
             keyboardUp: Bool = false,
@@ -65,6 +73,9 @@ public enum ComposerCollapse {
             self.isEmpty = isEmpty
             self.settled = settled
             self.effectiveDistance = effectiveDistance
+            self.rawDistance = rawDistance
+            self.inset = inset
+            self.container = container
             self.collapseDelta = collapseDelta
             self.hasLaterRows = hasLaterRows
             self.keyboardUp = keyboardUp
