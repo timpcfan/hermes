@@ -6074,20 +6074,16 @@ extension ConversationModel {
             return try await attachForSend()
         }
         let createdProfile = gatewayProfile
-        var params: [String: JSONValue] = [
-            // The desktop platform: Hermes gets its Inspector tools (`docs/inspector.md` §2).
-            "source": .string(PreviewBridge.sessionSource),
-            // The same on every try: a create whose answer was lost gets the same chat back.
-            "idempotency_key": .string(newChatCreateKey),
-        ]
-        if let profile = createdProfile { params["profile"] = .string(profile) }
-        if let model {
-            params["model"] = .string(model.model)
-            params["provider"] = .string(model.provider)
-        }
-        if let reasoningEffort { params["reasoning_effort"] = .string(reasoningEffort.rawValue) }
-        // No folder: the gateway starts the chat in its default one (`docs/projects.md`).
-        let created = try await roster.request("session.create", params)
+        // The desktop platform, so Hermes gets its Inspector tools (`docs/inspector.md` §2). The
+        // key is the same on every try: a create whose answer was lost gets the same chat back.
+        // Both fields are spelled for the dispatcher that serves the socket (`SessionCreateContract`).
+        let created = try await roster.createSession(SessionCreateContract(
+            profile: createdProfile,
+            model: model?.model,
+            provider: model?.provider,
+            reasoningEffort: reasoningEffort,
+            idempotencyKey: newChatCreateKey
+        ))
         guard let runtime = created["session_id"]?.stringValue, let stored = created["stored_session_id"]?.stringValue else {
             throw HermesError.invalidResponse("session.create")
         }

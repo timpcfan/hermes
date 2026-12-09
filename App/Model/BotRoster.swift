@@ -1507,6 +1507,13 @@ final class BotRoster {
         return try await socket.request("prompt.submit", submit.params(sessionAuthority: await socket.sessionAuthority), timeout: timeout)
     }
 
+    /// One new chat's `session.create`, with the params the socket carrying it takes
+    /// (`SessionCreateContract`): read from that socket, since a reconnect may reach another Hermes.
+    func createSession(_ create: SessionCreateContract, timeout: Duration = .seconds(60)) async throws -> JSONValue {
+        let socket = try await liveSocket()
+        return try await socket.request("session.create", create.params(sessionAuthority: await socket.sessionAuthority), timeout: timeout)
+    }
+
     func allowsPromptPhotos(_ count: Int) async throws -> Bool {
         if count <= PromptSubmitContract.authorityPhotoLimit { return true }
         let socket = try await liveSocket()
