@@ -62,7 +62,11 @@ struct MacSearchField: NSViewRepresentable {
         coordinator.text = $text
         coordinator.onKey = onKey
         coordinator.onFocusChange = onFocusChange
-        if field.stringValue != text {
+        if let editor = field.currentEditor() as? NSTextView {
+            if editor.string != text {
+                editor.string = text
+            }
+        } else if field.stringValue != text {
             field.stringValue = text
         }
         // The placeholder names the field, as it did for the SwiftUI field, with no label beside
@@ -72,7 +76,11 @@ struct MacSearchField: NSViewRepresentable {
         }
         if coordinator.focusRequest != focusRequest {
             coordinator.focusRequest = focusRequest
-            field.window?.makeFirstResponder(field)
+            if let window = field.window {
+                window.makeFirstResponder(field)
+            } else {
+                field.focusesOnAppear = true
+            }
         }
     }
 

@@ -30,8 +30,10 @@ struct SidebarView: View {
     /// Until the window is on screen the chats list one screenful, so the window shows without
     /// laying out every kept chat first (`docs/inbox.md` §1).
     @State private var isFirstFrame = true
-    /// Row currently under the pointer, used to hide adjacent soft separators cleanly.
-    @State private var hoveredRowID: String?
+    /// Single-select hover state injected via environment; `SidebarView.body` never reads
+    /// `hoverModel.active` so pointer motion triggers O(1) row/divider redraws only (`F-P0-1`).
+    @State private var hoverModel = SidebarHoverModel()
+    @Environment(\.appearsActive) private var appearsActive
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -80,11 +82,11 @@ struct SidebarView: View {
             // Plain rows: the sidebar list style adds its own insets and selection, which the
             // design doesn't use.
             .listStyle(.plain)
-            .scrollIndicators(.automatic)
             .scrollContentBackground(isCompact ? .automatic : .hidden)
             .background(isCompact ? Theme.canvas : Theme.sidebar)
             .environment(\.defaultMinListRowHeight, 10)
             .environment(\.sidebarShowsSelection, !isCompact)
+            .modifier(SidebarHoverResets(workspace: workspace, hoverModel: hoverModel, appearsActive: appearsActive))
             .onAppear {
                 workspace.activity.listAppeared()
                 if !isCompact, workspace.sidebarMode != .chats {
@@ -164,10 +166,14 @@ struct SidebarView: View {
 
     #if os(macOS)
     private var lists: some View {
-        KeptList(isShown: true) {
+        KeptList(isShown: true, onScrollStart: { hoverModel.clear() }) {
             rowContent(searching: isSearching)
         }
         .animation(listMotion, value: keptChatOrder)
+        .onChange(of: keptChatOrder) {
+            hoverModel.clear()
+            hoverModel.pruneIfNeeded()
+        }
     }
 
     private var keptChatOrder: [String] {
@@ -178,8 +184,11 @@ struct SidebarView: View {
     /// VoiceOver's place and the scroll position survive (`docs/inbox.md` §6).
     private var lists: some View {
         List { rowContent(searching: isSearching) }
-            .scrollIndicators(.automatic)
             .animation(listMotion, value: chatOrder)
+            .onChange(of: chatOrder) {
+                hoverModel.clear()
+                hoverModel.pruneIfNeeded()
+            }
     }
     #endif
 
@@ -245,22 +254,30 @@ struct SidebarView: View {
     private var topTitleRow: some View {
         let status = ConnectionStatus(workspace)
         return HStack(spacing: 6) {
-            HStack(spacing: 7) {
-                Text(workspace.selectedProfile)
-                    #if os(macOS)
-                    .font(.system(size: 15, weight: .bold))
-                    #else
-                    .font(.headline.weight(.bold))
-                    #endif
-                    .foregroundStyle(Theme.primaryText)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                StatusDot(color: status.color, size: 6)
+            Menu {
+                GatewayMenuContent(workspace: workspace)
+            } label: {
+                HStack(spacing: 7) {
+                    Text(workspace.selectedProfile)
+                        #if os(macOS)
+                        .font(.system(size: 15, weight: .bold))
+                        #else
+                        .font(.headline.weight(.bold))
+                        #endif
+                        .foregroundStyle(Theme.primaryText)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    StatusDot(color: status.color, size: 6)
+                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
             .help(Text(verbatim: "\(workspace.bot.name) · \(status.line)"))
-            .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text("\(workspace.selectedProfile), \(workspace.bot.name), \(status.line)"))
+            .accessibilityHint(Text("Switches gateways, or adds or pairs one."))
             .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("sidebar.gatewayMenu")
 
             Spacer(minLength: 4)
 
@@ -276,8 +293,8 @@ struct SidebarView: View {
         #if os(macOS)
         .frame(height: 52)
         // Leave extra leading space when the compact 54 pt rail sits beside macOS traffic lights;
-        // at 78 pt the traffic lights live inside the rail so the title aligns on the 18 pt grid.
-        .padding(.leading, (!windowIsNarrow && !railShowsNames) ? 26 : 18)
+        // at 82 pt the traffic lights live inside the rail so the title aligns on the 18 pt grid.
+        .padding(.leading, (!windowIsNarrow && !railShowsNames) ? 34 : 18)
         .padding(.trailing, 10)
         #else
         .frame(height: 44)
@@ -327,7 +344,6 @@ struct SidebarView: View {
         let sections = workspace.inboxSections
         let top = sections.pinned + sections.main
         let listed = Array(ChatListSnapshot.listed(top, firstFrame: isFirstFrame))
-        let firstAnchorID = botCard == nil ? listed.first?.stableID : nil
         // Nothing goes below a list cut for the first frame: it is whole a moment later.
         let isWhole = listed.count == top.count
         let hasMarkAll = isWhole && workspace.inboxScope.unreadOnly && !top.isEmpty
@@ -346,26 +362,16 @@ struct SidebarView: View {
             BotMainChatCard(bot: botCard.bot, roster: botCard.roster, workspace: workspace, style: .sidebar) {
                 actionError = $0
             }
-            .listRowInsets(EdgeInsets(top: 2, leading: SidebarMetrics.listInset, bottom: 10, trailing: SidebarMetrics.listInset))
+            .listRowInsets(SidebarMetrics.cardRowInsets)
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
-            #if os(macOS)
-            .background(KeptListAnchor())
-            #endif
         }
 
         ForEach(Array(listed.enumerated()), id: \.element.stableID) { index, session in
             let nextID = listed.indices.contains(index + 1) ? listed[index + 1].stableID : nil
             sessionRow(session)
                 .sidebarRowDivider(dividers[session.stableID] ?? SidebarRowDivider.none,
-                                   isHidden: hidesDivider(after: session.stableID, next: nextID))
-                #if os(macOS)
-                .background {
-                    if session.stableID == firstAnchorID {
-                        KeptListAnchor()
-                    }
-                }
-                #endif
+                                   currentID: session.stableID, nextID: nextID, workspace: workspace)
         }
         if hasMarkAll {
             // Mark All as Read, at the end of the Unread list as in the filter menu
@@ -382,21 +388,19 @@ struct SidebarView: View {
             .sidebarRowDivider(dividers[Self.markAllRowID] ?? SidebarRowDivider.none)
         }
         if hasWorking {
-            SidebarRegionHeader(title: String(localized: "Working"), count: sections.working.count, isExpanded: $workspace.workingExpanded)
-                #if os(macOS)
-                .background {
-                    if botCard == nil, firstAnchorID == nil {
-                        KeptListAnchor()
-                    }
-                }
-                #endif
+            SidebarRegionHeader(
+                title: String(localized: "Working"),
+                count: sections.working.count,
+                isExpanded: $workspace.workingExpanded,
+                showsActivity: !workspace.workingExpanded
+            )
             if workingShown {
                 let workingList = Array(sections.working)
                 ForEach(Array(workingList.enumerated()), id: \.element.stableID) { index, session in
                     let nextID = workingList.indices.contains(index + 1) ? workingList[index + 1].stableID : nil
                     sessionRow(session)
                         .sidebarRowDivider(dividers[session.stableID] ?? SidebarRowDivider.none,
-                                           isHidden: hidesDivider(after: session.stableID, next: nextID))
+                                           currentID: session.stableID, nextID: nextID, workspace: workspace)
                 }
             }
         }
@@ -404,29 +408,15 @@ struct SidebarView: View {
             // Snoozed sits between Working and Settled (`docs/inbox.md` §2a): set aside, but not
             // done, so it comes before the person's finished chats.
             if hasSnoozed {
-                snoozedRegion(rows: snoozedRows, dividers: dividers,
-                              needsAnchor: botCard == nil && firstAnchorID == nil && !hasWorking)
+                snoozedRegion(rows: snoozedRows, dividers: dividers)
             }
-            settledRegion(rows: settledRows, dividers: dividers,
-                          needsAnchor: botCard == nil && firstAnchorID == nil && !hasWorking && !hasSnoozed)
+            settledRegion(rows: settledRows, dividers: dividers)
         }
-        if botCard != nil, isWhole, listed.isEmpty, !hasWorking, !hasSnoozed, !hasSettled {
+        if botCard != nil, isWhole, listed.isEmpty, !hasWorking, !hasSnoozed {
             stateView
                 .padding(.vertical, 12)
                 .modifier(SidebarRowInsets())
         }
-        #if os(macOS)
-        if botCard == nil, firstAnchorID == nil, !hasWorking, !hasSnoozed, !hasSettled {
-            // An empty Chats list still needs an anchor inside its List so KeptListScroll keeps
-            // overlay scrollers attached.
-            KeptListAnchor()
-                .frame(height: 1)
-                .listRowInsets(EdgeInsets())
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-                .accessibilityHidden(true)
-        }
-        #endif
         // The next page loads at the very end, so Working and Settled follow the chats listed so
         // far rather than waiting for every page (`docs/inbox.md` §5 Paging).
         if isWhole, workspace.hasMoreSessions, !workspace.inboxScope.narrowsMain {
@@ -437,12 +427,6 @@ struct SidebarView: View {
                 // would then wait for a scroll that can't come (`docs/inbox.md` §5).
                 .task(id: workspace.nextSessionOffset) { await workspace.loadMoreSessions() }
         }
-    }
-
-    private func hidesDivider(after currentID: String, next nextID: String?) -> Bool {
-        if hoveredRowID == currentID || workspace.selection == .session(currentID) { return true }
-        if let nextID, hoveredRowID == nextID || workspace.selection == .session(nextID) { return true }
-        return false
     }
 
     /// Soft inset dividers between chat rows inside each region. Region headers use whitespace and
@@ -477,29 +461,26 @@ struct SidebarView: View {
     /// Open, ten rows and then 25 more at a time; folded, none, except a settled chat opened from
     /// search while it's open. Not there without the Dashboard backend that lists them.
     @ViewBuilder
-    private func settledRegion(rows: [HermesSession], dividers: [String: SidebarRowDivider], needsAnchor: Bool = false) -> some View {
+    private func settledRegion(rows: [HermesSession], dividers: [String: SidebarRowDivider]) -> some View {
         @Bindable var settled = workspace.settled
         // Nothing settled yet: no region, as Working with nothing running.
-        if (settled.isAvailable && settled.list.total != 0) || settled.revealed != nil {
-            SidebarRegionHeader(title: String(localized: "Settled"), count: settled.list.total, isExpanded: $settled.isExpanded,
-                                showsActivity: settled.hasActivity)
-                #if os(macOS)
-                .background {
-                    if needsAnchor {
-                        KeptListAnchor()
-                    }
-                }
-                #endif
+        if (settled.isAvailable && settled.count > 0) || settled.revealed != nil {
+            SidebarRegionHeader(
+                title: String(localized: "Settled"),
+                count: settled.list.total != nil ? settled.count : nil,
+                isExpanded: $settled.isExpanded,
+                showsActivity: settled.hasActivity
+            )
             ForEach(Array(rows.enumerated()), id: \.element.stableID) { index, session in
                 let nextID = rows.indices.contains(index + 1) ? rows[index + 1].stableID : nil
                 settledRow(session)
                     .sidebarRowDivider(dividers[session.stableID] ?? SidebarRowDivider.none,
-                                       isHidden: hidesDivider(after: session.stableID, next: nextID))
+                                       currentID: session.stableID, nextID: nextID, workspace: workspace)
             }
             if settled.isExpanded {
                 // A reload keeps the rows it has (`SettledChats.reload`): the skeleton is only for
                 // a first page nothing sits behind, or it would flash the region on every refresh.
-                if settled.isLoading && settled.list.rows.isEmpty {
+                if settled.isLoading && settled.rows.isEmpty {
                     SkeletonRows(count: 2)
                         .padding(.vertical, 4)
                         .modifier(SidebarRowInsets())
@@ -513,14 +494,14 @@ struct SidebarView: View {
     /// Whether Settled has a header to draw, folded or open.
     private var settledHeaderShown: Bool {
         guard let settled = workspace.settled else { return false }
-        return (settled.isAvailable && settled.list.total != 0) || settled.revealed != nil
+        return (settled.isAvailable && settled.count > 0) || settled.revealed != nil
     }
 
     /// Settled's rows as the list shows them: open, its pages; folded, only a settled chat revealed
     /// from search, if one is. The revealed chat is first when its page doesn't hold it.
     private var settledShownRows: [HermesSession] {
         guard let settled = workspace.settled else { return [] }
-        var rows = settled.isExpanded ? settled.list.rows : []
+        var rows = settled.isExpanded ? settled.rows : []
         if let revealed = settled.revealed, !rows.contains(where: { $0.stableID == revealed.stableID }) {
             rows.insert(revealed, at: 0)
         }
@@ -532,8 +513,7 @@ struct SidebarView: View {
     /// Un-settle, the way a Main row's gives way to Settle.
     @ViewBuilder
     private func settledRow(_ session: HermesSession) -> some View {
-        SessionRow(session: session, workspace: workspace, hoverAction: .unsettle { unsettle(session) },
-                   onHoverChanged: { updateHover(session.stableID, hovering: $0) })
+        SessionRow(session: session, workspace: workspace, hoverAction: .unsettle { unsettle(session) })
             .contextMenu {
                 Button("Un-settle", systemImage: "tray.and.arrow.up") { unsettle(session) }
                 Divider()
@@ -564,23 +544,15 @@ struct SidebarView: View {
     /// still counts them; a snoozed chat opened from search shows even then. Absent when no plugin
     /// answered for the profile, or nothing is set aside.
     @ViewBuilder
-    private func snoozedRegion(rows: [HermesSession], dividers: [String: SidebarRowDivider],
-                               needsAnchor: Bool = false) -> some View {
+    private func snoozedRegion(rows: [HermesSession], dividers: [String: SidebarRowDivider]) -> some View {
         @Bindable var snoozed = workspace.snoozed
         SidebarRegionHeader(title: String(localized: "Snoozed"), count: snoozedCount,
                             isExpanded: $snoozed.isExpanded, showsActivity: snoozed.hasActivity)
-            #if os(macOS)
-            .background {
-                if needsAnchor {
-                    KeptListAnchor()
-                }
-            }
-            #endif
         ForEach(Array(rows.enumerated()), id: \.element.stableID) { index, session in
             let nextID = rows.indices.contains(index + 1) ? rows[index + 1].stableID : nil
             snoozedRow(session)
                 .sidebarRowDivider(dividers[session.stableID] ?? SidebarRowDivider.none,
-                                   isHidden: hidesDivider(after: session.stableID, next: nextID))
+                                   currentID: session.stableID, nextID: nextID, workspace: workspace)
         }
     }
 
@@ -614,8 +586,7 @@ struct SidebarView: View {
     private func snoozedRow(_ session: HermesSession) -> some View {
         SessionRow(session: session, workspace: workspace,
                    hoverAction: .unsnooze { unSnooze(session) },
-                   trailingText: SnoozedTimeText.short(for: session, workspace: workspace),
-                   onHoverChanged: { updateHover(session.stableID, hovering: $0) })
+                   trailingText: SnoozedTimeText.short(for: session, workspace: workspace))
             .contextMenu {
                 Button("Un-snooze", systemImage: "bell") { unSnooze(session) }
                 Menu("Change Snooze", systemImage: "clock.arrow.circlepath") {
@@ -679,8 +650,7 @@ struct SidebarView: View {
     /// pin or archive on Hermes yet, so Delete is all it offers.
     @ViewBuilder
     private func waitingRow(_ session: HermesSession) -> some View {
-        SessionRow(session: session, workspace: workspace,
-                   onHoverChanged: { updateHover(session.stableID, hovering: $0) })
+        SessionRow(session: session, workspace: workspace)
             .contextMenu {
                 Button("Delete…", systemImage: "trash", role: .destructive) { deleting = session }
             }
@@ -698,8 +668,7 @@ struct SidebarView: View {
         let key = session.stableID
         let isUnread = workspace.unread.badge(for: key).isUnread || workspace.unread.readMark(for: key) == .markedUnread
         let muted = workspace.unread.isMuted(key)
-        SessionRow(session: session, workspace: workspace, hoverAction: .settle { archive(session) },
-                   onHoverChanged: { updateHover(session.stableID, hovering: $0) })
+        SessionRow(session: session, workspace: workspace, hoverAction: .settle { archive(session) })
             .contextMenu { contextMenu(for: session) }
             .swipeActions(edge: .leading, allowsFullSwipe: true) {
                 Button(isUnread ? "Read" : "Unread", systemImage: isUnread ? "envelope.open" : "envelope.badge") { toggleRead(key, isUnread: isUnread) }
@@ -847,14 +816,6 @@ struct SidebarView: View {
         await workspace.refreshSessions()
     }
 
-    private func updateHover(_ id: String, hovering: Bool) {
-        if hovering {
-            hoveredRowID = id
-        } else if hoveredRowID == id {
-            hoveredRowID = nil
-        }
-    }
-
     private func commitRename() {
         guard let session = renaming else { return }
         let title = renameText
@@ -897,6 +858,36 @@ struct SidebarView: View {
     }
 }
 
+/// Injects `SidebarHoverModel` and attaches its reset points (`F-P0-1`) plus profile-change
+/// hooks (`F-P1-4`, `F-P1-5`) without bloating `SidebarView.body`'s modifier chain.
+private struct SidebarHoverResets: ViewModifier {
+    let workspace: BotWorkspace
+    let hoverModel: SidebarHoverModel
+    let appearsActive: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .environment(hoverModel)
+            .onHover { hovering in
+                if !hovering { hoverModel.clear() }
+            }
+            .onChange(of: appearsActive) { _, active in
+                if !active { hoverModel.clear() }
+            }
+            .onScrollPhaseChange { _, phase in
+                if phase != .idle { hoverModel.clear() }
+            }
+            .onChange(of: workspace.selectedProfile) {
+                hoverModel.clear()
+                workspace.settled.profileChanged()
+                workspace.search.profileChanged()
+            }
+            .onChange(of: workspace.workingExpanded) { hoverModel.clear() }
+            .onChange(of: workspace.snoozed.isExpanded) { hoverModel.clear() }
+            .onChange(of: workspace.settled.isExpanded) { hoverModel.clear() }
+    }
+}
+
 /// A chat in the list. It reads the selection and its state itself, so picking a chat redraws
 /// rows, not the whole sidebar.
 private struct SessionRow: View {
@@ -904,12 +895,11 @@ private struct SessionRow: View {
     let workspace: BotWorkspace
     var hoverAction: ChatRowHoverAction?
     var trailingText: String?
-    var onHoverChanged: ((Bool) -> Void)?
 
     var body: some View {
         let item = SidebarItem.session(session.stableID)
         let isSelected = workspace.selection == item
-        SidebarRow(isSelected: isSelected, height: SidebarMetrics.chatRowHeight, onHoverChanged: onHoverChanged) {
+        SidebarRow(isSelected: isSelected, height: SidebarMetrics.chatRowHeight, hoverID: session.stableID) {
             workspace.pick(item)
         } label: {
             SidebarChatRow(session: session, workspace: workspace, hoverAction: hoverAction,
@@ -924,6 +914,7 @@ private struct SessionRow: View {
 #if os(macOS)
 private struct SidebarCollapseButton: View {
     let action: () -> Void
+    @Environment(\.appearsActive) private var appearsActive
     @State private var isHovered = false
 
     var body: some View {
@@ -939,7 +930,12 @@ private struct SidebarCollapseButton: View {
                 .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
         .buttonStyle(.plain)
+        .animation(.easeOut(duration: 0.12), value: isHovered)
         .onHover { isHovered = $0 }
+        .onDisappear { isHovered = false }
+        .onChange(of: appearsActive) { _, active in
+            if !active { isHovered = false }
+        }
         .accessibilityLabel("Hide Sidebar")
         .help("Hide Sidebar (⌃⌘S)")
     }
@@ -1402,6 +1398,7 @@ struct SearchField: View {
     var focusRequest = 0
 
     #if os(macOS)
+    @Environment(\.appearsActive) private var appearsActive
     @State private var macFocused = false
     #else
     @FocusState private var focused: Bool
@@ -1409,7 +1406,7 @@ struct SearchField: View {
 
     private var isEmphasized: Bool {
         #if os(macOS)
-        macFocused || !text.isEmpty
+        (macFocused && appearsActive) || !text.isEmpty
         #else
         focused || !text.isEmpty
         #endif
@@ -1459,7 +1456,7 @@ struct SearchField: View {
                 .accessibilityLabel("Clear search")
             } else {
                 #if os(macOS)
-                if !macFocused {
+                if !(macFocused && appearsActive) {
                     Text(verbatim: "⌥⌘F")
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(Theme.placeholderText)
@@ -1479,7 +1476,7 @@ struct SearchField: View {
         #endif
         .background(
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .fill(isEmphasized ? Theme.canvas : Theme.searchFieldFill)
+                .fill(isEmphasized ? Theme.searchFieldFillFocused : Theme.searchFieldFill)
         )
         .overlay(
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)

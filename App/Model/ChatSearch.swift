@@ -131,9 +131,24 @@ final class ChatSearch {
         schedule(after: .zero)
     }
 
+    /// Selected profile switched (`F-P1-5`): immediately re-run an active search against the new
+    /// profile and discard any in-flight results for the previous profile.
+    func profileChanged() {
+        if isActive {
+            schedule(after: .zero)
+        } else {
+            task?.cancel()
+            hits = []
+            shownQuery = ""
+            isLoading = false
+            failure = nil
+        }
+    }
+
     private func run(_ text: String) async {
         guard let workspace else { return }
         let filter = filter
+        let selectedProfile = workspace.selectedProfile
         var found: [Hit] = []
         var reach = Reach.fullText
         var failure: String?
@@ -143,8 +158,10 @@ final class ChatSearch {
             // quick search doesn't show one list and then another.
             let titles = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(400))
-                guard let self, !Task.isCancelled, text == self.query.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
-                let matches = Self.titleHits(text, filter: filter, in: workspace)
+                guard let self, !Task.isCancelled,
+                      text == self.query.trimmingCharacters(in: .whitespacesAndNewlines),
+                      workspace.selectedProfile == selectedProfile else { return }
+                let matches = Self.titleHits(text, filter: filter, profile: selectedProfile, in: workspace)
                 guard !matches.isEmpty else { return }
                 withAnimation(.smooth(duration: 0.2)) {
                     self.hits = matches
@@ -155,21 +172,23 @@ final class ChatSearch {
             }
             defer { titles.cancel() }
             do {
-                found = try await fullText(text, filter: filter, roster: roster, workspace: workspace)
+                found = try await fullText(text, filter: filter, selectedProfile: selectedProfile, roster: roster, workspace: workspace)
                 titles.cancel()
             } catch is CancellationError {
                 return
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, workspace.selectedProfile == selectedProfile else { return }
                 // Titles still match: show them, and say why that's all (`docs/setup.md` §4.7).
                 failure = String(localized: "Couldn't search what was said (\(error.localizedDescription)). Showing titles that match.")
-                found = Self.titleHits(text, filter: filter, in: workspace)
+                found = Self.titleHits(text, filter: filter, profile: selectedProfile, in: workspace)
             }
         } else {
             reach = workspace.connection.isOnline ? .titlesOnly : .savedTitles
-            found = Self.titleHits(text, filter: filter, in: workspace)
+            found = Self.titleHits(text, filter: filter, profile: selectedProfile, in: workspace)
         }
-        guard !Task.isCancelled, text == query.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+        guard !Task.isCancelled,
+              text == query.trimmingCharacters(in: .whitespacesAndNewlines),
+              workspace.selectedProfile == selectedProfile else { return }
         withAnimation(.smooth(duration: 0.2)) {
             hits = found
             shownQuery = text
@@ -180,26 +199,26 @@ final class ChatSearch {
         announce()
     }
 
-    /// Chats whose title matches, from the list the app has. Scheduled runs are found only under
-    /// Tasks: they aren't chats, and the list keeps them apart (`docs/inbox.md` §5).
-    private static func titleHits(_ text: String, filter: Filter, in workspace: BotWorkspace) -> [Hit] {
+    /// Chats whose title matches within `profile`, from the list the app has. Scheduled runs are
+    /// found only under Tasks: they aren't chats, and the list keeps them apart (`docs/inbox.md` §5).
+    private static func titleHits(_ text: String, filter: Filter, profile: String, in workspace: BotWorkspace) -> [Hit] {
         let listed = filter == .tasks ? workspace.allSessions.filter(\.isScheduledRun) : workspace.sessions
-        return SessionSearch.titleMatches(text, in: listed)
+        return SessionSearch.titleMatches(text, in: listed, profile: profile, home: workspace.bot.profileName)
             .filter { _ in filter != .bots }
             .map { Hit(result: SessionSearchResult(sessionID: $0.id, lineageRoot: $0.lineageRootID, title: $0.title, preview: $0.listPreview,
                                                    snippet: $0.listPreview ?? "", source: $0.source, model: $0.model,
                                                    sessionStarted: $0.startedAt, lastActive: $0.lastActive)) }
     }
 
-    /// The gateway's search: the default profile, and each Bot's for All and Bots. Only Tasks
-    /// finds scheduled runs; every other filter leaves them out.
+    /// The gateway's search scoped to `selectedProfile` (`F-P1-5`). Only Tasks finds scheduled
+    /// runs; every other filter leaves them out.
     ///
     /// The gateway over-fetches five messages per result and stops at the newest ones, so its window
     /// (500 messages at 100, 200 at 40) decides how far back a common word can be found: a chat that
     /// says it many times eats the window and older chats never appear (`docs/search.md` §2). Ask
     /// for the gateway's maximum, then show what it returns.
-    private func fullText(_ text: String, filter: Filter, roster: BotRoster, workspace: BotWorkspace) async throws -> [Hit] {
-        let profile = workspace.bot.profileName
+    private func fullText(_ text: String, filter: Filter, selectedProfile: String, roster: BotRoster, workspace: BotWorkspace) async throws -> [Hit] {
+        let profile: String? = workspace.isHomeProfile(named: selectedProfile) ? workspace.bot.profileName : selectedProfile
         let limit = Self.resultLimit
         var found: [Hit] = []
         switch filter {
@@ -209,26 +228,15 @@ final class ChatSearch {
         case .tasks:
             found = ScheduledRuns.shown(SessionSearch.said(try await roster.searchSessions(text, limit: limit, profile: profile, sources: [SessionSearch.taskSource], excludeSources: [])))
                 .map { Hit(result: $0) }
-        case .bots, .all:
-            if filter == .all {
-                found = SessionSearch.said(try await roster.searchSessions(text, limit: limit, profile: profile, sources: [], excludeSources: [SessionSearch.taskSource]))
-                    .map { Hit(result: $0) }
+        case .bots:
+            if let bot = roster.bot(named: selectedProfile), !bot.isDefault {
+                let results = try await roster.searchSessions(text, limit: limit, profile: bot.name, sources: [],
+                                                              excludeSources: [SessionSearch.taskSource])
+                found = SessionSearch.said(results).map { Hit(result: $0, botName: bot.name) }
             }
-            // One search per Bot (its profile), in parallel.
-            let bots = roster.visibleBots.filter { !$0.isDefault }.map(\.name)
-            let perBot = try await withThrowingTaskGroup(of: [Hit].self) { group in
-                for name in bots {
-                    group.addTask {
-                        let results = (try? await roster.searchSessions(text, limit: 10, profile: name, sources: [],
-                                                                         excludeSources: [SessionSearch.taskSource])) ?? []
-                        return SessionSearch.said(results).map { Hit(result: $0, botName: name) }
-                    }
-                }
-                var all: [Hit] = []
-                for try await hits in group { all += hits }
-                return all
-            }
-            found += perBot
+        case .all:
+            found = SessionSearch.said(try await roster.searchSessions(text, limit: limit, profile: profile, sources: [], excludeSources: [SessionSearch.taskSource]))
+                .map { Hit(result: $0) }
             found = RowTime.ordered(found, pinned: { _ in false }) { self.time(of: $0) }
         }
         return found
@@ -258,9 +266,14 @@ final class ChatSearch {
                   [chat.id, chat.resolvedID].contains(result.sessionID) || result.lineageRoot == chat.id else { return nil }
             return roster.rowTime(for: bot)
         }
-        let keys = [result.lineageRoot, result.sessionID].compactMap { $0 }
+        let selectedProfile = workspace.selectedProfile
+        let foreignProfile = workspace.isHomeProfile(named: selectedProfile) ? nil : selectedProfile
+        let rawKeys = [result.lineageRoot, result.sessionID].compactMap { $0 }
+        let keys = rawKeys.map { ProfileRowKey.key(profile: foreignProfile, lineageID: $0) } + rawKeys
         if let session = keys.lazy.compactMap(workspace.session(forKey:)).first
-            ?? workspace.sessions.first(where: { $0.id == result.sessionID }) {
+            ?? workspace.sessions.first(where: {
+                $0.id == result.sessionID && ProfileRows.profileName(of: $0, home: workspace.bot.profileName) == selectedProfile
+            }) {
             return workspace.rowTime(session)
         }
         return nil
@@ -289,8 +302,12 @@ final class ChatSearch {
             return .task(name: hit.result.title ?? String(localized: "Task"))
         }
         // Hermes says archived, unless the list here already has it back (un-settled since).
-        let key = hit.result.lineageRoot ?? hit.result.sessionID
-        if workspace.isSettled(key) || (hit.result.archived && workspace.session(forKey: key)?.archived != false) {
+        let selectedProfile = workspace.selectedProfile
+        let foreignProfile = workspace.isHomeProfile(named: selectedProfile) ? nil : selectedProfile
+        let rawKey = hit.result.lineageRoot ?? hit.result.sessionID
+        let key = ProfileRowKey.key(profile: foreignProfile, lineageID: rawKey)
+        if workspace.isSettled(key) || workspace.isSettled(rawKey)
+            || (hit.result.archived && (workspace.session(forKey: key)?.archived != false && workspace.session(forKey: rawKey)?.archived != false)) {
             return .settled
         }
         return nil

@@ -1,5 +1,8 @@
 import HermesKit
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 /// Sidebar sizes per platform, from the Elyx rows (`navRow`, `sessionRow`, `botRow`,
 /// `sectionHeader` on iPhone and iPad; `macSidebarRow` on the Mac).
@@ -63,9 +66,25 @@ enum SidebarMetrics {
     /// The rows' inset from the sidebar's edges; the highlight sits inside it (`10 pt` outer grid,
     /// `18 pt` content grid with `rowPadding = 8`).
     static let listInset: CGFloat = 10
+    #if os(macOS)
+    /// macOS `List(.plain)` adds ~8.5 pt implicit cell padding on each side, so `10 pt` lands row
+    /// text on the `18.5 pt` content axis aligned with `.listRowBackground` at `10 pt`.
+    static var rowInsets: EdgeInsets {
+        EdgeInsets(top: 0, leading: listInset, bottom: 0, trailing: listInset)
+    }
+    /// Floating card rows draw their own rounded border inside the cell: `~8.5 pt` implicit inset
+    /// + `1.5 pt` lands the outer card edge at `10 pt` and its `8 pt`-padded content at `18 pt`.
+    static var cardRowInsets: EdgeInsets {
+        EdgeInsets(top: 2, leading: 1.5, bottom: 10, trailing: 1.5)
+    }
+    #else
     static var rowInsets: EdgeInsets {
         EdgeInsets(top: 0, leading: listInset + rowPadding, bottom: 0, trailing: listInset + rowPadding)
     }
+    static var cardRowInsets: EdgeInsets {
+        EdgeInsets(top: 2, leading: listInset, bottom: 10, trailing: listInset)
+    }
+    #endif
 }
 
 extension EnvironmentValues {
@@ -89,15 +108,20 @@ extension EnvironmentValues {
 struct SidebarRow<Label: View>: View {
     let isSelected: Bool
     var height: CGFloat = SidebarMetrics.rowHeight
-    var onHoverChanged: ((Bool) -> Void)?
+    /// Stable identifier for single-select hover tracking (`SidebarHoverModel`). Rows without an
+    /// explicit id fall back to a per-instance UUID.
+    var hoverID: String?
     let action: () -> Void
     @ViewBuilder let label: Label
 
     @Environment(\.sidebarShowsSelection) private var showsSelection
-    @State private var isHovered = false
+    @Environment(SidebarHoverModel.self) private var hoverModel: SidebarHoverModel?
+    @State private var fallbackHoverID = UUID().uuidString
 
     var body: some View {
         let isLit = isSelected && showsSelection
+        let hoverTarget = SidebarHoverModel.Target.row(hoverID ?? fallbackHoverID)
+        let isHovered = hoverModel?.isHovered(hoverTarget) ?? false
         Button(action: action) {
             label
                 .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
@@ -107,8 +131,7 @@ struct SidebarRow<Label: View>: View {
         .foregroundStyle(Theme.primaryText)
         .accessibilityAddTraits(isLit ? .isSelected : [])
         .onHover { hovering in
-            isHovered = hovering
-            onHoverChanged?(hovering)
+            hoverModel?.set(hoverTarget, hovering: hovering)
         }
         .environment(\.sidebarRowHovered, isHovered)
         .environment(\.sidebarRowSelected, isLit)
@@ -135,16 +158,47 @@ struct SidebarRowInsets: ViewModifier {
 
 extension View {
     /// Draws a soft inset divider aligned with the row's text (`10pt` inside the row card edges).
-    /// Set `isHidden` to suppress the line above/below selected or hovered rows.
-    func sidebarRowDivider(_ divider: SidebarRowDivider, isHidden: Bool = false) -> some View {
-        modifier(SidebarRowDividerModifier(divider: divider, isHidden: isHidden))
+    /// Subscribes locally to `SidebarHoverModel` and `workspace.selection` for `currentID` and
+    /// `nextID` so hovering or picking a row redraws only adjacent dividers (`O(1)`).
+    func sidebarRowDivider(
+        _ divider: SidebarRowDivider,
+        isHidden: Bool = false,
+        currentID: String? = nil,
+        nextID: String? = nil,
+        workspace: BotWorkspace? = nil
+    ) -> some View {
+        modifier(SidebarRowDividerModifier(
+            divider: divider,
+            isHidden: isHidden,
+            currentID: currentID,
+            nextID: nextID,
+            workspace: workspace
+        ))
     }
 }
 
 struct SidebarRowDividerModifier: ViewModifier {
     let divider: SidebarRowDivider
     var isHidden = false
+    var currentID: String?
+    var nextID: String?
+    var workspace: BotWorkspace?
+
     @Environment(\.displayScale) private var displayScale
+    @Environment(SidebarHoverModel.self) private var hoverModel: SidebarHoverModel?
+
+    private var hidesLine: Bool {
+        if isHidden { return true }
+        if let currentID {
+            if hoverModel?.isHovered(.row(currentID)) == true { return true }
+            if workspace?.selection == .session(currentID) { return true }
+        }
+        if let nextID {
+            if hoverModel?.isHovered(.row(nextID)) == true { return true }
+            if workspace?.selection == .session(nextID) { return true }
+        }
+        return false
+    }
 
     func body(content: Content) -> some View {
         content
@@ -156,7 +210,7 @@ struct SidebarRowDividerModifier: ViewModifier {
                         .fill(divider == .section ? Theme.sectionSeparator : Theme.rowSeparator)
                         // One physical pixel, a thread at every scale.
                         .frame(height: 1 / max(displayScale, 1))
-                        .opacity(isHidden ? 0 : 1)
+                        .opacity(hidesLine ? 0 : 1)
                         .accessibilityHidden(true)
                 }
             }
@@ -171,9 +225,11 @@ struct SidebarRegionHeader: View {
     @Binding var isExpanded: Bool
     var showsActivity = false
 
-    @State private var isHovered = false
+    @Environment(SidebarHoverModel.self) private var hoverModel: SidebarHoverModel?
 
     var body: some View {
+        let hoverTarget = SidebarHoverModel.Target.region(title)
+        let isHovered = hoverModel?.isHovered(hoverTarget) ?? false
         Button {
             withAnimation(Theme.snappy) { isExpanded.toggle() }
         } label: {
@@ -205,36 +261,29 @@ struct SidebarRegionHeader: View {
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
                 .background(Theme.controlFill.opacity(isHovered ? 0.8 : 0.55), in: Capsule())
-                // Hang the pill's trailing padding slightly so the chevron aligns visually with
-                // the 18 pt right-edge timestamp axis above it.
-                .padding(.trailing, -4)
             }
             .font(.system(size: 10.5, weight: .semibold))
             .foregroundStyle(isHovered ? Theme.secondaryText : Theme.mutedMetaText)
-            .padding(.horizontal, SidebarMetrics.rowPadding)
             .padding(.vertical, 5)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(isHovered ? Theme.rowHover : .clear)
-                    .animation(.easeOut(duration: 0.12), value: isHovered)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
+        .onHover { hoverModel?.set(hoverTarget, hovering: $0) }
         .help(showsActivity
             ? String(localized: "New activity in \(title)")
             : String(localized: "\(isExpanded ? "Collapse" : "Expand") \(title)"))
-        .padding(.top, 16)
+        .padding(.top, 14)
         .padding(.bottom, 2)
-        .listRowInsets(EdgeInsets(
-            top: 0,
-            leading: SidebarMetrics.listInset,
-            bottom: 0,
-            trailing: SidebarMetrics.listInset
-        ))
+        .listRowInsets(SidebarMetrics.rowInsets)
         .listRowSeparator(.hidden)
-        .listRowBackground(Color.clear)
+        .listRowBackground(
+            RoundedRectangle(cornerRadius: SidebarMetrics.rowRadius, style: .continuous)
+                .fill(isHovered ? Theme.rowHover : .clear)
+                .padding(.horizontal, SidebarMetrics.listInset)
+                .padding(.top, 14)
+                .padding(.bottom, 2)
+                .animation(.easeOut(duration: 0.12), value: isHovered)
+        )
         .accessibilityLabel(accessibilityLabel)
         .accessibilityValue(isExpanded ? Text("Expanded") : Text("Collapsed"))
         .accessibilityAddTraits(.isHeader)
@@ -378,6 +427,7 @@ struct SidebarFooter: View {
         .padding(.vertical, 6)
         .frame(minHeight: SidebarMetrics.footerHeight)
         #endif
+        .background(Theme.sidebar)
         .overlay(alignment: .top) {
             Rectangle()
                 .fill(Theme.hairline)
@@ -403,6 +453,7 @@ private struct SidebarFooterButton: View {
     let identifier: String
     let action: () -> Void
 
+    @Environment(\.appearsActive) private var appearsActive
     @State private var isHovered = false
     #if os(macOS)
     private let iconSize: CGFloat = 14
@@ -426,7 +477,12 @@ private struct SidebarFooterButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .animation(.easeOut(duration: 0.12), value: isHovered)
         .onHover { isHovered = $0 }
+        .onDisappear { isHovered = false }
+        .onChange(of: appearsActive) { _, active in
+            if !active { isHovered = false }
+        }
         .accessibilityLabel(Text(verbatim: label))
         .accessibilityIdentifier(identifier)
         .help(Text(verbatim: shortcut.map { "\(label) (\($0))" } ?? label))
@@ -483,26 +539,30 @@ struct SidebarState: View {
 /// hit testing, and SwiftUI hides it from both as well (`docs/inbox.md` §6).
 struct KeptList<Rows: View>: View {
     let isShown: Bool
+    var onScrollStart: (() -> Void)?
     @ViewBuilder let rows: Rows
     @State private var scroll = KeptListScroll()
 
     var body: some View {
         List {
             rows
-                .scrollIndicators(.automatic)
         }
-            .scrollIndicators(.automatic)
-            .environment(\.keptListScroll, scroll)
-            .opacity(isShown ? 1 : 0)
-            .allowsHitTesting(isShown)
-            .accessibilityHidden(!isShown)
-            .zIndex(isShown ? 1 : 0)
-            .onChange(of: isShown, initial: true) { scroll.isShown = isShown }
+        .background {
+            OverlayScrollerLock(
+                onAttach: { scroll.attach($0) },
+                onScrollStart: onScrollStart
+            )
+        }
+        .opacity(isShown ? 1 : 0)
+        .allowsHitTesting(isShown)
+        .accessibilityHidden(!isShown)
+        .zIndex(isShown ? 1 : 0)
+        .onChange(of: isShown, initial: true) { scroll.isShown = isShown }
     }
 }
 
-/// The scroll view behind a `KeptList`, found by `KeptListAnchor` from inside one of its rows,
-/// since SwiftUI doesn't hand out the `NSScrollView` it draws a `List` with.
+/// The scroll view behind a `KeptList`, attached by `OverlayScrollerLock` so visibility changes
+/// toggle `NSScrollView.isHidden` without tearing down the list.
 final class KeptListScroll {
     private weak var view: NSScrollView?
     var isShown = true {
@@ -516,50 +576,151 @@ final class KeptListScroll {
 
     private func apply() {
         guard let view else { return }
-        // Overlay scrollers float over the list and take no width, whatever the system's
-        // "Show scroll bars" setting asks for.
-        view.scrollerStyle = .overlay
         guard view.isHidden == isShown else { return }
         view.isHidden = !isShown
     }
 }
 
-extension EnvironmentValues {
-    @Entry var keptListScroll: KeptListScroll?
-}
+/// Persistent overlay-scroller lock (`F-P0-2`) placed in the outer `.background` of a `List` or
+/// `ScrollView` (`KeptList`, `TranscriptView`). Listens for system scroller style changes
+/// (`NSScroller.preferredScrollerStyleDidChangeNotification`, e.g. connecting a mouse or toggling
+/// "Always show scroll bars") and restores `.overlay` asynchronously so row widths never jump.
+struct OverlayScrollerLock: NSViewRepresentable {
+    var onAttach: ((NSScrollView) -> Void)?
+    var onScrollStart: (() -> Void)?
 
-/// Sits behind a row that every `KeptList` draws first, and tells the list's `KeptListScroll`
-/// which scroll view it's in. The row can scroll away later; the scroll view stays.
-struct KeptListAnchor: NSViewRepresentable {
-    @Environment(\.keptListScroll) private var scroll
+    func makeNSView(context: Context) -> LockView { LockView() }
 
-    func makeNSView(context: Context) -> AnchorView { AnchorView() }
-
-    func updateNSView(_ view: AnchorView, context: Context) {
-        view.scroll = scroll
-        view.attach()
+    func updateNSView(_ view: LockView, context: Context) {
+        view.onAttach = onAttach
+        view.onScrollStart = onScrollStart
+        view.attachIfNeeded()
     }
 
-    final class AnchorView: NSView {
-        weak var scroll: KeptListScroll?
+    final class LockView: NSView {
+        var onAttach: ((NSScrollView) -> Void)?
+        var onScrollStart: (() -> Void)?
 
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            attach()
+        private weak var scrollView: NSScrollView?
+        nonisolated(unsafe) private var styleObserver: (any NSObjectProtocol)?
+        nonisolated(unsafe) private var liveScrollObserver: (any NSObjectProtocol)?
+
+        deinit {
+            if let styleObserver { NotificationCenter.default.removeObserver(styleObserver) }
+            if let liveScrollObserver { NotificationCenter.default.removeObserver(liveScrollObserver) }
         }
 
-        override func layout() {
-            super.layout()
-            // SwiftUI can put the list back on legacy scrollers after the first attach; every
-            // layout pass puts it back on overlay ones, which take no width.
-            if let scrollView = enclosingScrollView, scrollView.scrollerStyle != .overlay {
-                scrollView.scrollerStyle = .overlay
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            super.viewWillMove(toWindow: newWindow)
+            if newWindow == nil {
+                tearDownObservers()
+                scrollView = nil
             }
         }
 
-        func attach() {
-            guard window != nil, let scroll, let scrollView = enclosingScrollView else { return }
-            scroll.attach(scrollView)
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window != nil else { return }
+            attachIfNeeded()
+            // SwiftUI may insert the sibling NSScrollView later in the same mount pass.
+            DispatchQueue.main.async { [weak self] in
+                self?.attachIfNeeded()
+            }
+        }
+
+        func attachIfNeeded() {
+            guard window != nil else { return }
+            if let current = scrollView, current.window != nil {
+                enforceOverlayAsync(on: current)
+                return
+            }
+            guard let found = Self.findScrollView(from: self) else { return }
+            if scrollView !== found {
+                tearDownObservers()
+                scrollView = found
+                installObservers(for: found)
+            }
+            onAttach?(found)
+            enforceOverlayAsync(on: found)
+        }
+
+        private func installObservers(for target: NSScrollView) {
+            styleObserver = NotificationCenter.default.addObserver(
+                forName: NSScroller.preferredScrollerStyleDidChangeNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let scrollView = self.scrollView else { return }
+                    self.enforceOverlayAsync(on: scrollView)
+                }
+            }
+            liveScrollObserver = NotificationCenter.default.addObserver(
+                forName: NSScrollView.willStartLiveScrollNotification,
+                object: target,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.onScrollStart?()
+                }
+            }
+        }
+
+        private func tearDownObservers() {
+            if let styleObserver {
+                NotificationCenter.default.removeObserver(styleObserver)
+                self.styleObserver = nil
+            }
+            if let liveScrollObserver {
+                NotificationCenter.default.removeObserver(liveScrollObserver)
+                self.liveScrollObserver = nil
+            }
+        }
+
+        private func enforceOverlayAsync(on target: NSScrollView) {
+            DispatchQueue.main.async { [weak target] in
+                guard let target, target.window != nil else { return }
+                if target.scrollerStyle != .overlay {
+                    target.scrollerStyle = .overlay
+                }
+            }
+        }
+
+        /// Finds the `NSScrollView` paired with this background representable: enclosing first,
+        /// then sibling subtrees inside the SwiftUI `.background` container (matching bounds when
+        /// available so split views never cross-bind).
+        private static func findScrollView(from view: NSView) -> NSScrollView? {
+            if let enclosing = view.enclosingScrollView {
+                return enclosing
+            }
+            var current: NSView? = view
+            var fallback: NSScrollView?
+            for _ in 0..<4 {
+                guard let parent = current?.superview else { break }
+                let mySize = view.bounds.size
+                for sibling in parent.subviews where sibling !== current {
+                    for candidate in scrollViews(in: sibling) {
+                        if mySize.width > 1, mySize.height > 1,
+                           abs(candidate.bounds.width - mySize.width) < 4,
+                           abs(candidate.bounds.height - mySize.height) < 4 {
+                            return candidate
+                        }
+                        if fallback == nil { fallback = candidate }
+                    }
+                }
+                if let fallback { return fallback }
+                current = parent
+            }
+            return fallback
+        }
+
+        private static func scrollViews(in root: NSView) -> [NSScrollView] {
+            if let scroll = root as? NSScrollView { return [scroll] }
+            var found: [NSScrollView] = []
+            for child in root.subviews {
+                found.append(contentsOf: scrollViews(in: child))
+            }
+            return found
         }
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }

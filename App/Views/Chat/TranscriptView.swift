@@ -393,7 +393,9 @@ struct TranscriptView: View {
                 keepsTop = false
             }
         })
-        .scrollIndicators(.automatic)
+        #if os(macOS)
+        .background(OverlayScrollerLock())
+        #endif
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .defaultScrollAnchor(sizeChangeAnchor, for: .sizeChanges)
@@ -3023,9 +3025,6 @@ extension ScrollHoldFinder: NSViewRepresentable {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             if let scroll = enclosingScrollView {
-                // An overlay scroller floats over the transcript and takes no width, even when
-                // the system asks for legacy scrollers.
-                scroll.scrollerStyle = .overlay
                 hold?.view = scroll
             }
         }

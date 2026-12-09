@@ -66,14 +66,19 @@ nonisolated enum Theme {
         increasedContrastLight: .black.opacity(0.16), increasedContrastDark: .white.opacity(0.15)
     )
     /// A sidebar row under the pointer.
-    static let rowHover = Color(light: .black.opacity(0.035), dark: .white.opacity(0.05))
+    static let rowHover = Color(
+        light: .black.opacity(0.035),
+        dark: .white.opacity(0.05),
+        increasedContrastLight: .black.opacity(0.08),
+        increasedContrastDark: .white.opacity(0.09)
+    )
     /// Opaque composite of `rowHover` over `sidebar`, used for zero-reflow fade masks behind
     /// hovered row actions.
     static let rowHoverOpaque = Color(
         light: Color(.sRGB, red: 0.9347, green: 0.9347, blue: 0.9385),
         dark: Color(.sRGB, red: 0.1171, green: 0.1171, blue: 0.1283),
-        increasedContrastLight: Color(.sRGB, red: 0.9158, green: 0.9158, blue: 0.9272),
-        increasedContrastDark: Color(.sRGB, red: 0.1096, green: 0.1096, blue: 0.1208)
+        increasedContrastLight: Color(.sRGB, red: 0.8731, green: 0.8731, blue: 0.8839),
+        increasedContrastDark: Color(.sRGB, red: 0.1471, green: 0.1471, blue: 0.1578)
     )
     /// Opaque composite of `rowSelected` over `sidebar`, used for zero-reflow fade masks behind
     /// hovered actions on a selected row.
@@ -90,6 +95,14 @@ nonisolated enum Theme {
         increasedContrastLight: Color(.sRGB, red: 1, green: 1, blue: 1),
         increasedContrastDark: Color(.sRGB, red: 0.1804, green: 0.1804, blue: 0.2039)
     )
+    /// Hovered state for floating row action capsules: lifts cleanly in Dark Mode (`#2E2E35`) and
+    /// steps ≥8 levels in Light Mode so pointer feedback never collapses into a darker cavity.
+    static let hoverPillFillHover = Color(
+        light: Color(.sRGB, red: 0.9412, green: 0.9412, blue: 0.9529),
+        dark: Color(.sRGB, red: 0.1804, green: 0.1804, blue: 0.2078),
+        increasedContrastLight: Color(.sRGB, red: 0.898, green: 0.898, blue: 0.9176),
+        increasedContrastDark: Color(.sRGB, red: 0.2275, green: 0.2275, blue: 0.2588)
+    )
     /// Unfocused sidebar search field: a light paper lift clearly separated from `rowSelected`.
     static let searchFieldFill = Color(
         light: Color(.sRGB, red: 1, green: 1, blue: 1, opacity: 0.75),
@@ -97,12 +110,27 @@ nonisolated enum Theme {
         increasedContrastLight: Color(.sRGB, red: 1, green: 1, blue: 1, opacity: 0.92),
         increasedContrastDark: Color(.sRGB, red: 1, green: 1, blue: 1, opacity: 0.1)
     )
+    /// Focused or non-empty sidebar search field: pure white in Light Mode, lifted `#1D1D22` in
+    /// Dark Mode so focus elevates instead of sinking toward `Theme.canvas`.
+    static let searchFieldFillFocused = Color(
+        light: Color(.sRGB, red: 1, green: 1, blue: 1),
+        dark: Color(.sRGB, red: 0.1137, green: 0.1137, blue: 0.1333),
+        increasedContrastLight: Color(.sRGB, red: 1, green: 1, blue: 1),
+        increasedContrastDark: Color(.sRGB, red: 0.1373, green: 0.1373, blue: 0.1608)
+    )
+    /// Hovered fill for the pinned Bot main chat card in the sidebar.
+    static let botCardHoverFill = Color(
+        light: Color(.sRGB, red: 0.9725, green: 0.9725, blue: 0.9804),
+        dark: Color(.sRGB, red: 0.1216, green: 0.1216, blue: 0.1412),
+        increasedContrastLight: Color(.sRGB, red: 0.949, green: 0.949, blue: 0.9608),
+        increasedContrastDark: Color(.sRGB, red: 0.1412, green: 0.1412, blue: 0.1647)
+    )
     /// Monochrome selected fill for the pinned Bot main chat card in the sidebar.
     static let botCardSelectedFill = Color(
-        light: Color(.sRGB, red: 0.9412, green: 0.9412, blue: 0.949),
-        dark: Color(.sRGB, red: 0.1255, green: 0.1255, blue: 0.1412),
-        increasedContrastLight: Color(.sRGB, red: 0.902, green: 0.902, blue: 0.9176),
-        increasedContrastDark: Color(.sRGB, red: 0.1608, green: 0.1608, blue: 0.1843)
+        light: Color(.sRGB, red: 0.9333, green: 0.9333, blue: 0.949),
+        dark: Color(.sRGB, red: 0.1412, green: 0.1412, blue: 0.1647),
+        increasedContrastLight: Color(.sRGB, red: 0.8902, green: 0.8902, blue: 0.9098),
+        increasedContrastDark: Color(.sRGB, red: 0.1725, green: 0.1725, blue: 0.2)
     )
     /// A row's swipe actions. The system draws their symbols white on the tint in both modes, so
     /// ink (white in Dark Mode) hid Read's envelope: the main action is ink in Light Mode and a

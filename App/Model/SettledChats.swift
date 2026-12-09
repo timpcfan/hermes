@@ -19,7 +19,8 @@ final class SettledChats {
             UserDefaults.standard.set(isExpanded, forKey: Self.expandedKey(gateway))
             if isExpanded {
                 hasActivity = false
-                noteSeen(list.rows.first?.lastActive ?? newestActivity)
+                let profile = currentProfile
+                noteSeen(list.rows.first?.lastActive ?? newestActivityByProfile[profile], profile: profile)
                 if list.rows.isEmpty { Task { await loadFirst() } }
             } else {
                 // Folded: no rows kept, nothing loading; the next open starts at the top.
@@ -39,22 +40,61 @@ final class SettledChats {
     var revealed: HermesSession?
 
     @ObservationIgnored private let gateway: UUID
-    /// The newest activity among the settled chats when the person last looked (kept per gateway).
-    @ObservationIgnored private var seenActivity: Date?
-    @ObservationIgnored private var newestActivity: Date?
+    /// The profile currently loaded in `list`, so profile switches reset immediately without
+    /// waiting for the 300 ms debounce or letting an older profile's in-flight page land (`F-P1-4`).
+    @ObservationIgnored private var loadedProfile: String
+    /// The newest activity among settled chats when the person last looked, per `(gateway, profile)`.
+    @ObservationIgnored private var seenActivityByProfile: [String: Date] = [:]
+    @ObservationIgnored private var newestActivityByProfile: [String: Date] = [:]
     @ObservationIgnored private var countTask: Task<Void, Never>?
     @ObservationIgnored private static let log = Logger(subsystem: "co.caffeinatedcode.hermes", category: "settled")
+
+    // TODO(FIX-A): IOSChatList.swift (:390, :396, :409, :422) belongs to Worker C's file boundary.
+    // During merge, switch its 4 direct `settled.list.*` reads to `settled.count > 0`,
+    // `settled.rows`, `settled.list.total != nil ? settled.count : nil`, and `settled.rows.isEmpty`
+    // (keeping `:426` `settled.list.hasMore` unchanged), and pass `showsActivity: !workspace.workingExpanded`
+    // to Working's `SidebarRegionHeader` at `:259`.
 
     init(workspace: BotWorkspace) {
         self.workspace = workspace
         gateway = workspace.id
+        let initialProfile = Self.resolveProfile(in: workspace)
+        loadedProfile = initialProfile
         isExpanded = UserDefaults.standard.bool(forKey: Self.expandedKey(workspace.id))
-        let seen = UserDefaults.standard.double(forKey: Self.seenKey(workspace.id))
-        seenActivity = seen > 0 ? Date(timeIntervalSince1970: seen) : nil
+        if let seen = Self.loadSeenActivity(gateway: workspace.id, profile: initialProfile) {
+            seenActivityByProfile[initialProfile] = seen
+        }
     }
 
     private static func expandedKey(_ id: UUID) -> String { "inbox.settledExpanded.\(id.uuidString)" }
-    private static func seenKey(_ id: UUID) -> String { "inbox.settledSeen.\(id.uuidString)" }
+    private static func legacySeenKey(_ id: UUID) -> String { "inbox.settledSeen.\(id.uuidString)" }
+    private static func seenKey(_ id: UUID, profile: String) -> String { "inbox.settledSeen.\(id.uuidString).\(profile)" }
+
+    private static func resolveProfile(in workspace: BotWorkspace) -> String {
+        if let scoped = workspace.inboxScope.profile?.trimmingCharacters(in: .whitespacesAndNewlines), !scoped.isEmpty {
+            return scoped
+        }
+        return workspace.selectedProfile
+    }
+
+    private var currentProfile: String {
+        guard let workspace else { return loadedProfile }
+        return Self.resolveProfile(in: workspace)
+    }
+
+    private static func loadSeenActivity(gateway: UUID, profile: String) -> Date? {
+        let perProfile = UserDefaults.standard.double(forKey: seenKey(gateway, profile: profile))
+        if perProfile > 0 { return Date(timeIntervalSince1970: perProfile) }
+        let legacy = UserDefaults.standard.double(forKey: legacySeenKey(gateway))
+        return legacy > 0 ? Date(timeIntervalSince1970: legacy) : nil
+    }
+
+    private func seenActivity(for profile: String) -> Date? {
+        if let cached = seenActivityByProfile[profile] { return cached }
+        let loaded = Self.loadSeenActivity(gateway: gateway, profile: profile)
+        if let loaded { seenActivityByProfile[profile] = loaded }
+        return loaded
+    }
 
     private var client: BackendClient? { workspace?.roster?.boardClient }
 
@@ -64,64 +104,102 @@ final class SettledChats {
 
     // MARK: Reading
 
+    /// The selected profile changed (`F-P1-4`): cancel any pending read, clear the previous
+    /// profile's rows and total immediately, and fetch the new profile directly.
+    func profileChanged() {
+        let targetProfile = currentProfile
+        loadedProfile = targetProfile
+        countTask?.cancel()
+        countTask = nil
+        let generation = list.resetForProfileChange()
+        hasActivity = false
+        isLoading = false
+        guard client != nil else {
+            if isAvailable { isAvailable = false }
+            return
+        }
+        countTask = Task { [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            if self.isExpanded {
+                await self.load(offset: 0, limit: SettledList.firstPage, generation: generation, expectedProfile: targetProfile)
+            } else {
+                await self.readCount(generation: generation, expectedProfile: targetProfile)
+            }
+            if self.loadedProfile == targetProfile, self.list.generation == generation {
+                self.countTask = nil
+            }
+        }
+    }
+
     /// The list moved (a refresh, `sessions.changed`): the count, and the open rows from the top.
     /// Calls close together share one read.
     func refresh() {
+        if loadedProfile != currentProfile {
+            profileChanged()
+            return
+        }
         guard client != nil else {
             if isAvailable { isAvailable = false }
             return
         }
         guard countTask == nil else { return }
+        let targetProfile = currentProfile
         countTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(300))
-            guard let self, !Task.isCancelled else { return }
+            guard let self, !Task.isCancelled, self.currentProfile == targetProfile else { return }
             if self.isExpanded {
-                await self.reload()
+                await self.reload(expectedProfile: targetProfile)
             } else {
-                await self.readCount()
+                await self.readCount(generation: self.list.generation, expectedProfile: targetProfile)
             }
-            self.countTask = nil
+            if self.loadedProfile == targetProfile {
+                self.countTask = nil
+            }
         }
     }
 
     /// The count, and the newest settled chat's activity for the header's dot.
-    private func readCount() async {
+    private func readCount(generation: Int, expectedProfile: String) async {
         guard let workspace else { return }
         do {
-            let page = try await settledPage(limit: 1, offset: 0, home: workspace.bot.profileName)
+            let page = try await settledPage(limit: 1, offset: 0, profile: expectedProfile, home: workspace.bot.profileName)
+            guard !Task.isCancelled, list.generation == generation, currentProfile == expectedProfile else { return }
             // Only what changed is set: an observed property set to the same value still redraws
             // the sidebar, and this runs after every list refresh, a turn's included.
             if !isAvailable { isAvailable = true }
             let counted = list.counted(page.total, pending: pending)
             if list.total != counted { list.noteTotal(counted) }
-            noteNewest(page.sessions.first?.lastActive)
+            noteNewest(page.sessions.first?.lastActive, profile: expectedProfile)
         } catch {
+            guard !Task.isCancelled, list.generation == generation, currentProfile == expectedProfile else { return }
             noteFailure(error)
         }
     }
 
     /// The region opened: its first ten.
     func loadFirst() async {
+        let targetProfile = currentProfile
+        loadedProfile = targetProfile
         let generation = list.reset()
-        await load(offset: 0, limit: SettledList.firstPage, generation: generation)
+        await load(offset: 0, limit: SettledList.firstPage, generation: generation, expectedProfile: targetProfile)
     }
 
     /// "Show 25 more".
     func loadMore() async {
         guard !isLoading, list.hasMore else { return }
-        await load(offset: list.nextOffset, limit: SettledList.morePage, generation: list.generation)
+        await load(offset: list.nextOffset, limit: SettledList.morePage, generation: list.generation, expectedProfile: currentProfile)
     }
 
     /// Open and the list moved: as many rows as are shown, again from the top. The rows stay on
     /// screen while the page is on its way: a reload after each chat-list refresh used to empty
     /// the region first, so it flashed on every refresh.
-    private func reload() async {
+    private func reload(expectedProfile: String) async {
         let shown = max(SettledList.firstPage, list.nextOffset)
         let generation = list.restart()
-        await load(offset: 0, limit: min(100, shown), generation: generation, replacing: true)
+        await load(offset: 0, limit: min(100, shown), generation: generation, expectedProfile: expectedProfile, replacing: true)
     }
 
-    private func load(offset: Int, limit: Int, generation: Int, replacing: Bool = false) async {
+    private func load(offset: Int, limit: Int, generation: Int, expectedProfile: String, replacing: Bool = false) async {
         guard let workspace else { return }
         isLoading = true
         defer { if list.generation == generation { isLoading = false } }
@@ -131,7 +209,8 @@ final class SettledChats {
         var replaces = replacing
         do {
             while pages < 3 {
-                let page = try await settledPage(limit: limit, offset: offset, home: workspace.bot.profileName)
+                let page = try await settledPage(limit: limit, offset: offset, profile: expectedProfile, home: workspace.bot.profileName)
+                guard !Task.isCancelled, list.generation == generation, currentProfile == expectedProfile else { return }
                 if !isAvailable { isAvailable = true }
                 if replaces, pages == 0 {
                     list.replace(page, limit: limit, generation: generation, pending: pending)
@@ -140,8 +219,8 @@ final class SettledChats {
                 }
                 if offset == 0 {
                     let newest = page.sessions.first { !workspace.snoozed.contains($0.stableID) }
-                    noteNewest(newest?.lastActive)
-                    noteSeen(newestActivity)
+                    noteNewest(newest?.lastActive, profile: expectedProfile)
+                    noteSeen(newestActivityByProfile[expectedProfile], profile: expectedProfile)
                 }
                 pages += 1
                 // A page that was mostly snoozed leaves the open region short: read on, a page
@@ -152,7 +231,9 @@ final class SettledChats {
                 limit = SettledList.morePage
                 replaces = false
             }
+            workspace.activity.sessionsListUpdated()
         } catch {
+            guard !Task.isCancelled, list.generation == generation, currentProfile == expectedProfile else { return }
             noteFailure(error)
         }
     }
@@ -178,12 +259,12 @@ final class SettledChats {
 
     /// A page of settled chats: every profile's while the list holds them all
     /// (`docs/inbox.md` §9), else the gateway's own profile's.
-    private func settledPage(limit: Int, offset: Int, home: String?) async throws -> SettledPage {
+    private func settledPage(limit: Int, offset: Int, profile: String?, home: String?) async throws -> SettledPage {
         guard let client else { throw BackendClient.Failure.signInRequired }
         if workspace?.listsEveryProfile == true {
             do {
                 // The profile filter holds every region, Settled included (`docs/inbox.md` §9).
-                let page = try await client.profileSessions(profile: workspace?.inboxScope.profile, archived: .only, limit: limit, offset: offset)
+                let page = try await client.profileSessions(profile: profile, archived: .only, limit: limit, offset: offset)
                 let tagged = ProfileSessionsPage(sessions: ProfileRows.tagged(page.sessions, home: home), total: page.total)
                 return SettledPage(profiles: tagged, limit: limit, offset: offset)
             } catch {
@@ -208,25 +289,28 @@ final class SettledChats {
 
     /// The newest activity among settled chats: newer than what the person saw while the region
     /// was folded, and not their own settle, lights the header's dot.
-    private func noteNewest(_ date: Date?) {
+    private func noteNewest(_ date: Date?, profile: String) {
         guard let date else { return }
-        newestActivity = max(newestActivity ?? date, date)
-        guard !isExpanded, let seenActivity else {
-            if seenActivity == nil { noteSeen(date) }
+        newestActivityByProfile[profile] = max(newestActivityByProfile[profile] ?? date, date)
+        guard !isExpanded else { return }
+        guard let seen = seenActivity(for: profile) else {
+            noteSeen(date, profile: profile)
             return
         }
-        if date > seenActivity, !hasActivity { hasActivity = true }
+        if date > seen, !hasActivity { hasActivity = true }
     }
 
-    private func noteSeen(_ date: Date?) {
-        guard let date, date > (seenActivity ?? .distantPast) else { return }
-        seenActivity = date
-        UserDefaults.standard.set(date.timeIntervalSince1970, forKey: Self.seenKey(gateway))
+    private func noteSeen(_ date: Date?, profile: String) {
+        let currentSeen = seenActivity(for: profile) ?? .distantPast
+        guard let date, date > currentSeen else { return }
+        seenActivityByProfile[profile] = date
+        UserDefaults.standard.set(date.timeIntervalSince1970, forKey: Self.seenKey(gateway, profile: profile))
     }
 
     // MARK: Settling here
 
     func settledHere(_ session: HermesSession) {
+        let profile = currentProfile
         // Folded, the region keeps no rows: only the count moves.
         if isExpanded {
             list.settledHere(session)
@@ -234,8 +318,9 @@ final class SettledChats {
             list.noteTotal((list.total ?? 0) + 1)
         }
         // The person's own settle is no news.
-        noteSeen(.now)
-        newestActivity = .now
+        let now = Date.now
+        noteSeen(now, profile: profile)
+        newestActivityByProfile[profile] = now
     }
 
     func unsettledHere(_ key: String) {

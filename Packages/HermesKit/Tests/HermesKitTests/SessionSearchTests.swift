@@ -146,4 +146,24 @@ struct SearchLandingTests {
         // Without a phrase, every word is the match.
         #expect(SearchFocus(words: ["step", "38"], phrase: "").match(in: latest)?.id == "t48")
     }
+
+    @Test func titleMatchesScopesToSelectedProfile() {
+        var homeChat = HermesSession(id: "s1", title: "Deploy gateway")
+        homeChat.profile = "default"
+        var workChat = HermesSession(id: "s2", title: "Deploy billing")
+        workChat.profile = "work"
+        workChat.keyProfile = "work"
+        var untaggedChat = HermesSession(id: "s3", title: "Deploy docs")
+        untaggedChat.profile = nil
+
+        let sessions = [homeChat, workChat, untaggedChat]
+        let defaultHits = SessionSearch.titleMatches("deploy", in: sessions, profile: "default", home: nil)
+        #expect(defaultHits.map(\.id) == ["s1", "s3"])
+
+        let workHits = SessionSearch.titleMatches("deploy", in: sessions, profile: "work", home: nil)
+        #expect(workHits.map(\.id) == ["s2"])
+
+        let opsHits = SessionSearch.titleMatches("deploy", in: sessions, profile: "ops", home: nil)
+        #expect(opsHits.isEmpty)
+    }
 }
