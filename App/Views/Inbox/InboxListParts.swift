@@ -18,19 +18,6 @@ struct InboxFilterMenuContent: View {
                 }
             }
         }
-        // Every profile's chats in one list (`docs/inbox.md` §9): pick whose chats to see.
-        if workspace.listsEveryProfile {
-            Section("Profile") {
-                Toggle(isOn: profile(nil)) {
-                    Text("All Profiles")
-                }
-                ForEach(ProfileRows.profiles(in: workspace.allSessions, home: workspace.bot.profileName), id: \.self) { name in
-                    Toggle(isOn: profile(name)) {
-                        Text(name)
-                    }
-                }
-            }
-        }
         Section("Only") {
             Toggle(isOn: $workspace.inboxScope.unreadOnly) {
                 Text("Unread")
@@ -49,20 +36,11 @@ struct InboxFilterMenuContent: View {
                 Task { await workspace.unread.markAllRead(workspace.unreadChatKeys) }
             }
             .disabled(counts.unread == 0)
-            if !workspace.inboxScope.isStandard {
+            if !workspace.inboxScope.isFilterStandard {
                 Button("Show Everything", systemImage: "line.3.horizontal.decrease.circle") {
-                    workspace.inboxScope = .standard
+                    workspace.inboxScope.resetFiltersKeepingProfile()
                 }
             }
-        }
-    }
-
-    /// One profile picked at a time; picking the one already picked goes back to all.
-    private func profile(_ name: String?) -> Binding<Bool> {
-        Binding {
-            workspace.inboxScope.profile == name
-        } set: { picked in
-            workspace.inboxScope.profile = picked ? name : nil
         }
     }
 
@@ -75,23 +53,58 @@ struct InboxFilterMenuContent: View {
     }
 }
 
-/// The filter button: filled for any choice but the standard one (every source but scheduled
-/// runs, empty chats hidden, nothing narrowed), so a narrowed list is never a surprise, and saying
-/// what it changes in VoiceOver.
+/// The filter button: active only when non-profile filters (Sources / Only / Hide Empty) differ
+/// from the standard filter. In the Mac/iPad sidebar header (`isSidebarIcon: true`), draws as a
+/// unified 28×28 rounded icon button with blue tint and top-right indicator dot while active.
 struct InboxFilterButton: View {
     @Bindable var workspace: BotWorkspace
+    var isSidebarIcon = false
+    @State private var isHovered = false
 
     var body: some View {
         let scope = workspace.inboxScope
-        Menu {
-            InboxFilterMenuContent(workspace: workspace)
-        } label: {
-            Label("Filter", systemImage: scope.isStandard
-                  ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+        let isActive = !scope.isFilterStandard
+        if isSidebarIcon {
+            Menu {
+                InboxFilterMenuContent(workspace: workspace)
+            } label: {
+                Image(systemName: isActive ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(isActive ? Theme.link : (isHovered ? Theme.primaryText : Theme.secondaryText))
+                    .frame(width: 28, height: 28)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(isActive ? Theme.infoTint : (isHovered ? Theme.rowHover : .clear))
+                    )
+                    .overlay(alignment: .topTrailing) {
+                        if isActive {
+                            Circle()
+                                .fill(Theme.link)
+                                .frame(width: 5, height: 5)
+                                .padding(4)
+                        }
+                    }
+                    .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            }
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
+            .buttonStyle(.plain)
+            .onHover { isHovered = $0 }
+            .help(isActive ? scope.filterSummary : String(localized: "Filter"))
+            .accessibilityLabel("Filter")
+            .accessibilityValue(isActive ? scope.filterSummary : String(localized: "Everything"))
+            .accessibilityIdentifier("inbox.filter")
+        } else {
+            Menu {
+                InboxFilterMenuContent(workspace: workspace)
+            } label: {
+                Label("Filter", systemImage: isActive
+                      ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
+            }
+            .accessibilityLabel("Filter")
+            .accessibilityValue(isActive ? scope.filterSummary : String(localized: "Everything"))
+            .accessibilityIdentifier("inbox.filter")
         }
-        .accessibilityLabel("Filter")
-        .accessibilityValue(scope.isStandard ? String(localized: "Everything") : scope.summary)
-        .accessibilityIdentifier("inbox.filter")
     }
 }
 

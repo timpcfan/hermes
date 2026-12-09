@@ -2,12 +2,14 @@
 import HermesKit
 import SwiftUI
 
-/// The Chat tab's first screen: the product name and the gateway beside it, then the inbox
-/// regions from `BotWorkspace.inboxSections` — Pinned and Main, Working while something runs,
-/// Settled (`docs/inbox.md` §2a). The same snapshot and paging as the split view's sidebar, so a
-/// long history costs no more here than there.
+/// The iPhone Chats tab root (`ux-design-v4.html` Panel 5): the currently selected Profile's name
+/// with gateway status, paired funnel filter and search circles, the 74 pt horizontal Profile
+/// strip, an optional Bot Main Chat floating card as row 1, then the inbox regions (Pinned, Main,
+/// Working, Snoozed, Settled) with soft inset dividers and capsule-count region headers.
 struct IOSChatList: View {
     @Bindable var workspace: BotWorkspace
+
+    @AppStorage(PreferenceKey.showsBotMainChat) private var showsBotMainChat = true
 
     /// Until the window is on screen the list shows one screenful, so it draws without laying out
     /// every kept chat first (`docs/inbox.md` §1).
@@ -21,9 +23,33 @@ struct IOSChatList: View {
     /// The custom snooze being set: a date and time from the menu's "Custom…".
     @State private var customSnooze: SnoozeCustom?
 
+    private var selectedProfile: String {
+        workspace.selectedProfile
+    }
+
+    private var activeBot: BotProfile? {
+        guard showsBotMainChat, let roster = workspace.roster else { return nil }
+        return roster.bot(named: selectedProfile)
+    }
+
     var body: some View {
         List {
+            if let roster = workspace.roster, let bot = activeBot {
+                BotMainChatCard(bot: bot, roster: roster, workspace: workspace, style: .ios) {
+                    actionError = $0
+                }
+                .listRowInsets(EdgeInsets(top: 8, leading: 14, bottom: 6, trailing: 14))
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+            }
             sessionSections
+            if activeBot != nil, let inlineEmpty = inlineEmptyState {
+                inlineEmpty
+                    .padding(.top, 24)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 14, bottom: 16, trailing: 14))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+            }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
@@ -31,10 +57,16 @@ struct IOSChatList: View {
         .environment(\.defaultMinListRowHeight, 10)
         .environment(\.sidebarShowsSelection, false)
         .scrollEdgeEffectStyle(.soft, for: .top)
-        .safeAreaInset(edge: .top, spacing: 0) { header }
-        .overlay { stateView }
+        .safeAreaInset(edge: .top, spacing: 0) { topChrome }
+        .overlay {
+            if activeBot == nil {
+                stateView
+            }
+        }
         .refreshable { await workspace.refreshSessions() }
-        .onAppear { workspace.activity.listAppeared() }
+        .onAppear {
+            workspace.activity.listAppeared()
+        }
         .onDisappear { workspace.activity.listDisappeared() }
         .task {
             isFirstFrame = false
@@ -76,49 +108,123 @@ struct IOSChatList: View {
         }
     }
 
-    // MARK: Header
+    // MARK: Header + Profile Strip
 
-    /// "Hermes", the gateway's connection beside it, and the search button; under them the two
-    /// filters, the profile and the sources (`mockup-v2.html`).
+    private var topChrome: some View {
+        VStack(spacing: 0) {
+            header
+            IOSProfileStrip(workspace: workspace)
+        }
+        .background(Theme.canvas)
+    }
+
+    /// Selected Profile title, gateway connection indicator, and the paired 36 pt funnel filter
+    /// and search circle buttons (`ux-design-v4.html` Panel 5).
     private var header: some View {
         let status = ConnectionStatus(workspace)
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 8) {
-                Text("Hermes")
-                    .font(.system(size: 28, weight: .bold))
+        let isFilterActive = !workspace.inboxScope.isFilterStandard
+        let filterSummary = workspace.inboxScope.filterSummary
+        return HStack(alignment: .center, spacing: 8) {
+            Text(selectedProfile)
+                .font(.system(size: 28, weight: .bold))
+                .foregroundStyle(Theme.primaryText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .accessibilityAddTraits(.isHeader)
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(status.color)
+                    .frame(width: 8, height: 8)
+                    .accessibilityHidden(true)
+                Text(workspace.bot.name)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.secondaryText)
+                    .lineLimit(1)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(status.line)
+            Spacer(minLength: 8)
+            Menu {
+                filterMenuContent
+            } label: {
+                Image(systemName: "line.3.horizontal.decrease")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(isFilterActive ? Theme.link : Theme.primaryText)
+                    .frame(width: 36, height: 36)
+                    .background(isFilterActive ? Theme.infoTint : Theme.surface, in: Circle())
+                    .overlay(
+                        Circle().strokeBorder(
+                            isFilterActive ? Theme.link.opacity(0.32) : Theme.hairline,
+                            lineWidth: 1
+                        )
+                    )
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Filter")
+            .accessibilityValue(isFilterActive ? filterSummary : String(localized: "Everything"))
+            .accessibilityIdentifier("chat.filter")
+
+            Button {
+                showsSearch = true
+            } label: {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(Theme.primaryText)
-                    .accessibilityAddTraits(.isHeader)
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(status.color)
-                        .frame(width: 8, height: 8)
-                        .accessibilityHidden(true)
-                    Text(workspace.bot.name)
-                        .font(.footnote)
-                        .foregroundStyle(Theme.secondaryText)
-                        .lineLimit(1)
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(status.line)
-                Spacer(minLength: 8)
-                Button("Search", systemImage: "magnifyingglass") {
-                    showsSearch = true
-                }
-                .labelStyle(.iconOnly)
-                .buttonBorderShape(.circle)
-                .glassButton()
-                .accessibilityIdentifier("chat.search")
+                    .frame(width: 36, height: 36)
+                    .background(Theme.surface, in: Circle())
+                    .overlay(Circle().strokeBorder(Theme.hairline, lineWidth: 1))
             }
-            HStack(spacing: 8) {
-                ProfileScopeFilter(workspace: workspace)
-                SourceScopeFilter(workspace: workspace)
-                Spacer(minLength: 0)
-            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Search")
+            .accessibilityIdentifier("chat.search")
         }
         .padding(.horizontal, 18)
         .padding(.top, 2)
-        .padding(.bottom, 8)
+        .padding(.bottom, 6)
         .background(Theme.canvas)
+    }
+
+    /// Funnel filter menu: Sources, Only (Unread / Needs You), Hide Empty Chats, Mark All as Read,
+    /// and Show Everything (which preserves the currently selected Profile). No Profile section.
+    @ViewBuilder
+    private var filterMenuContent: some View {
+        let counts = workspace.stateCounts()
+        let isFilterActive = !workspace.inboxScope.isFilterStandard
+        Section("Sources") {
+            ForEach(InboxSourceGroup.allCases, id: \.self) { group in
+                Toggle(isOn: Binding {
+                    workspace.inboxScope.shows(group)
+                } set: { shown in
+                    workspace.inboxScope.set(group, shown: shown)
+                }) {
+                    Label(group.title, systemImage: group.symbol)
+                }
+            }
+        }
+        Section("Only") {
+            Toggle(isOn: $workspace.inboxScope.unreadOnly) {
+                Text("Unread")
+                if counts.unread > 0 { Text("\(counts.unread)") }
+            }
+            Toggle(isOn: $workspace.inboxScope.needsYouOnly) {
+                Text("Needs You")
+                if counts.needsYou > 0 { Text("\(counts.needsYou)") }
+            }
+        }
+        Section {
+            Toggle("Hide Empty Chats", isOn: $workspace.inboxScope.hidesEmpty)
+        }
+        Section {
+            Button("Mark All as Read", systemImage: "envelope.open") {
+                Task { await workspace.unread.markAllRead(workspace.unreadChatKeys) }
+            }
+            .disabled(counts.unread == 0)
+            if isFilterActive {
+                Button("Show Everything", systemImage: "line.3.horizontal.decrease.circle") {
+                    workspace.inboxScope.resetFiltersKeepingProfile()
+                }
+            }
+        }
     }
 
     // MARK: Sessions
@@ -131,14 +237,12 @@ struct IOSChatList: View {
         let isWhole = listed.count == top.count
         let hasMarkAll = isWhole && workspace.inboxScope.unreadOnly && !top.isEmpty
         let hasWorking = isWhole && !sections.working.isEmpty
-        let hasSnoozed = isWhole && snoozedRegionShown
-        let hasSettled = isWhole && settledRegionShown
-        let pinnedCount = min(listed.count, sections.pinned.count)
-        let dividers = topDividers(of: Array(listed), pinnedCount: pinnedCount, hasMarkAll: hasMarkAll,
-                                   hasWorking: hasWorking, hasSnoozed: hasSnoozed, hasSettled: hasSettled)
+        let lastTopID = listed.last?.stableID
+
         ForEach(listed, id: \.stableID) { session in
+            let showLine = session.stableID != lastTopID || hasMarkAll
             sessionRow(session)
-                .sidebarRowDivider(dividers[session.stableID] ?? SidebarRowDivider.none)
+                .iosSoftRowDivider(shown: showLine)
         }
         if hasMarkAll {
             Button("Mark All as Read") {
@@ -150,19 +254,18 @@ struct IOSChatList: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 16)
             .modifier(SidebarRowInsets())
-            .sidebarRowDivider(hasWorking || hasSnoozed || hasSettled ? .section : .none)
         }
         if hasWorking {
-            InboxRegionHeader(title: String(localized: "Working"), count: sections.working.count, isExpanded: $workspace.workingExpanded)
-                // Folded, the header itself ends the region; open, its last row does.
-                .sidebarRowDivider(workspace.workingExpanded ? .none
-                                   : (hasSnoozed || hasSettled ? .section : .none))
+            SidebarRegionHeader(
+                title: String(localized: "Working"),
+                count: sections.working.count,
+                isExpanded: $workspace.workingExpanded
+            )
             if workspace.workingExpanded {
-                let workingDividers = rowDividers(of: sections.working,
-                                                  followedByAnotherRegion: hasSnoozed || hasSettled)
+                let lastWorkingID = sections.working.last?.stableID
                 ForEach(sections.working, id: \.stableID) { session in
                     sessionRow(session)
-                        .sidebarRowDivider(workingDividers[session.stableID] ?? SidebarRowDivider.none)
+                        .iosSoftRowDivider(shown: session.stableID != lastWorkingID)
                 }
             }
         }
@@ -179,31 +282,6 @@ struct IOSChatList: View {
         }
     }
 
-    /// Where the line under a row goes (`docs/inbox.md` §10): every row has one, Pinned's last row
-    /// and a region's last row get the stronger one where another region follows, and the list's
-    /// last row has none.
-    private func topDividers(of listed: [HermesSession], pinnedCount: Int,
-                             hasMarkAll: Bool, hasWorking: Bool, hasSnoozed: Bool,
-                             hasSettled: Bool) -> [String: SidebarRowDivider] {
-        var plan = RowDividerPlan<String>()
-        let pinned = listed.prefix(pinnedCount).map(\.stableID)
-        let main = listed.dropFirst(pinned.count).map(\.stableID)
-        // Pinned and Main are regions of their own, with no header between them.
-        plan.add(pinned, boundary: main.isEmpty && hasMarkAll ? .line : .section)
-        plan.add(main, boundary: hasMarkAll ? .line : .section)
-        plan.isFollowedByContent = hasMarkAll || hasWorking || hasSnoozed || hasSettled
-        return plan.dividers
-    }
-
-    /// Rows inside one region: a line between them, the stronger one on the last when another
-    /// region follows, and none on the list's last row.
-    private func rowDividers(of rows: [HermesSession], followedByAnotherRegion: Bool) -> [String: SidebarRowDivider] {
-        var plan = RowDividerPlan<String>()
-        plan.add(rows.map(\.stableID), boundary: .section)
-        plan.isFollowedByContent = followedByAnotherRegion
-        return plan.dividers
-    }
-
     // MARK: Snoozed (`docs/inbox.md` §2a Snoozed)
 
     /// Snoozed: set-aside chats, the soonest back on top, between Working and Settled. Folded, it
@@ -212,15 +290,17 @@ struct IOSChatList: View {
     private var snoozedRegion: some View {
         @Bindable var snoozed = workspace.snoozed
         if snoozedRegionShown {
-            InboxRegionHeader(title: String(localized: "Snoozed"), count: snoozedCount,
-                              isExpanded: $snoozed.isExpanded, showsActivity: snoozed.hasActivity)
-                // Folded, the header itself ends the region; open, its last row does.
-                .sidebarRowDivider(snoozed.isExpanded ? .none : (settledRegionShown ? .section : .none))
+            SidebarRegionHeader(
+                title: String(localized: "Snoozed"),
+                count: snoozedCount,
+                isExpanded: $snoozed.isExpanded,
+                showsActivity: snoozed.hasActivity
+            )
             let rows = snoozedShownRows
-            let dividers = rowDividers(of: rows, followedByAnotherRegion: settledRegionShown)
+            let lastID = rows.last?.stableID
             ForEach(rows, id: \.stableID) { session in
                 snoozedRow(session)
-                    .sidebarRowDivider(dividers[session.stableID] ?? SidebarRowDivider.none)
+                    .iosSoftRowDivider(shown: session.stableID != lastID)
             }
         }
     }
@@ -252,7 +332,7 @@ struct IOSChatList: View {
     /// state; its menu can bring it back or change the countdown.
     @ViewBuilder
     private func snoozedRow(_ session: HermesSession) -> some View {
-        SidebarRow(isSelected: false, height: InboxMetrics.botRowHeight) {
+        SidebarRow(isSelected: false, height: InboxMetrics.rowHeight) {
             workspace.pick(.session(session.stableID))
         } label: {
             IOSChatRow(session: session, workspace: workspace,
@@ -324,13 +404,17 @@ struct IOSChatList: View {
     private var settledRegion: some View {
         @Bindable var settled = workspace.settled
         if settledRegionShown {
-            InboxRegionHeader(title: String(localized: "Settled"), count: settled.list.total, isExpanded: $settled.isExpanded,
-                              showsActivity: settled.hasActivity)
+            SidebarRegionHeader(
+                title: String(localized: "Settled"),
+                count: settled.list.total,
+                isExpanded: $settled.isExpanded,
+                showsActivity: settled.hasActivity
+            )
             let rows = settledRows(settled)
-            let dividers = rowDividers(of: rows, followedByAnotherRegion: false)
+            let lastID = rows.last?.stableID
             ForEach(rows, id: \.stableID) { session in
                 settledRow(session)
-                    .sidebarRowDivider(dividers[session.stableID] ?? SidebarRowDivider.none)
+                    .iosSoftRowDivider(shown: session.stableID != lastID)
             }
             if settled.isExpanded {
                 // A reload keeps the rows it has (`SettledChats.reload`): the skeleton is only for
@@ -383,7 +467,7 @@ struct IOSChatList: View {
     }
 
     private func row(_ session: HermesSession) -> some View {
-        SidebarRow(isSelected: false, height: InboxMetrics.botRowHeight) {
+        SidebarRow(isSelected: false, height: InboxMetrics.rowHeight) {
             workspace.pick(.session(session.stableID))
         } label: {
             IOSChatRow(session: session, workspace: workspace)
@@ -520,11 +604,24 @@ struct IOSChatList: View {
 
     // MARK: States
 
+    /// Inline empty state rendered beneath the Bot Main Chat card so tapping the card stays unobstructed.
+    private var inlineEmptyState: CaughtUpState? {
+        if workspace.scopeHoldsNothing {
+            if workspace.listsEveryProfile, !hasChats(in: selectedProfile) {
+                return CaughtUpState(profile: selectedProfile)
+            }
+            return CaughtUpState(sources: ())
+        } else if workspace.inboxScope.narrowsMain, workspace.inboxSessions.isEmpty {
+            return CaughtUpState(scope: workspace.inboxScope)
+        }
+        return nil
+    }
+
     @ViewBuilder
     private var stateView: some View {
         if workspace.scopeHoldsNothing {
-            if let profile = workspace.inboxScope.profile, workspace.listsEveryProfile, !hasChats(in: profile) {
-                CaughtUpState(profile: profile)
+            if workspace.listsEveryProfile, !hasChats(in: selectedProfile) {
+                CaughtUpState(profile: selectedProfile)
             } else {
                 CaughtUpState(sources: ())
             }
@@ -560,6 +657,30 @@ struct IOSChatList: View {
     private func hasChats(in profile: String) -> Bool {
         let home = workspace.bot.profileName
         return workspace.allSessions.contains { ProfileRows.profileName(of: $0, home: home) == profile }
+    }
+}
+
+// MARK: - Soft Inset Row Divider (`ux-design-v4.html` Panel 5)
+
+private struct IOSSoftRowDividerModifier: ViewModifier {
+    let shown: Bool
+    @Environment(\.displayScale) private var displayScale
+
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .bottom) {
+            if shown {
+                Rectangle()
+                    .fill(Theme.rowSeparator)
+                    .frame(height: 1 / max(displayScale, 1))
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+}
+
+private extension View {
+    func iosSoftRowDivider(shown: Bool) -> some View {
+        modifier(IOSSoftRowDividerModifier(shown: shown))
     }
 }
 

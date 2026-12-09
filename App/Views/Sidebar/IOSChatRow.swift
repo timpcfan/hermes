@@ -1,20 +1,22 @@
 import HermesKit
 import SwiftUI
 
-/// A chat in the iPhone's list (`mockup-v2.html`): two lines, the shape the person asked for.
+/// A chat in the iPhone's list (`ux-design-v4.html` Panel 5, `INTERFACES.md` §3.4): slim 2-line
+/// layout with the repeated Profile avatar and name removed (the horizontal Profile strip above
+/// already names the single active Profile).
 ///
 /// ```
-/// Fix the RSS feed dates                              2h
-/// (face) default                              qwen4-max
+/// [pin] Fix the RSS feed dates                        2h
+///       [icon] terminal                        qwen4-max
 /// ```
 ///
-/// Line one is the title, wrapping to two lines, with the state in the corner. Line two opens with
-/// the profile's small face and its name and closes with the model flush right. The app the chat
-/// came from isn't drawn — the profile takes its place at the left edge, and the source is one tap
-/// away in the chat (`docs/inbox.md` §10).
+/// Line one is the title (semibold when unread, regular when read, secondary ink while running;
+/// up to two lines) with the status badge flush right. Line two opens with the source icon and
+/// word (`app`, `terminal`, `telegram`…) and closes with the model name and any `LiveWorkChip`
+/// flush right.
 ///
-/// The left side is one row's own state: it reads its activity line through `ChatRowReading`, so a
-/// reply streaming in another chat redraws that row, not this one (`docs/inbox.md` §3).
+/// The row reads its own state through `ChatRowReading`, so a reply streaming in another chat
+/// redraws that row, not this one (`docs/inbox.md` §3).
 struct IOSChatRow: View {
     let session: HermesSession
     let workspace: BotWorkspace
@@ -22,8 +24,8 @@ struct IOSChatRow: View {
     /// (`docs/inbox.md` §2a Snoozed). Nil elsewhere.
     var trailingText: String?
 
-    /// The width a pinned row's pin takes on both lines, so a pinned chat's title and its face
-    /// start at the same x (`docs/inbox.md` §10).
+    /// The width a pinned row's pin takes on both lines, so a pinned chat's title and its source
+    /// line start at the same x (`docs/inbox.md` §10).
     private static let pinWidth: CGFloat = 10
 
     var body: some View {
@@ -32,7 +34,7 @@ struct IOSChatRow: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 pinSlot
                 title(row)
-                Spacer(minLength: 0)
+                Spacer(minLength: 8)
                 if let trailingText {
                     Text(trailingText)
                         .font(.footnote.weight(.medium))
@@ -45,10 +47,13 @@ struct IOSChatRow: View {
             }
             subtitleLine(row)
             if case .failed(let reason) = row.state {
-                Text(reason)
-                    .font(.caption)
-                    .foregroundStyle(Theme.danger)
-                    .lineLimit(1)
+                HStack(spacing: 8) {
+                    pinGutter
+                    Text(reason)
+                        .font(.caption)
+                        .foregroundStyle(Theme.danger)
+                        .lineLimit(1)
+                }
             }
         }
         .padding(.vertical, 8)
@@ -57,7 +62,7 @@ struct IOSChatRow: View {
     }
 
     /// The pin, in a slot of its own on line one. Line two leaves the same slot empty
-    /// (`pinGutter`), which is what keeps a pinned chat's two lines flush (`pinWidth`).
+    /// (`pinGutter`), which keeps a pinned chat's two lines flush (`pinWidth`).
     @ViewBuilder private var pinSlot: some View {
         if session.pinned {
             Image(systemName: "pin.fill")
@@ -79,28 +84,31 @@ struct IOSChatRow: View {
 
     private func title(_ row: ChatRowReading) -> some View {
         Text(session.displayTitle)
-            // The Bots tab's title size (`InboxMetrics.unreadTitleFont`), up to two lines: a
-            // long title wraps instead of pushing the status on the right out of its corner.
-            .font(InboxMetrics.unreadTitleFont)
+            // Unread titles stand out in semibold; read titles step back to regular weight
+            // (`INTERFACES.md` §3.4).
+            .font(row.isUnread ? InboxMetrics.unreadTitleFont : InboxMetrics.titleFont)
             .fixedSize(horizontal: false, vertical: true)
-            // Running fades the title, as the design draws it: the status on the right is the
-            // thing to read while Hermes works.
+            // Running fades the title, so the status on the right leads while Hermes works.
             .foregroundStyle(row.state == .running ? Theme.secondaryText : Theme.primaryText)
             .lineLimit(2)
     }
 
-    /// Line two: the profile's face at a thumbnail's size, then its name, then the model flush
-    /// right (`docs/inbox.md` §10). The source's glyph isn't drawn — the profile takes its place.
+    /// Line two: source icon and word (`app`, `terminal`, `telegram`…), then the model name and
+    /// any live-work counts flush right (`INTERFACES.md` §3.4).
     private func subtitleLine(_ row: ChatRowReading) -> some View {
-        HStack(spacing: 8) {
+        let sourceWord = ChatRowSubtitle.platformName(session.source) ?? ""
+        return HStack(spacing: 5) {
             pinGutter
-            ChatProfileAvatar(profile: row.profile, workspace: workspace,
-                              size: InboxMetrics.rowFaceSize)
-            Text(row.profile)
-                .font(.footnote)
-                .foregroundStyle(Theme.secondaryText)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
+            Image(systemName: InboxSourceGroup(source: session.source).symbol)
+                .font(.system(size: 11.5))
+                .foregroundStyle(Theme.tertiaryText)
+                .accessibilityHidden(true)
+            if !sourceWord.isEmpty {
+                Text(sourceWord)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.tertiaryText)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
             if row.modelLine != nil || row.liveWork != nil {
                 Spacer(minLength: 8)
             }
@@ -115,6 +123,7 @@ struct IOSChatRow: View {
             if let liveWork = row.liveWork {
                 LiveWorkChip(counts: liveWork, font: .footnote)
                     .layoutPriority(1)
+                    .padding(.leading, row.modelLine != nil ? 2 : 0)
             }
         }
     }

@@ -610,9 +610,17 @@ private struct ChatSettingsSection: View {
     @AppStorage(PreferenceKey.openChatsAt) private var openChatsAt = OpenChatsAt.firstUnread
     @AppStorage(PreferenceKey.chatSounds) private var chatSounds = false
     @AppStorage(PreferenceKey.keepChatAtBottom) private var keepChatAtBottom = SendScroll.keepsAtBottomByDefault
+    @AppStorage(PreferenceKey.showsBotMainChat) private var showsBotMainChat = true
+    #if os(macOS)
+    @AppStorage(PreferenceKey.railShowsNames) private var railShowsNames = true
+    #endif
 
     var body: some View {
         Section {
+            Toggle("Show Bot Main Chat", isOn: $showsBotMainChat)
+            #if os(macOS)
+            Toggle("Show Profile Names in Rail", isOn: $railShowsNames)
+            #endif
             Toggle("Show agent steps while working", isOn: $expandAgentActivity)
             FollowUpDefaultPicker()
             Toggle("Show usage under replies", isOn: $showUsage)

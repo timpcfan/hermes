@@ -150,11 +150,22 @@ final class BotWorkspace: Identifiable {
             // The profile filter holds every region: Settled reads its pages again under it,
             // and Snoozed reads that profile's plugin (`docs/inbox.md` §9).
             if inboxScope.profile != oldValue.profile {
+                if let profile = inboxScope.profile?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !profile.isEmpty,
+                   storedSelectedProfile != profile {
+                    storedSelectedProfile = profile
+                    UserDefaults.standard.set(profile, forKey: Self.selectedProfileKey(id))
+                }
                 settled.refresh()
                 snoozed.refresh()
             }
         }
     }
+    /// The single profile picked in the rail for this gateway, persisted under
+    /// `selectedProfile.<uuid>`. Read via `selectedProfile` so a missing profile falls back cleanly.
+    private var storedSelectedProfile: String?
+    /// Custom profile rail order for this gateway, persisted under `profileRailOrder.<uuid>`.
+    private var savedProfileRailOrder: [String] = []
     /// When each chat came back to the top of Main (`InboxReturns`, `docs/inbox.md` §2a). Changes
     /// only when a chat starts waiting on the person, stops or finishes.
     var inboxReturns: [String: Date] = [:]
@@ -651,7 +662,22 @@ final class BotWorkspace: Identifiable {
         self.store = store
         self.imageStore = SentImageStore(botID: bot.id)
         self.unread = UnreadStore(gatewayID: bot.id)
-        inboxScope = InboxScope.stored(for: bot.id)
+        let home = (bot.profileName?.isEmpty == false ? bot.profileName : nil) ?? "default"
+        let storedScope = InboxScope.stored(for: bot.id)
+        let savedSelected = UserDefaults.standard.string(forKey: Self.selectedProfileKey(bot.id))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .flatMap { $0.isEmpty ? nil : $0 }
+        #if DEBUG
+        let hasDebugScope = UserDefaults.standard.string(forKey: "HERMES_INBOX_SCOPE") != nil
+        #else
+        let hasDebugScope = false
+        #endif
+        let initialProfile = (hasDebugScope ? storedScope.profile : nil) ?? savedSelected ?? storedScope.profile ?? home
+        var syncedScope = storedScope
+        syncedScope.profile = initialProfile
+        inboxScope = syncedScope
+        storedSelectedProfile = initialProfile
+        savedProfileRailOrder = UserDefaults.standard.stringArray(forKey: Self.profileRailOrderKey(bot.id)) ?? []
         self.widgets = WidgetStore(gatewayID: bot.id)
         if let baseURL = bot.baseURL, let apiKey, !apiKey.isEmpty {
             client = HermesClient(baseURL: baseURL, apiKey: apiKey)
@@ -754,6 +780,7 @@ final class BotWorkspace: Identifiable {
             profileModelLoads.values.forEach { $0.cancel() }
             profileModelLoads = [:]
             connection = .idle
+            reconcileSelectedProfile()
         }
         Task { await connect() }
     }
@@ -788,6 +815,7 @@ final class BotWorkspace: Identifiable {
                 unread.forgetProfiled()
                 returnTracker.prune(keeping: Set(allSessions.map(\.stableID)))
                 publishReturns()
+                reconcileSelectedProfile()
                 Task { await refreshSessions() }
             }
             if case .bot = selection { closeSelection() }
@@ -1042,14 +1070,212 @@ final class BotWorkspace: Identifiable {
     /// New Task opens with these filled in (setup's morning briefing).
     var pendingNewTask: TaskPrefill?
 
-    /// Starts a fresh chat, reusing the current draft if it is still untouched. It runs in the
-    /// gateway's default folder (`docs/projects.md`).
-    func startNewChat() {
-        if !draft.isEmpty || draft.sessionID != nil {
-            draft = ConversationModel(workspace: self)
+    // MARK: - Profile rail
+
+    private static func selectedProfileKey(_ id: UUID) -> String { "selectedProfile.\(id.uuidString)" }
+    private static func profileRailOrderKey(_ id: UUID) -> String { "profileRailOrder.\(id.uuidString)" }
+
+    /// The gateway's own profile name (fallback when no saved profile is valid).
+    var homeProfileName: String {
+        if let name = bot.profileName, !name.isEmpty { return name }
+        return "default"
+    }
+
+    /// Available profiles for this gateway in the user's custom rail order (`home` first by
+    /// default, then alphabetical for newly discovered profiles).
+    var orderedProfiles: [String] {
+        let home = homeProfileName
+        var available: [String] = [home]
+        if let roster {
+            available.append(contentsOf: roster.profiles.map(\.name))
         }
-        selection = nil
-        navigation.show()
+        available.append(contentsOf: allSessions.map { ProfileRows.profileName(of: $0, home: bot.profileName) })
+        return ProfileRailOrder.ordered(available: available, saved: savedProfileRailOrder, home: home)
+    }
+
+    /// The single selected profile for the rail and chat list. Never empty; falls back to the
+    /// gateway's home profile if unset or no longer available.
+    var selectedProfile: String {
+        let available = orderedProfiles
+        if let stored = storedSelectedProfile, !stored.isEmpty, available.contains(stored) {
+            return stored
+        }
+        return homeProfileName
+    }
+
+    /// Switches the selected profile in the rail, updates persistence and `inboxScope.profile`,
+    /// and refreshes Settled/Snoozed as needed without touching `selection` (the open chat stays
+    /// intact).
+    func selectProfile(_ name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let available = orderedProfiles
+        let target = (!trimmed.isEmpty && available.contains(trimmed)) ? trimmed : homeProfileName
+        let changed = storedSelectedProfile != target || inboxScope.profile != target
+        storedSelectedProfile = target
+        UserDefaults.standard.set(target, forKey: Self.selectedProfileKey(id))
+        if inboxScope.profile != target {
+            inboxScope.profile = target
+        } else if changed {
+            settled.refresh()
+            snoozed.refresh()
+        }
+        if isForeign(target) {
+            Task { await loadModelOptions(for: target) }
+        }
+    }
+
+    /// Switches to the `index`-th profile (1...9) in `orderedProfiles` without touching `selection`.
+    func selectProfile(atShortcut index: Int) {
+        guard let target = ProfileRailOrder.profile(atShortcut: index, in: orderedProfiles) else { return }
+        selectProfile(target)
+    }
+
+    /// Moves `profile` to `target`'s position in `orderedProfiles` and persists the custom order.
+    func moveProfile(_ profile: String, to target: String) {
+        let current = orderedProfiles
+        let updated = ProfileRailOrder.moving(current, profile: profile, to: target)
+        guard updated != current else { return }
+        saveProfileRailOrder(updated)
+    }
+
+    /// Moves the profile at `sourceIndex` to `destinationIndex` in `orderedProfiles` and persists
+    /// the custom order.
+    func moveProfile(from sourceIndex: Int, to destinationIndex: Int) {
+        let current = orderedProfiles
+        let updated = ProfileRailOrder.moving(current, from: sourceIndex, to: destinationIndex)
+        guard updated != current else { return }
+        saveProfileRailOrder(updated)
+    }
+
+    /// Whether this gateway has a user-customized profile rail order persisted.
+    var hasCustomProfileRailOrder: Bool { !savedProfileRailOrder.isEmpty }
+
+    /// Clears the saved custom order for this gateway so profiles return to the default order.
+    func resetProfileRailOrder() {
+        guard !savedProfileRailOrder.isEmpty else { return }
+        saveProfileRailOrder([])
+    }
+
+    private func saveProfileRailOrder(_ order: [String]) {
+        savedProfileRailOrder = order
+        if order.isEmpty {
+            UserDefaults.standard.removeObject(forKey: Self.profileRailOrderKey(id))
+        } else {
+            UserDefaults.standard.set(order, forKey: Self.profileRailOrderKey(id))
+        }
+    }
+
+    /// Keeps `inboxScope.profile` synced with `selectedProfile` if a previously selected profile
+    /// disappeared after a fresh list or gateway change.
+    func reconcileSelectedProfile() {
+        let resolved = selectedProfile
+        if inboxScope.profile != resolved {
+            inboxScope.profile = resolved
+        }
+    }
+
+    /// Dual-corner avatar status for `profile`: aggregates unsettled, unsnoozed chats in `profile`
+    /// plus its Bot main chat when `showsBotMainChat` is enabled.
+    func profileAvatarState(for profile: String) -> ProfileAvatarState {
+        let home = bot.profileName
+        let openKey = unread.openKey
+        let liveKeys = activity.inbox.live
+        let needsYouKeys = activity.inbox.needsYou
+        var signals: [ProfileSessionSignal] = []
+
+        var seenKeys = Set<String>()
+        for session in sessions {
+            guard ProfileRows.profileName(of: session, home: home) == profile else { continue }
+            let key = session.stableID
+            guard !session.archived, !settled.contains(key), !snoozed.contains(key) else { continue }
+            seenKeys.insert(key)
+
+            let isNeedsYou = needsYouKeys.contains(key)
+            let isLive = liveKeys.contains(key)
+            let isWorking = isLive && !isNeedsYou
+            let isFailedUnread: Bool
+            if !isLive, openKey != key, case .failed = activity.line(for: key) {
+                isFailedUnread = true
+            } else {
+                isFailedUnread = false
+            }
+            let hasLiveWork = !(activity.liveWork(for: key)?.isEmpty ?? true)
+            let rowBadge = BadgeScope.rowBadge(unread.badge(for: key), key: key, open: openKey)
+            signals.append(ProfileSessionSignal(
+                isUnread: rowBadge.isUnread && !isLive,
+                isMuted: unread.isMuted(key),
+                isNeedsYou: isNeedsYou,
+                isFailedUnread: isFailedUnread,
+                isWorking: isWorking,
+                hasLiveWork: hasLiveWork
+            ))
+        }
+
+        for waiting in waitingChats {
+            let key = waiting.rowKey
+            guard !seenKeys.contains(key),
+                  ProfileRows.profileName(waiting.profile, home: home) == profile else { continue }
+            if conversations[key]?.isWorking == true || liveKeys.contains(key) {
+                signals.append(ProfileSessionSignal(isWorking: true))
+            }
+        }
+
+        let showsBotMainChat = UserDefaults.standard.object(forKey: PreferenceKey.showsBotMainChat) as? Bool ?? true
+        var botChatUnreadCount = 0
+        var botChatNeedsYou = false
+        var botChatWorking = false
+
+        if showsBotMainChat, let roster, roster.bot(named: profile) != nil {
+            let botKey = UnreadStore.botKey(profile)
+            let botBadge = BadgeScope.rowBadge(unread.badge(for: botKey), key: botKey, open: openKey)
+            let botMuted = unread.isMuted(botKey)
+            botChatNeedsYou = needsYouKeys.contains(botKey)
+            let botLive = liveKeys.contains(botKey) && !botChatNeedsYou
+            botChatWorking = botLive || roster.chatIsWorking(profile) || roster.runningElsewhere[profile] != nil
+            if botBadge.isUnread && !botChatWorking {
+                if botMuted {
+                    signals.append(ProfileSessionSignal(isUnread: true, isMuted: true))
+                } else {
+                    botChatUnreadCount = 1
+                }
+            }
+            if !liveKeys.contains(botKey), openKey != botKey, case .failed = activity.line(for: botKey) {
+                signals.append(ProfileSessionSignal(isFailedUnread: true))
+            }
+            if roster.workingNames.contains(profile) || !(activity.liveWork(for: botKey)?.isEmpty ?? true) {
+                signals.append(ProfileSessionSignal(hasLiveWork: true))
+            }
+        }
+
+        return ProfileAvatarState.compute(
+            profile: profile,
+            rows: signals,
+            botChatUnreadCount: botChatUnreadCount,
+            botChatNeedsYou: botChatNeedsYou,
+            botChatWorking: botChatWorking,
+            isOffline: isProfileGatewayOffline
+        )
+    }
+
+    /// Whether the gateway is disconnected (neither online nor connecting/idle), matching
+    /// `ConnectionStatus`.
+    private var isProfileGatewayOffline: Bool {
+        switch connection {
+        case .online, .connecting, .idle: false
+        case .failed: true
+        }
+    }
+
+    /// Whether `profile` is the gateway's own profile name.
+    func isHomeProfile(named profile: String?) -> Bool {
+        ProfileRows.isHome(profile, home: bot.profileName)
+    }
+
+    /// Starts a fresh chat in the currently selected profile, reusing the current draft if it is
+    /// still untouched. It runs in the gateway's default folder (`docs/projects.md`).
+    func startNewChat() {
+        let target = selectedProfile
+        startNewChat(in: isHomeProfile(named: target) ? nil : target)
     }
 
     /// New Chat from the profile menu (`docs/inbox.md` §9): the draft starts in `profile` (nil is
@@ -1698,6 +1924,9 @@ final class BotWorkspace: Identifiable {
             conversations[session.stableID]?.sessionRowReported(model: session.model)
         }
         if case .failed = connection { connection = .online(version: nil) }
+        if roster == nil || roster?.hasLiveList == true {
+            reconcileSelectedProfile()
+        }
         prefetchRecent()
         // The list moved: Settled's count and its rows while it's open, and Snoozed's records.
         settled.refresh()
@@ -2862,6 +3091,8 @@ final class BotWorkspace: Identifiable {
         for conversation in conversations.values { conversation.forgetLocalData() }
         waitingChats = []
         WaitingChatStore.save([], gateway: id)
+        UserDefaults.standard.removeObject(forKey: Self.selectedProfileKey(id))
+        UserDefaults.standard.removeObject(forKey: Self.profileRailOrderKey(id))
         draft.forgetLocalData()
     }
 

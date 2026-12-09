@@ -166,10 +166,6 @@ struct ChatScreen: View {
         )
     }
 
-    /// The pencil's panel of profiles is up (`docs/inbox.md` §9), drawn by this screen so it can
-    /// hang under the toolbar rather than inside it.
-    @State private var isChoosingProfile = false
-
     /// Set when this is a Bot's Bot Chat.
     private var roster: BotRoster? {
         conversation.isBotChat ? workspace.roster : nil
@@ -257,19 +253,6 @@ struct ChatScreen: View {
         // How tall the title bar is, for the backing drawn under it (`MacTitleBarBacking`).
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { titleBarHeight = $0 }
         #endif
-        .overlay(alignment: .topTrailing) {
-            #if os(iOS)
-            if isChoosingProfile {
-                ComposeMenuPanel(maxWidth: 300, edge: .top, inset: 8, onDismiss: { isChoosingProfile = false }) {
-                    IOSComposeButton.newChatActions(workspace, reversed: true) { profile in
-                        isChoosingProfile = false
-                        workspace.startNewChat(in: profile)
-                    }
-                }
-                .animation(.snappy(duration: 0.18), value: isChoosingProfile)
-            }
-            #endif
-        }
         .environment(\.helperNavigator, helperNavigator)
         .environment(\.inspectorModel, conversation.inspector)
         .modifier(HelperPresentation(conversation: conversation, workspace: workspace, navigator: helperNavigator))
@@ -952,40 +935,22 @@ struct ChatScreen: View {
         }
     }
 
-    @ViewBuilder private var newChatButton: some View {
-        if workspace.newChatProfiles.isEmpty {
-            Button {
-                workspace.startNewChat()
-            } label: {
-                Image(systemName: "square.and.pencil")
-            }
-            .accessibilityLabel("New chat")
-            .help("New chat (⌘N)")
-            .disabled(conversation.isEmpty && conversation.sessionID == nil)
-        } else {
-            #if os(macOS)
-            // The Mac's toolbar menus are the system's, as they always are.
-            Menu {
-                ForEach(workspace.newChatProfiles.reversed()) { profile in
-                    Button(profile.title) {
-                        workspace.startNewChat(in: workspace.isHomeProfile(profile) ? nil : profile.name)
-                    }
-                }
-            } label: {
-                Image(systemName: "square.and.pencil")
-            }
-            .menuOrder(.fixed)
-            .accessibilityLabel("New chat")
-            .help("New chat (⌘N)")
-            #else
-            Button {
-                isChoosingProfile = true
-            } label: {
-                Image(systemName: "square.and.pencil")
-            }
-            .accessibilityLabel("New chat")
-            #endif
+    /// Whether this screen is already an empty draft targeting the currently selected profile.
+    private var isEmptyDraftForSelectedProfile: Bool {
+        guard conversation.isEmpty && conversation.sessionID == nil else { return false }
+        let target: String? = workspace.isHomeProfile(named: workspace.selectedProfile) ? nil : workspace.selectedProfile
+        return conversation.newChatProfile == target
+    }
+
+    private var newChatButton: some View {
+        Button {
+            workspace.startNewChat()
+        } label: {
+            Image(systemName: "square.and.pencil")
         }
+        .accessibilityLabel("New chat")
+        .help("New chat (⌘N)")
+        .disabled(isEmptyDraftForSelectedProfile)
     }
 }
 

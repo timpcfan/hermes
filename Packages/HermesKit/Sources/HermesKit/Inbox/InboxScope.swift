@@ -66,6 +66,23 @@ public struct InboxScope: Codable, Equatable, Sendable {
 
     public var isStandard: Bool { self == .standard }
 
+    /// Whether the funnel filter controls (sources, state narrowing, empty-chat hiding) match the
+    /// standard default, ignoring `profile` (which is chosen in the profile rail, not the funnel).
+    public var isFilterStandard: Bool {
+        hiddenSources == InboxScope.standard.hiddenSources
+            && !unreadOnly
+            && !needsYouOnly
+            && hidesEmpty
+    }
+
+    /// Resets sources, state filters and empty-chat hiding back to `.standard` while keeping the
+    /// currently selected `profile`.
+    public mutating func resetFiltersKeepingProfile() {
+        let keptProfile = profile
+        self = .standard
+        profile = keptProfile
+    }
+
     /// Unread or Needs You is on: Main holds only chats in one of those states.
     public var narrowsMain: Bool { unreadOnly || needsYouOnly }
 
@@ -102,6 +119,15 @@ public struct InboxScope: Codable, Equatable, Sendable {
         if !hidesEmpty { changes.append(.showsEmpty) }
         if let profile { changes.append(.profile(profile)) }
         return changes
+    }
+
+    /// What differs from the standard filter excluding `.profile`, for the funnel button and
+    /// "Filtered:" line when profile selection lives in the rail.
+    public var filterChanges: [Change] {
+        changes.filter {
+            if case .profile = $0 { return false }
+            return true
+        }
     }
 
     /// What the Sources filter changes (`docs/inbox.md` §10): source groups off the standard, and

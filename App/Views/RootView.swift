@@ -923,24 +923,42 @@ struct MainView: View {
 
     private var splitView: some View {
         NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $compactColumn) {
-            SidebarView(workspace: workspace)
-                .environment(\.sidebarIsCompact, horizontalSizeClass == .compact)
+            HStack(spacing: 0) {
                 #if os(macOS)
-                // Its height never comes from what it shows either: the footer's priority notice
-                // counts its wrapping text at its narrowest, taller than the window, and the whole
-                // window was laid out that tall, its top under the title bar and its bottom cut off.
-                .frame(minHeight: 0, maxHeight: .infinity)
-                #endif
-                .navigationSplitViewColumnWidth(min: 240, ideal: 290, max: 380)
-                #if os(macOS)
-                // Both wide and narrow Mac windows draw their own sidebar toggle inside the
-                // sidebar's top-right corner beside `SidebarModeMenu`, and `NarrowWindow` shows a
-                // Show Sidebar button in the toolbar whenever the sidebar is hidden. Removing the
-                // system toggle from behind the list keeps it out of the window toolbar.
-                .background {
-                    Color.clear.toolbar(removing: .sidebarToggle)
+                ProfileRailView(workspace: workspace, topSafePadding: 34)
+                    .ignoresSafeArea(.container, edges: .top)
+                Rectangle()
+                    .fill(Theme.hairline)
+                    .frame(width: 0.5)
+                    .ignoresSafeArea(.container, edges: .top)
+                #else
+                if horizontalSizeClass != .compact {
+                    ProfileRailView(workspace: workspace, topSafePadding: 6)
+                    Rectangle()
+                        .fill(Theme.hairline)
+                        .frame(width: 0.5)
                 }
                 #endif
+                SidebarView(workspace: workspace)
+                    .environment(\.sidebarIsCompact, horizontalSizeClass == .compact)
+            }
+            .background(Theme.sidebar)
+            #if os(macOS)
+            // Its height never comes from what it shows either: the footer's priority notice
+            // counts its wrapping text at its narrowest, taller than the window, and the whole
+            // window was laid out that tall, its top under the title bar and its bottom cut off.
+            .frame(minHeight: 0, maxHeight: .infinity)
+            #endif
+            .navigationSplitViewColumnWidth(min: 295, ideal: 348, max: 450)
+            #if os(macOS)
+            // Both wide and narrow Mac windows draw their own sidebar toggle inside the
+            // sidebar's top-right corner beside `InboxFilterButton`, and `NarrowWindow` shows a
+            // Show Sidebar button in the toolbar whenever the sidebar is hidden. Removing the
+            // system toggle from behind the list keeps it out of the window toolbar.
+            .background {
+                Color.clear.toolbar(removing: .sidebarToggle)
+            }
+            #endif
         } detail: {
             NavigationStack {
                 DetailView(workspace: workspace)
@@ -1123,7 +1141,7 @@ private struct BotSheets: ViewModifier {
                     BotSheet(roster: roster, mode: .create) { name in
                         roster.isCreatingBot = false
                         if let name {
-                            workspace.sidebarMode = .bots
+                            workspace.selectProfile(name)
                             workspace.selection = .bot(name)
                         }
                     }

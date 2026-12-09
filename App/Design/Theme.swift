@@ -9,8 +9,21 @@ nonisolated enum Theme {
 
     /// The app canvas: pure white or pure black, like ink on paper.
     static let canvas = Palette.canvas
-    /// The sidebar's background, a half-step off the canvas.
-    static let sidebar = Palette.sidebar
+    /// The leftmost Profile Rail: a subtle step deeper than the chat sidebar so the three columns
+    /// (rail, sidebar, canvas) separate cleanly with only a hairline between them.
+    static let rail = Color(
+        light: Color(.sRGB, red: 0.9373, green: 0.9373, blue: 0.949),
+        dark: Color(.sRGB, red: 0.0588, green: 0.0588, blue: 0.0706),
+        increasedContrastLight: Color(.sRGB, red: 0.902, green: 0.902, blue: 0.9216),
+        increasedContrastDark: Color(.sRGB, red: 0.0784, green: 0.0784, blue: 0.0941)
+    )
+    /// The sidebar's background, a half-step off the canvas and a half-step lighter than the rail.
+    static let sidebar = Color(
+        light: Color(.sRGB, red: 0.9686, green: 0.9686, blue: 0.9725),
+        dark: Color(.sRGB, red: 0.0784, green: 0.0784, blue: 0.0902),
+        increasedContrastLight: Color(.sRGB, red: 0.949, green: 0.949, blue: 0.9608),
+        increasedContrastDark: Color(.sRGB, red: 0.098, green: 0.098, blue: 0.1176)
+    )
     /// User bubbles, code blocks, chips, cards in the transcript.
     static let surface = Palette.surface
     /// Pressed rows and nested surfaces.
@@ -38,8 +51,16 @@ nonisolated enum Theme {
     )
     static let hairline = Palette.hairline
     static let separator = Palette.separator
-    static let rowSeparator = Palette.rowSeparator
-    static let sectionSeparator = Palette.sectionSeparator
+    /// Softened list row divider: quiet enough to sit beside rounded row selection without fighting it.
+    static let rowSeparator = Color(
+        light: .black.opacity(0.095), dark: .white.opacity(0.095),
+        increasedContrastLight: .black.opacity(0.24), increasedContrastDark: .white.opacity(0.24)
+    )
+    /// Softened region divider: a subtle step above the row separator.
+    static let sectionSeparator = Color(
+        light: .black.opacity(0.16), dark: .white.opacity(0.17),
+        increasedContrastLight: .black.opacity(0.32), increasedContrastDark: .white.opacity(0.32)
+    )
     static let primaryText = Palette.textPrimary
     // Both greys clear WCAG AA (4.5:1) on every surface, light and dark, and keep their order:
     // secondary stronger than tertiary.

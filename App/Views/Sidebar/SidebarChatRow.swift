@@ -1,21 +1,17 @@
 import HermesKit
 import SwiftUI
 
-/// A chat in the split view's sidebar, on iPad and the Mac: three lines (`docs/inbox.md` §2).
+/// A chat in the split view's sidebar, on iPad and the Mac: two slim lines once a single profile
+/// is selected in the Profile Rail.
 ///
 /// ```
-/// [•] default                                    2h
-///     Fix the RSS feed dates
-///     app                                  qwen4-max
+/// [pin] Fix the RSS feed dates                   ✓ Done
+/// app                                        qwen4-max
 /// ```
 ///
-/// Line one is whose chat it is — the profile's face at thumbnail size and its name — with the
-/// state in the corner. Line two is the title, which wraps to two lines. Line three is where the
-/// chat came from, with the model that ran it at the line's end. No last-message preview: the
-/// sidebar's rows are about which chat and what state.
-///
-/// The words and the state come from the shared `ChatRowReading`, so the two lists can't say
-/// different things.
+/// Line one is the optional pin mark, the title (semibold while unread, regular once read, up to
+/// two lines), and the trailing status (or Settle / Un-settle on pointer hover). Line two is where
+/// the chat came from on the left and the model plus any live-work chip on the right.
 struct SidebarChatRow: View {
     let session: HermesSession
     let workspace: BotWorkspace
@@ -31,24 +27,15 @@ struct SidebarChatRow: View {
 
     var body: some View {
         let row = ChatRowReading(session: session, workspace: workspace)
-        VStack(alignment: .leading, spacing: SidebarMetrics.chatLineSpacing) {
-            HStack(alignment: .center, spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
                 if session.pinned {
                     Image(systemName: "pin.fill")
                         .font(.system(size: SidebarMetrics.chatGlyphSize))
                         .foregroundStyle(Theme.warning)
                         .accessibilityHidden(true)
                 }
-                ChatProfileAvatar(profile: row.profile, workspace: workspace,
-                                  size: SidebarMetrics.chatFaceSize)
-                Text(row.profile)
-                    .font(SidebarMetrics.chatDetailFont.weight(.medium))
-                    .foregroundStyle(Theme.secondaryText)
-                    .lineLimit(1)
-                    // A short name ("default") stays whole beside a long state ("Needs you") by
-                    // giving up a little size rather than its last letters (`docs/inbox.md` §2).
-                    .minimumScaleFactor(0.8)
-                    .layoutPriority(1)
+                title(row)
                 Spacer(minLength: 6)
                 // Under the pointer the state gives way to the row's action (`docs/inbox.md` §2):
                 // the same corner, one click to settle or un-settle the chat.
@@ -64,13 +51,11 @@ struct SidebarChatRow: View {
                 } else {
                     ChatRowStatusBadge(state: row.state, startedAt: row.startedAt,
                                        font: SidebarMetrics.chatDetailFont.weight(.semibold),
-                                       showsWorkingWord: true)
+                                       showsWorkingWord: false)
                         .transition(.opacity)
                 }
             }
             .animation(.easeOut(duration: 0.12), value: rowHovered)
-            title(row)
-                .padding(.top, 1)
             HStack(spacing: 4) {
                 Image(systemName: InboxSourceGroup(source: session.source).symbol)
                     .font(.system(size: SidebarMetrics.chatGlyphSize))
@@ -83,7 +68,7 @@ struct SidebarChatRow: View {
                     // long model name beside it truncates first (`docs/inbox.md` §2).
                     .fixedSize(horizontal: true, vertical: false)
                 // The model and any live-work counts close the line, flush right (`docs/inbox.md`
-                // §2). In a 240 pt sidebar a long model id truncates first while the live-work
+                // §2). In a narrow sidebar a long model id truncates first while the live-work
                 // chip keeps its full width.
                 if row.modelLine != nil || row.liveWork != nil {
                     Spacer(minLength: 8)
@@ -102,7 +87,6 @@ struct SidebarChatRow: View {
                         .padding(.leading, row.modelLine != nil ? 2 : 0)
                 }
             }
-            .padding(.top, 2)
             if case .failed(let reason) = row.state {
                 Text(reason)
                     .font(SidebarMetrics.chatDetailFont)
@@ -111,24 +95,24 @@ struct SidebarChatRow: View {
                     .padding(.top, 1)
             }
         }
-        .padding(.vertical, 7)
+        .padding(.vertical, 8)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(trailingText.map { "\(row.spoken), \($0)" } ?? row.spoken)
     }
 
-    /// Line three's left side: where the chat came from — "app", "terminal", "telegram". The
-    /// profile already speaks for itself on line one, so it isn't repeated here.
+    /// Line two's left side: where the chat came from — "app", "terminal", "telegram".
     static func sourceText(_ session: HermesSession) -> String {
         ChatRowSubtitle.platformName(session.source) ?? ""
     }
 
     private func title(_ row: ChatRowReading) -> some View {
         Text(session.displayTitle)
-            .font(SidebarMetrics.chatTitleFont)
+            .font(row.isUnread ? SidebarMetrics.chatUnreadTitleFont : SidebarMetrics.chatReadTitleFont)
             .fixedSize(horizontal: false, vertical: true)
             // While Hermes works the status in the corner is the thing to read.
             .foregroundStyle(row.state == .running ? Theme.secondaryText : Theme.primaryText)
             .lineLimit(2)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

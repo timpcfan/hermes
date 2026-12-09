@@ -2010,6 +2010,7 @@ final class BotRoster {
         }
         guard fromGateway else { return }
         if !load.hasLiveList { load.gatewayAnswered() }
+        workspace?.reconcileSelectedProfile()
         // A failed first read must not leave a working socket looking offline.
         if socket != nil, !state.isOnline { state = .online(version: version) }
         // Time windows move even when the roster doesn't.

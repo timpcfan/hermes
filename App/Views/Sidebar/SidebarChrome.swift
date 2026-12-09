@@ -7,8 +7,8 @@ enum SidebarMetrics {
     #if os(macOS)
     static let rowHeight: CGFloat = 30
     static let botRowHeight: CGFloat = 44
-    static let rowRadius: CGFloat = 8
-    static let rowPadding: CGFloat = 8
+    static let rowRadius: CGFloat = 9
+    static let rowPadding: CGFloat = 10
     static let glyphSize: CGFloat = 15
     static let avatarSize: CGFloat = 22
     /// Roster rows (`docs/bot-faces.md` §4).
@@ -24,8 +24,8 @@ enum SidebarMetrics {
     #else
     static let rowHeight: CGFloat = 44
     static let botRowHeight: CGFloat = 60
-    static let rowRadius: CGFloat = 12
-    static let rowPadding: CGFloat = 12
+    static let rowRadius: CGFloat = 11
+    static let rowPadding: CGFloat = 10
     static let glyphSize: CGFloat = 20
     static let avatarSize: CGFloat = 32
     static let faceSize: CGFloat = 36
@@ -38,24 +38,25 @@ enum SidebarMetrics {
     static let sectionFont = Font.footnote.weight(.semibold)
     static let glyphColor = Theme.primaryText
     #endif
-    /// A chat in the sidebar (iPad and the Mac share one size): a 20 pt face — a thumbnail beside
-    /// the profile's name, not a photo in its own column — a 15 pt semibold title that wraps to two
-    /// lines, and 13 pt detail on two lines of its own (`docs/inbox.md` §2).
+    /// A slim 2-line chat row in the sidebar: title + status on line 1, source + model on line 2.
     static let chatFaceSize: CGFloat = 20
-    static let chatRowHeight: CGFloat = 64
-    /// Line three — the source and the model. 12 pt: a step under the profile's 13 pt, and small
-    /// enough that "app" + "claude-sonnet-4.6" fit a 240 pt sidebar whole. Behind the longer
-    /// "terminal" the model name is cut at the tail, which is the narrowest sidebar's price.
-    static let chatMetaFont: Font = .system(size: 12)
-    static let chatGlyphSize: CGFloat = 11
-    static let chatLineSpacing: CGFloat = 3
     #if os(macOS)
-    static let chatTitleFont = Font.system(size: 15, weight: .semibold)
-    static let chatDetailFont = Font.system(size: 13)
+    static let chatRowHeight: CGFloat = 52
+    static let chatTitleFont = Font.system(size: 13.5, weight: .semibold)
+    static let chatUnreadTitleFont = Font.system(size: 13.5, weight: .semibold)
+    static let chatReadTitleFont = Font.system(size: 13.5, weight: .regular)
+    static let chatDetailFont = Font.system(size: 11.5)
+    static let chatMetaFont = Font.system(size: 11.5)
     #else
+    static let chatRowHeight: CGFloat = 56
     static let chatTitleFont = Font.subheadline.weight(.semibold)
+    static let chatUnreadTitleFont = Font.subheadline.weight(.semibold)
+    static let chatReadTitleFont = Font.subheadline.weight(.regular)
     static let chatDetailFont = Font.footnote
+    static let chatMetaFont = Font.caption
     #endif
+    static let chatGlyphSize: CGFloat = 10.5
+    static let chatLineSpacing: CGFloat = 3
 
     /// The rows' inset from the sidebar's edges; the highlight sits inside it.
     static let listInset: CGFloat = 8
@@ -82,6 +83,7 @@ extension EnvironmentValues {
 struct SidebarRow<Label: View>: View {
     let isSelected: Bool
     var height: CGFloat = SidebarMetrics.rowHeight
+    var onHoverChanged: ((Bool) -> Void)?
     let action: () -> Void
     @ViewBuilder let label: Label
 
@@ -98,7 +100,10 @@ struct SidebarRow<Label: View>: View {
         .buttonStyle(.plain)
         .foregroundStyle(Theme.primaryText)
         .accessibilityAddTraits(isLit ? .isSelected : [])
-        .onHover { isHovered = $0 }
+        .onHover { hovering in
+            isHovered = hovering
+            onHoverChanged?(hovering)
+        }
         .environment(\.sidebarRowHovered, isHovered)
         .listRowBackground(
             RoundedRectangle(cornerRadius: SidebarMetrics.rowRadius, style: .continuous)
@@ -122,14 +127,16 @@ struct SidebarRowInsets: ViewModifier {
 }
 
 extension View {
-    /// Draws the row's divider under its content, edge to edge, in the theme's quiet line colours.
-    func sidebarRowDivider(_ divider: SidebarRowDivider) -> some View {
-        modifier(SidebarRowDividerModifier(divider: divider))
+    /// Draws a soft inset divider aligned with the row's text (`10pt` inside the row card edges).
+    /// Set `isHidden` to suppress the line above/below selected or hovered rows.
+    func sidebarRowDivider(_ divider: SidebarRowDivider, isHidden: Bool = false) -> some View {
+        modifier(SidebarRowDividerModifier(divider: divider, isHidden: isHidden))
     }
 }
 
 struct SidebarRowDividerModifier: ViewModifier {
     let divider: SidebarRowDivider
+    var isHidden = false
     @Environment(\.displayScale) private var displayScale
 
     func body(content: Content) -> some View {
@@ -142,11 +149,71 @@ struct SidebarRowDividerModifier: ViewModifier {
                         .fill(divider == .section ? Theme.sectionSeparator : Theme.rowSeparator)
                         // One physical pixel, a thread at every scale.
                         .frame(height: 1 / max(displayScale, 1))
-                        // The row's insets stay inside; the line runs the list's whole width.
-                        .padding(.horizontal, -SidebarMetrics.rowInsets.leading)
+                        .opacity(isHidden ? 0 : 1)
                         .accessibilityHidden(true)
                 }
             }
+    }
+}
+
+/// Harmonized region header for Working / Snoozed / Settled in the Mac/iPad sidebar:
+/// light whitespace + uppercase small title + capsule count pill, with no heavy black bar.
+struct SidebarRegionHeader: View {
+    let title: String
+    let count: Int?
+    @Binding var isExpanded: Bool
+    var showsActivity = false
+
+    var body: some View {
+        Button {
+            withAnimation(Theme.snappy) { isExpanded.toggle() }
+        } label: {
+            HStack(spacing: 6) {
+                Text(title)
+                    .textCase(.uppercase)
+                    .tracking(0.3)
+                if showsActivity {
+                    Circle()
+                        .fill(Theme.secondaryText)
+                        .frame(width: 5, height: 5)
+                        .accessibilityHidden(true)
+                }
+                Spacer(minLength: 8)
+                HStack(spacing: 4) {
+                    if let count {
+                        Text(count, format: .number)
+                            .monospacedDigit()
+                            .contentTransition(.numericText())
+                    }
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .accessibilityHidden(true)
+                }
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(Theme.secondaryText)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Theme.controlFill, in: Capsule())
+            }
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(Theme.tertiaryText)
+            .padding(.top, 12)
+            .padding(.bottom, 5)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .modifier(SidebarRowInsets())
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityValue(isExpanded ? Text("Expanded") : Text("Collapsed"))
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    private var accessibilityLabel: Text {
+        var label = Text(title)
+        if let count { label = Text("\(label), \(count)") }
+        if showsActivity { label = Text("\(label), new activity") }
+        return label
     }
 }
 

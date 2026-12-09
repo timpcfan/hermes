@@ -64,6 +64,8 @@ extension InboxScope.SourceLabelPart {
 extension InboxScope {
     /// "No Telegram · Unread": what the filter changes, for its line and its button.
     var summary: String { changes.map(\.title).joined(separator: " · ") }
+    /// Non-profile filter changes ("No Telegram · Unread"), for the funnel button tooltip and VoiceOver.
+    var filterSummary: String { filterChanges.map(\.title).joined(separator: " · ") }
 
     private static func key(_ id: UUID) -> String { "inboxScope.\(id.uuidString)" }
 

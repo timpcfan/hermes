@@ -212,15 +212,22 @@ struct HermesCommands: Commands {
         return workspace.unread.readMark(for: key) == .markedUnread
     }
 
-    /// The View menu's own items (macMenuView): Chats, Bots; Tasks and Skills.
+    /// The View menu's own items (macMenuView): Switch Profile (⌘1…⌘9); Tasks and Skills.
     @ViewBuilder private var viewItems: some View {
-        Button("Chats") { workspace?.sidebarMode = .chats }
-            .keyboardShortcut("1", modifiers: .command)
-            .disabled(workspace?.roster == nil)
-        Button("Bots") { workspace?.sidebarMode = .bots }
-            .keyboardShortcut("2", modifiers: .command)
-            .disabled(workspace?.roster == nil)
-        Divider()
+        if let workspace {
+            let profiles = Array(workspace.orderedProfiles.prefix(9))
+            if !profiles.isEmpty {
+                Menu("Switch Profile") {
+                    ForEach(Array(profiles.enumerated()), id: \.element) { index, profile in
+                        Button(profile) {
+                            workspace.selectProfile(atShortcut: index + 1)
+                        }
+                        .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
+                    }
+                }
+                Divider()
+            }
+        }
         Button("Tasks") {
             if let router {
                 #if os(macOS)
@@ -280,7 +287,6 @@ struct HermesCommands: Commands {
             }
             Button("New Bot…") {
                 guard let workspace, let roster = workspace.roster else { return }
-                workspace.sidebarMode = .bots
                 roster.isCreatingBot = true
             }
             .keyboardShortcut("n", modifiers: [.command, .shift])

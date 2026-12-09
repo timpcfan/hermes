@@ -22,6 +22,11 @@ enum PreferenceKey {
     static let keepChatAtBottom = "keepChatAtBottom"
     /// A turn's diffs wrap their lines instead of scrolling sideways (`docs/chat.md` §1).
     static let wrapsDiffLines = "wrapsDiffLines"
+    /// Show profile names below avatars in the Mac/iPad profile rail (defaults to true; off uses
+    /// the compact avatar-only rail).
+    static let railShowsNames = "railShowsNames"
+    /// Pin the selected profile's Bot main chat card at the top of the chat list (defaults to true).
+    static let showsBotMainChat = "showsBotMainChat"
 }
 
 /// Where a chat with unread messages opens (`docs/inbox.md` §4).

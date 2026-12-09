@@ -471,9 +471,21 @@ private struct ChatPane: View {
     @AppStorage(PreferenceKey.openChatsAt) private var openChatsAt = OpenChatsAt.firstUnread
     @AppStorage(PreferenceKey.chatSounds) private var chatSounds = false
     @AppStorage(PreferenceKey.keepChatAtBottom) private var keepChatAtBottom = SendScroll.keepsAtBottomByDefault
+    @AppStorage(PreferenceKey.showsBotMainChat) private var showsBotMainChat = true
+    @AppStorage(PreferenceKey.railShowsNames) private var railShowsNames = true
 
     var body: some View {
         Form {
+            Section {
+                Toggle(isOn: $showsBotMainChat) {
+                    Text("Show Bot Main Chat")
+                    Text("Pin each profile’s Bot Chat at the top of its chat list.")
+                }
+                Toggle(isOn: $railShowsNames) {
+                    Text("Show Profile Names in Rail")
+                    Text("Show profile names under avatars in the left rail instead of a compact icon strip.")
+                }
+            }
             Section {
                 Picker(selection: $openChatsAt) {
                     ForEach(OpenChatsAt.allCases) { option in

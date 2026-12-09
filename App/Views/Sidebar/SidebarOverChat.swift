@@ -31,20 +31,30 @@ struct SidebarOverChat: View {
     }
 
     private var panel: some View {
-        VStack(spacing: 0) {
-            // Keep `topRow` above `SidebarView`'s soft top scroll-edge effect so the mode and
-            // collapse buttons stay crisp rather than sitting behind the list's edge blur.
-            topRow
-                .zIndex(1)
-            // `SidebarOverChat` sits in `NarrowWindow`'s overlay, outside `content`'s
-            // `.environment(\.windowIsNarrow, ...)`, so mark it narrow explicitly to suppress
-            // `SidebarView.macTopBar` and keep `topRow` as the single mode/collapse bar.
-            SidebarView(workspace: workspace)
-                .environment(\.windowIsNarrow, true)
+        HStack(spacing: 0) {
+            // Compact 54 pt rail inside the narrow overlay: switching profile only updates the
+            // list and keeps the overlay open until a specific chat is chosen.
+            ProfileRailView(workspace: workspace, compactOverride: true, topSafePadding: 34)
+            Rectangle()
+                .fill(Theme.hairline)
+                .frame(width: 0.5)
+            VStack(spacing: 0) {
+                // Keep `topRow` above `SidebarView`'s soft top scroll-edge effect so the profile
+                // title, filter and collapse buttons stay crisp.
+                topRow
+                    .zIndex(1)
+                SidebarView(workspace: workspace, showsTopTitleRow: false)
+                    .environment(\.windowIsNarrow, true)
+            }
+            .background(Theme.sidebar)
         }
-        .frame(width: 240)
+        .frame(width: 308)
         .frame(maxHeight: .infinity)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(Theme.hairline, lineWidth: 0.5)
+        )
         .shadow(color: Theme.shadow, radius: 20, y: 12)
         .padding(8)
         .accessibilityElement(children: .contain)
@@ -52,15 +62,28 @@ struct SidebarOverChat: View {
         .accessibilityLabel("Sidebar")
     }
 
-    /// The window's own traffic lights sit at its leading end; its sidebar button takes the
-    /// place of the toolbar's.
+    /// Profile title + gateway status dot on the left, filter and sidebar collapse on the right.
     private var topRow: some View {
-        HStack(spacing: 4) {
-            Spacer(minLength: 0)
-            SidebarModeMenu(workspace: workspace)
+        let status = ConnectionStatus(workspace)
+        return HStack(spacing: 4) {
+            HStack(spacing: 7) {
+                Text(workspace.selectedProfile)
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(Theme.primaryText)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                StatusDot(color: status.color, size: 7)
+            }
+            .help(Text(verbatim: "\(workspace.bot.name) · \(status.line)"))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text("\(workspace.selectedProfile), \(workspace.bot.name), \(status.line)"))
+
+            Spacer(minLength: 4)
+
+            InboxFilterButton(workspace: workspace, isSidebarIcon: true)
             Button(action: close) {
                 Image(systemName: "sidebar.left")
-                    .font(.system(size: 15))
+                    .font(.system(size: 13.5, weight: .medium))
                     .frame(width: 28, height: 28)
                     .contentShape(Rectangle())
             }
@@ -77,8 +100,9 @@ struct SidebarOverChat: View {
                 .opacity(0)
                 .accessibilityHidden(true)
         }
-        .padding(.horizontal, 10)
-        .frame(height: 36)
+        .padding(.leading, 18)
+        .padding(.trailing, 10)
+        .frame(height: 40)
     }
 
     private func close() {
