@@ -460,6 +460,7 @@ struct TranscriptView: View {
                 onTopScrolledChange?(scrolledPastTop)
             }
             edge.container = new.container
+            edge.inset = new.inset
             if new.inset != bottomInset { bottomInset = new.inset }
             let fits = new.container >= pillHeight + Self.pillGap
             if fits != pillFits { pillFits = fits }
@@ -490,7 +491,7 @@ struct TranscriptView: View {
             // the next page of earlier messages, from memory or from the gateway.
             let fillsScreen = new.height > new.container
             edge.fillsScreen = fillsScreen
-            evaluateComposerCollapse()
+            evaluateComposerCollapse(site: "scrollGeometry")
             // Near the top of the rows shown (below any room left by rows gone above).
             let nearTop = new.visibleTop < 20 + aboveRoom + Self.nearEdge
             let wasNearTop = old.visibleTop < 20 + aboveRoom + Self.nearEdge
@@ -764,7 +765,7 @@ struct TranscriptView: View {
         edge.collapseDebounceTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(ComposerCollapse.debounceMilliseconds))
             guard !Task.isCancelled else { return }
-            evaluateComposerCollapse()
+            evaluateComposerCollapse(site: "debounceTask")
         }
     }
 
@@ -782,7 +783,7 @@ struct TranscriptView: View {
             }
         }
         edge.suppressedBriefTapMs = nil
-        evaluateComposerCollapse()
+        evaluateComposerCollapse(site: "debounceEnd")
     }
 
     private func elapsedMilliseconds(since start: ContinuousClock.Instant) -> Int {
@@ -792,15 +793,16 @@ struct TranscriptView: View {
         return max(0, seconds * 1000 + ms)
     }
 
-    fileprivate func evaluateComposerCollapse() {
+    fileprivate func evaluateComposerCollapse(site: String = "unknown") {
         let elapsedMs: Int?
         if let startedAt = edge.collapseDragStartedAt {
             elapsedMs = elapsedMilliseconds(since: startedAt)
         } else {
             elapsedMs = edge.suppressedBriefTapMs
         }
+        let was = isComposerCollapsed.wrappedValue
         let next = ComposerCollapse.decide(ComposerCollapse.State(
-            isCollapsed: isComposerCollapsed.wrappedValue,
+            isCollapsed: was,
             isPhoneCompact: collapseContext.isPhoneCompact,
             fillsScreen: edge.fillsScreen,
             isEmpty: conversation.isEmpty,
@@ -816,7 +818,21 @@ struct TranscriptView: View {
             scrollElapsedMs: elapsedMs,
             userExpanded: collapseContext.userExpanded
         ))
-        guard next != isComposerCollapsed.wrappedValue else { return }
+        // Every decision, changed or not: a decision that keeps returning the same answer on every
+        // animation frame is the thing to see, and logging only the changes would hide it.
+        CollapseProbe.shared.record(
+            callSite: site,
+            isCollapsed: was,
+            effectiveDistance: Double(edge.effectiveDistance),
+            rawDistance: Double(edge.distance),
+            inset: Double(edge.inset),
+            container: Double(edge.container),
+            collapseDelta: Double(collapseContext.collapseDelta),
+            hasLaterRows: lastShownKey != nil,
+            scrollElapsedMs: elapsedMs,
+            decided: next
+        )
+        guard next != was else { return }
         withAnimation(reduceMotion ? .easeOut(duration: 0.2) : Theme.snappy) {
             isComposerCollapsed.wrappedValue = next
         }
@@ -1449,6 +1465,9 @@ struct TranscriptView: View {
         var distance: CGFloat = .greatestFiniteMagnitude
         /// Distance from the end normalized to the expanded composer's inset (`ComposerCollapse`).
         var effectiveDistance: CGFloat = .greatestFiniteMagnitude
+        /// The bottom inset as last measured, for `CollapseProbe` to log: the bar's height animation
+        /// shows up here frame by frame.
+        var inset: CGFloat = 0
         /// Reference bottom inset and container height while the composer is expanded without keyboard.
         var expandedBottomInset: CGFloat = 0
         var expandedContainerHeight: CGFloat = 0
@@ -1605,7 +1624,7 @@ struct TranscriptView: View {
         edge.pinned = false
         edge.landing = true
         edge.landingArmed = false
-        evaluateComposerCollapse()
+        evaluateComposerCollapse(site: "site1627")
         edge.landingFallback?.cancel()
         edge.landingFallback = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(300))
@@ -1708,7 +1727,7 @@ struct TranscriptView: View {
         edge.landing = false
         edge.landingArmed = false
         edge.landingFallback?.cancel()
-        evaluateComposerCollapse()
+        evaluateComposerCollapse(site: "site1730")
     }
 
     /// The person scrolled while a message was on its way up: it stops where it is.
@@ -2029,11 +2048,11 @@ extension TranscriptView {
                 }
                 .onChange(of: view.collapseContext) {
                     view.edge.suppressedBriefTapMs = nil
-                    view.evaluateComposerCollapse()
+                    view.evaluateComposerCollapse(site: "site2051")
                 }
-                .onChange(of: view.settled) { view.evaluateComposerCollapse() }
-                .onChange(of: view.isGliding) { view.evaluateComposerCollapse() }
-                .onChange(of: view.lastShownKey) { view.evaluateComposerCollapse() }
+                .onChange(of: view.settled) { view.evaluateComposerCollapse(site: "settledChange") }
+                .onChange(of: view.isGliding) { view.evaluateComposerCollapse(site: "glidingChange") }
+                .onChange(of: view.lastShownKey) { view.evaluateComposerCollapse(site: "lastShownKeyChange") }
                 .onDisappear {
                     view.edge.collapseDebounceTask?.cancel()
                     view.edge.collapseDebounceTask = nil
