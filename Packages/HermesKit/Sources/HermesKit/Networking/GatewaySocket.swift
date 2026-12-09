@@ -349,6 +349,16 @@ public actor GatewaySocket {
         return params
     }
 
+    /// The params `session.steer` / `session.redirect` take on the session authority
+    /// (`gateway/session_busy_controls.py::correct`, `CanonicalCorrectionParams`). Like Stop, a
+    /// correction is fenced on the generation the turn claimed, and one that names none is refused
+    /// as `invalid_params` before the handler runs — so a steer sent without it never reaches the
+    /// turn and the client sees it go as the next message. Both verbs go through the one handler,
+    /// so both take the same fence.
+    public static func correctionParams(sessionID: String, text: String, generation: Int) -> [String: JSONValue] {
+        ["session_id": .string(sessionID), "text": .string(text), "execution_generation": .number(Double(generation))]
+    }
+
     /// The Bot Chat a command runs in, per profile, looked up once per socket: concurrent
     /// commands share one lookup, so they never make two chats. `stale`, the session Hermes said
     /// is gone, is looked up again, once for all the commands that found it gone.

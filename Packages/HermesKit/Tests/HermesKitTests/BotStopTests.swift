@@ -63,6 +63,32 @@ struct BotStopTests {
         }
     }
 
+    @Test("A steer and a redirect name the generation their turn claimed")
+    func correctionParamsNameTheGeneration() {
+        // `session_busy_controls.py::correct` refuses a correction that names no generation as
+        // `invalid_params` before the handler runs, so the text never reaches the turn and the
+        // client sees it go as the next message: a Steer that always queues. Both verbs go through
+        // that one handler, so both carry the fence.
+        let params = GatewaySocket.correctionParams(sessionID: "s1", text: "keep going", generation: 7)
+        #expect(params == ["session_id": .string("s1"), "text": .string("keep going"), "execution_generation": .number(7)])
+        // The keys are the contract's closed set: an unknown key is refused the same way.
+        #expect(Set(params.keys) == ["session_id", "text", "execution_generation"])
+        // The generation is an integer on the wire, never a fractional number.
+        #expect(params["execution_generation"]?.truncatedIntValue == 7)
+    }
+
+    @Test("A correction names the turn it was typed into, never a later one")
+    func correctionNamesItsOwnTurn() {
+        var fence = ExecutionFence()
+        fence.event(7, turn: "first")
+        #expect(fence.generation(for: "first") == 7)
+        // The turn ends and the queued message runs as execution 8: a correction typed into the
+        // first turn can no longer name it, so nothing goes rather than reaching the second.
+        fence.event(8, turn: "queued")
+        #expect(fence.generation(for: "first") == nil)
+        #expect(fence.generation(for: "queued") == 8)
+    }
+
     @Test("Taken: the legacy dispatcher empties its queue, the session authority keeps it")
     func taken() {
         #expect(BotStopOutcome(authority: false, error: nil) == .taken(queueCleared: true))

@@ -3325,10 +3325,19 @@ final class ConversationModel: Identifiable {
                     settleSteer(record, .nextMessage, reason: sendsNextReason(for: nil))
                     return
                 }
+                // Hermes's session authority fences a correction on the generation it claimed for
+                // this turn (`session_busy_controls.py::correct` → `check_approval_generation`), and
+                // refuses one that names none as `invalid_params`: it goes as the next message, so a
+                // Steer would never reach the turn. Name the turn on screen's own generation, the way
+                // Stop does; a turn that never named one has ended as far as this chat can tell.
+                guard let generation = await correctionGeneration(for: live?.turn.id) else {
+                    settleSteer(record, .nextMessage, reason: sendsNextReason(for: nil))
+                    return
+                }
                 var result: JSONValue?
                 var failure: (any Error)?
                 do {
-                    result = try await roster.request("session.steer", ["session_id": .string(runtime), "text": .string(text)])
+                    result = try await roster.request("session.steer", GatewaySocket.correctionParams(sessionID: runtime, text: text, generation: generation))
                 } catch {
                     failure = error
                 }
@@ -3442,8 +3451,18 @@ final class ConversationModel: Identifiable {
         Task {
             var result: JSONValue?
             var failure: (any Error)?
+            // The same fence a steer names (`session_busy_controls.py::correct` refuses a redirect
+            // that names no generation as `invalid_params`): without it this never reaches the turn.
+            // A turn that named none has ended as far as this chat can tell: nothing goes, and the
+            // text goes as the next message rather than waiting as one Hermes may have read.
+            guard let generation = await correctionGeneration(for: live?.turn.id) else {
+                let before = queue.prefix { $0.note?.sendsNext == true }.count
+                animateRows { queue.insert(QueuedFollowUp(text: text, note: .sendsNextInstead(sendsNextReason(for: nil))), at: before) }
+                drainQueueIfIdle()
+                return
+            }
             do {
-                result = try await roster.request("session.redirect", ["session_id": .string(runtime), "text": .string(text)])
+                result = try await roster.request("session.redirect", GatewaySocket.correctionParams(sessionID: runtime, text: text, generation: generation))
             } catch {
                 failure = error
             }
@@ -7391,6 +7410,23 @@ extension ConversationModel {
             try await Task.sleep(for: .milliseconds(100))
         } while ContinuousClock.now < deadline
         throw GatewaySocket.Failure.missingExecutionGeneration
+    }
+
+    /// The generation a steer or a redirect names for `turnID` (`ExecutionFence`), or nil when the
+    /// turn can't be named: it ended, or nothing of it ever carried a generation. Hermes's session
+    /// authority fences a correction on that generation (`session_busy_controls.py::correct`) and
+    /// refuses one that names none, so this is what lets a Steer reach the running turn at all.
+    /// Unlike Stop, nothing here changes the chat: a turn the person steered into stays as it is.
+    private func correctionGeneration(for turnID: String?) async -> Int? {
+        guard let turnID else { return nil }
+        // A turn's first event names its generation; a steer tapped before it waits briefly for it.
+        let deadline = ContinuousClock.now + .seconds(2)
+        repeat {
+            guard live?.turn.id == turnID, live?.isFinished == false else { return nil }
+            if let generation = executionFence.generation(for: turnID) { return generation }
+            try? await Task.sleep(for: .milliseconds(100))
+        } while ContinuousClock.now < deadline
+        return nil
     }
 
     /// Stop emptied Hermes's queue (`session.interrupt`): what the tray showed comes back to the top
