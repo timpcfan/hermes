@@ -1387,60 +1387,74 @@ private struct CollapsedComposerBar: View {
     var body: some View {
         GlassEffectContainer(spacing: 12) {
             HStack(alignment: .bottom, spacing: 0) {
-                Button(action: onJump) {
-                    Image(systemName: "arrow.down")
-                        .font(.system(size: 16, weight: .semibold))
-                        .frame(width: 30, height: 30)
-                }
-                .foregroundStyle(Theme.primaryText)
-                .glassButton()
-                .buttonBorderShape(.circle)
-                .glassEffectID("collapsedJump", in: glass)
-                .overlay(alignment: .topTrailing) {
-                    if unreadCount > 0 {
-                        Text(UnreadCounter.label(unreadCount))
-                            .font(.caption2.weight(.bold))
-                            .monospacedDigit()
-                            .foregroundStyle(Theme.inkForeground)
-                            .padding(.horizontal, 5)
-                            .frame(minWidth: 18, minHeight: 18)
-                            .background(Theme.ink, in: Capsule())
-                            .offset(x: 3, y: -3)
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                    }
-                }
-                .accessibilityLabel(jumpAccessibilityLabel)
-                .accessibilityIdentifier("chat.collapsedJump")
-
+                jumpButton
                 Spacer(minLength: 0)
-
-                Button(action: onReply) {
-                    Image(systemName: "bubble.left")
-                        .font(.system(size: 16, weight: .medium))
-                        .frame(width: 30, height: 30)
-                }
-                .foregroundStyle(Theme.primaryText)
-                .glassButton()
-                .buttonBorderShape(.circle)
-                .glassEffectID("collapsedReply", in: glass)
-                .overlay(alignment: .topTrailing) {
-                    if hasDraftBadge {
-                        Circle()
-                            .fill(Theme.warning)
-                            .frame(width: 10, height: 10)
-                            .overlay(Circle().stroke(Theme.canvas, lineWidth: 1.5))
-                            .offset(x: -1, y: 1)
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                    }
-                }
-                .accessibilityLabel(hasDraftBadge ? Text("Reply, draft waiting") : Text("Reply"))
-                .accessibilityIdentifier("chat.collapsedReply")
+                replyButton
             }
         }
         .padding(.horizontal, 16)
-        .padding(.bottom, 46)
+        // Sunk to the bottom edge, clear of the home indicator: the two buttons sit on the
+        // messages rather than hovering above them.
+        .padding(.bottom, 8)
+    }
+
+    /// The jump button with its unread count. The count is drawn over the button from outside its
+    /// glass: a `.glassButton()` renders the system's glass layer above anything an `overlay` adds
+    /// to it, which left the badge under the button.
+    private var jumpButton: some View {
+        ZStack(alignment: .topTrailing) {
+            Button(action: onJump) {
+                Image(systemName: "arrow.down")
+                    .font(.system(size: 16, weight: .semibold))
+                    .frame(width: 30, height: 30)
+            }
+            .foregroundStyle(Theme.primaryText)
+            .glassButton()
+            .buttonBorderShape(.circle)
+            .glassEffectID("collapsedJump", in: glass)
+            .accessibilityLabel(jumpAccessibilityLabel)
+            .accessibilityIdentifier("chat.collapsedJump")
+
+            if unreadCount > 0 {
+                Text(UnreadCounter.label(unreadCount))
+                    .font(.caption2.weight(.bold))
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.inkForeground)
+                    .padding(.horizontal, 5)
+                    .frame(minWidth: 18, minHeight: 18)
+                    .background(Theme.ink, in: Capsule())
+                    .offset(x: 5, y: -5)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
+    /// The reply button with its draft dot, drawn over the button from outside its glass.
+    private var replyButton: some View {
+        ZStack(alignment: .topTrailing) {
+            Button(action: onReply) {
+                Image(systemName: "bubble.left")
+                    .font(.system(size: 16, weight: .medium))
+                    .frame(width: 30, height: 30)
+            }
+            .foregroundStyle(Theme.primaryText)
+            .glassButton()
+            .buttonBorderShape(.circle)
+            .glassEffectID("collapsedReply", in: glass)
+            .accessibilityLabel(hasDraftBadge ? Text("Reply, draft waiting") : Text("Reply"))
+            .accessibilityIdentifier("chat.collapsedReply")
+
+            if hasDraftBadge {
+                Circle()
+                    .fill(Theme.warning)
+                    .frame(width: 11, height: 11)
+                    .overlay(Circle().stroke(Theme.canvas, lineWidth: 1.5))
+                    .offset(x: 2, y: -2)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
     }
 
     private var jumpAccessibilityLabel: Text {
