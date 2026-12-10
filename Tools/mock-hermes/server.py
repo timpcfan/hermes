@@ -1783,8 +1783,10 @@ MODEL_OPTIONS = {
          "models": ["anthropic/claude-sonnet-4.6", "anthropic/claude-opus-4.6", "openai/gpt-5", "x-ai/grok-4.5", "google/gemini-3-pro", "deepseek/deepseek-v4", "qwen/qwen3-coder", "moonshotai/kimi-k2"],
          "featured_models": ["anthropic/claude-sonnet-4.6", "openai/gpt-5", "x-ai/grok-4.5", "google/gemini-3-pro"], "total_models": 8,
          # Both shapes the composer's reasoning control has to draw: gpt-5 always reasons (Off
-         # isn't offered), qwen3-coder not at all (the control is disabled with the reason).
-         "capabilities": {"openai/gpt-5": {"fast": True, "reasoning": True, "can_disable_reasoning": False},
+         # isn't offered) and on Hermes 1.0 declares its own reasoning_efforts levels
+         # (hermes_cli/inventory.py@v1.0.0:577-579); qwen3-coder does not reason at all.
+         "capabilities": {"openai/gpt-5": {"fast": True, "reasoning": True, "can_disable_reasoning": False,
+                                           "reasoning_efforts": ["low", "medium", "high"]},
                           "qwen/qwen3-coder": {"reasoning": False}},
          "pricing": {"anthropic/claude-sonnet-4.6": {"input": "$3.00", "output": "$15.00", "cache": None, "free": False}}},
         {"slug": "nous", "name": "Nous Portal", "is_current": False, "is_user_defined": False, "authenticated": True,

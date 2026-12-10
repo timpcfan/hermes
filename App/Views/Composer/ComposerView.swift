@@ -121,7 +121,9 @@ struct ComposerView: View {
             switch roster.state {
             case .online: return busy
             // A busy Mac is in the placeholder already.
-            case .connecting, .idle: return isWaitingOnBusyMac ? String(localized: "Connecting…") : busy ?? String(localized: "Connecting…")
+            case .connecting, .idle:
+                if roster.isStartingHermes { return String(localized: "Starting Hermes…") }
+                return isWaitingOnBusyMac ? String(localized: "Connecting…") : busy ?? String(localized: "Connecting…")
             case .signInRequired: return String(localized: "Sign-in needed")
             // Offline is no reason not to write: what's sent waits for the Mac (`docs/chat.md` §4).
             case .failed: return String(localized: "Offline · messages wait for \(workspace.bot.name)")

@@ -45,7 +45,9 @@ extension AppPlugin {
         public init() {}
     }
 
-    /// Push notifications (`Tools/hermes-app-push`, `docs/notifications.md`). 1.4.9 runs on a Windows
+    /// Push notifications (`Tools/hermes-app-push`, `docs/notifications.md`). 1.4.10 reads a chat's
+    /// title through Hermes's storage interface on Hermes 0.23.4 and newer, whose old session store
+    /// warns and has no titles, same access. 1.4.9 runs on a Windows
     /// gateway host (its lock, state file and process checks), same access. 1.4.8 counts only requests
     /// the person can still answer (none whose process a restart ended, past its deadline or, without
     /// one, six hours old) and closes a question or approval when its turn ends, same access. 1.4.7 counts a chat Hermes
@@ -72,14 +74,16 @@ extension AppPlugin {
                        "1.3.1": pushAccess, "1.3.2": pushAccess, "1.4.0": pushAccess, "1.4.1": pushAccess, "1.4.2": pushAccess,
                        "1.4.3": pushAccess, "1.4.4": pushAccess, "1.4.5": pushAccess, "1.4.6": pushAccess,
                        "1.4.7": pushCapabilities(since147: true), "1.4.8": pushCapabilities(since147: true),
-                       "1.4.9": pushCapabilities(since147: true)],
+                       "1.4.9": pushCapabilities(since147: true), "1.4.10": pushCapabilities(since147: true)],
         moments: [.ask, .notificationsPrime],
         words: pushWords
     )
 
     /// Widgets agents send to the app (`Tools/hermes-app-widgets`, `docs/widgets.md`). 1.7.0 (this
     /// repository's, not published: the pin stays 1.6.0) knows every render value the app sends and
-    /// leaves out one it doesn't, with the same access. 1.6.0 adds the
+    /// leaves out one it doesn't, with the same access. 1.6.1 reads a compacted chat's sessions
+    /// through Hermes's storage interface on Hermes 0.23.4 and newer, which warns about the old
+    /// session store, with the same access. 1.6.0 adds the
     /// `client` command, so a chat's model learns which app and device sent each turn and what it can
     /// draw, with the same access, so the app moves every profile to it quietly. 1.5.0 teaches and
     /// checks the source and slider glyphs, `unit_one` and `from_now`, with the same access, so the app
@@ -103,7 +107,8 @@ extension AppPlugin {
                        "1.2.1": widgetsAccess(since111: true), "1.2.2": widgetsAccess(since111: true),
                        "1.3.0": widgetsAccess(since111: true), "1.4.0": widgetsAccess(since111: true),
                        "1.5.0": widgetsAccess(since111: true), "1.6.0": widgetsAccess(since111: true),
-                       "1.7.0": widgetsAccess(since111: true), "1.7.1": widgetsAccess(since111: true)],
+                       "1.6.1": widgetsAccess(since111: true), "1.7.0": widgetsAccess(since111: true),
+                       "1.7.1": widgetsAccess(since111: true)],
         moments: [.ask, .whatsNew, .checklist],
         words: widgetsWords
     )

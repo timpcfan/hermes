@@ -157,8 +157,8 @@ final class SlashCatalog {
                 }
             }
         case "reasoning":
-            let current = conversation.reasoningEffort
-            for level in ReasoningEffort.allCases {
+            let current = conversation.effectiveEffort
+            for level in conversation.offeredEfforts {
                 values.append(Value(
                     value: level.rawValue,
                     title: ReasoningNames.title(for: level),

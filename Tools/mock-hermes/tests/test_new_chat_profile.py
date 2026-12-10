@@ -57,11 +57,26 @@ STUBS = r'''
 import Foundation
 public struct HermesSession {
     public var id: String
+    public var title: String?
     public var profile: String?
     public var keyProfile: String?
     public var isDefaultProfile: Bool?
     public var stableID: String { ProfileRowKey.key(profile: keyProfile, lineageID: id) }
 }
+struct SessionCall { var method: String; var params: [String: JSONValue] }
+enum SessionWire {
+    struct NewChat {
+        var requestKey: String; var profile: String?; var model: String?; var provider: String?
+        var reasoningEffort: String?; var title: String?
+    }
+    static func create(_ chat: NewChat, sessionAuthority: Bool) -> [String: JSONValue] {
+        var params: [String: JSONValue] = ["source": .string(sessionAuthority ? "gui" : PreviewBridge.sessionSource)]
+        if let profile = chat.profile { params["profile"] = .string(profile) }
+        if let title = chat.title { params["title"] = .string(title) }
+        return params
+    }
+}
+struct ReplayCursor {}
 indirect enum JSONValue {
     case string(String), object([String: JSONValue])
     var stringValue: String? { if case .string(let value) = self { return value }; return nil }
@@ -96,6 +111,10 @@ final class Roster {
         onCreate?()
         return ["session_id": .string("runtime"), "stored_session_id": .string("stored")]
     }
+    func request(_ build: (Bool) -> SessionCall) async throws -> [String: JSONValue] {
+        let call = build(true)
+        return try await request(call.method, call.params)
+    }
     func attach(_ probe: Probe) {}
 }
 '''
@@ -106,12 +125,14 @@ PROBE = r'''
     var stableKey: String?
     var sessionID: String?
     var newChatProfile: String?
+    var newChatTitle: String?
     var waitingChat: Waiting?
     var gatewayRoster: Roster?
     var model: Selection?
     var reasoningEffort: Effort?
     let newChatCreateKey = "local-test-only"
     var runtimeSessionID: String?
+    var replayCursor = ReplayCursor()
     var lastAppliedSeq: Int?
     var appliedRunSettings: RunSettings?
     var modelFollow = ModelFollow()

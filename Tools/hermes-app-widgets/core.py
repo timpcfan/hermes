@@ -1204,8 +1204,25 @@ def _state_dbs() -> list[Path | None]:
 
 
 def _compression_lineage(path: Path | None, session_id: str) -> list[str]:
-    """``SessionDB.get_compression_lineage``: the compression chain through this session, oldest
-    first. Empty when the session isn't in that store or Hermes has no such call."""
+    """The compression chain through this session, oldest first, from one session store (``None``:
+    this profile's). Empty when the session isn't in that store or the store can't be read. Hermes
+    0.23.4 and newer answer through the storage interface: their ``hermes_state_registry`` stand-in
+    warns and has no lineage read. A reader never creates a store that isn't there."""
+    try:
+        from persistence_assembly import open_persistence_reader, profile_scope
+    except ImportError:  # Hermes before the storage interface
+        return _registry_lineage(path, session_id)
+    try:
+        # A short wait, so a store another writer holds never keeps a turn waiting.
+        with open_persistence_reader(path or profile_scope().profile_dir, patience_s=1.0) as store:
+            return [str(i) for i in store.lineage.lineage(session_id)]
+    except Exception:
+        logger.debug("widgets: couldn't read the compression lineage", exc_info=True)
+        return []
+
+
+def _registry_lineage(path: Path | None, session_id: str) -> list[str]:
+    """``SessionDB.get_compression_lineage``, on Hermes before the storage interface."""
     db = None
     try:
         from hermes_state_registry import acquire, release_or_close

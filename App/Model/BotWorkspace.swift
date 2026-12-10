@@ -1273,18 +1273,20 @@ final class BotWorkspace: Identifiable {
 
     /// Starts a fresh chat in the currently selected profile, reusing the current draft if it is
     /// still untouched. It runs in the gateway's default folder (`docs/projects.md`).
-    func startNewChat() {
+    func startNewChat(title: String? = nil) {
         let target = selectedProfile
-        startNewChat(in: isHomeProfile(named: target) ? nil : target)
+        startNewChat(in: isHomeProfile(named: target) ? nil : target, title: title)
     }
 
     /// New Chat from the profile menu (`docs/inbox.md` §9): the draft starts in `profile` (nil is
     /// the gateway's own), with that profile's model choice and list, before the chat opens.
-    func startNewChat(in profile: String?) {
+    func startNewChat(in profile: String?, title: String? = nil) {
         let profile = isForeign(profile) ? profile : nil
         if !draft.isEmpty || draft.sessionID != nil {
             draft = ConversationModel(workspace: self)
         }
+        // `/new <name>`: the chat is created with that name. A plain New Chat clears an earlier one.
+        draft.newChatTitle = title
         draft.newChatProfile = profile
         selection = nil
         navigation.show()
