@@ -926,6 +926,26 @@ While Bot Mode is connected, the list holds every profile's chats, not only the 
   and the device's marks for other profiles' rows are dropped (`UnreadStore.forgetProfiled`). A
   Hermes without the endpoint answers 404; the app falls back the same way, silently, and doesn't
   ask again while that connection lives (`profilesRouteMissing`).
+- **The rail picks the chat, per profile** (`ProfileSessionMemory`): choosing a profile in the rail
+  (or the iPhone's strip, or ⌘1–⌘9) moves the chat window too — it remembers the screen each
+  profile had open (the compose screen, a chat, a task, a skill, a group, Projects) and restores
+  it, keeping that profile's draft. The place inside a chat is the one already kept per chat
+  (`UnreadStore.scrollRow` via `TranscriptView.rememberPlace`), so nothing new stores scroll. A
+  remembered screen that no longer exists (a deleted or settled chat) falls back to a new chat in
+  that profile, not to an empty shell — so `session(forKey:)`, never `conversation(forKey:)`,
+  answers whether it still exists.
+- **The empty chat says whose it is**: `EmptyChatView` draws the face the rail draws for the
+  profile the chat will run in (`ChatProfileAvatar`: photo, drawn face, or the monogram in its
+  colour) with the profile's name under it, above the greeting. It reads
+  `ConversationModel.newChatProfile` — the chat's own profile, not the rail's selection — so
+  "New Chat in ops" says ops wherever the rail stands.
+- **Hiding a profile is this device's choice** (`HiddenProfiles`, kept per gateway in
+  `UserDefaults`): `BotWorkspace.visibleProfiles` is `orderedProfiles` without them, and the rail,
+  the iPhone's strip, ⌘1–⌘9 and the New Chat menu all read it. The rail's own menu ("Hide … from
+  Rail") and Settings → Chat → Profiles turn one off; hiding the selected profile moves to one
+  still showing, and the last one showing can't go. This is **not** the gateway's `BotMeta.isHidden`
+  (§ Bots): that folds a Bot in the Bots list and changes unread counts, while this touches no
+  gateway data — the chats stay, and a drag-reorder still moves the hidden ones' slots with them.
 - **The mock**: `backend.py --cross-profile` seeds researcher, writer and ops chats (some in
   repositories, one settled per profile, one id shared with the gateway's own) and serves the
   endpoint; without it the endpoint answers 404 as an older Hermes does. The create transition
