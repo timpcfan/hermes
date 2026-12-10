@@ -482,6 +482,10 @@ struct ChangedFileDiff: View {
             placeholder("equal", file.failures.isEmpty ? String(localized: "Nothing changed in this file.") : String(localized: "Nothing changed: its edits failed."))
         } else {
             ScrollView(wraps ? .vertical : [.vertical, .horizontal]) {
+                // Measured once for the whole file, not for each row: the widest line number
+                // walks every row, and the character width builds a font and measures it.
+                let charWidth = charWidth
+                let numberWidth = numberWidth(charWidth: charWidth)
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(file.rows) { row in
                         DiffRowView(row: row, text: styled[row.id], numberWidth: numberWidth, charWidth: charWidth, codeSize: codeSize, wraps: wraps)
@@ -493,7 +497,7 @@ struct ChangedFileDiff: View {
                             .padding(12)
                     }
                 }
-                .frame(width: wraps ? nil : max(viewport, contentWidth), alignment: .leading)
+                .frame(width: wraps ? nil : max(viewport, contentWidth(charWidth: charWidth, numberWidth: numberWidth)), alignment: .leading)
                 .frame(maxWidth: wraps ? .infinity : nil, alignment: .leading)
                 .padding(.vertical, 6)
                 .textSelection(.enabled)
@@ -522,13 +526,13 @@ struct ChangedFileDiff: View {
     }
 
     /// The widest line number's room.
-    private var numberWidth: CGFloat {
+    private func numberWidth(charWidth: CGFloat) -> CGFloat {
         let largest = file.rows.reduce(0) { max($0, $1.oldLine ?? 0, $1.newLine ?? 0) }
         return CGFloat(max(2, String(largest).count)) * charWidth + 10
     }
 
     /// Unwrapped, every row as wide as the longest line, so the tints reach the edge.
-    private var contentWidth: CGFloat {
+    private func contentWidth(charWidth: CGFloat, numberWidth: CGFloat) -> CGFloat {
         let longest = file.rows.reduce(0) { max($0, $1.text.count) }
         return numberWidth * 2 + 22 + CGFloat(longest) * charWidth + 24
     }
