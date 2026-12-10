@@ -3326,14 +3326,12 @@ final class ConversationModel: Identifiable {
                     return
                 }
                 // Hermes's session authority fences a correction on the generation it claimed for
-                // this turn (`session_busy_controls.py::correct` → `check_approval_generation`), and
-                // refuses one that names none as `invalid_params`: it goes as the next message, so a
-                // Steer would never reach the turn. Name the turn on screen's own generation, the way
-                // Stop does; a turn that never named one has ended as far as this chat can tell.
-                guard let generation = await correctionGeneration(for: live?.turn.id) else {
-                    settleSteer(record, .nextMessage, reason: sendsNextReason(for: nil))
-                    return
-                }
+                // this turn (`session_busy_controls.py::correct`), so name it whenever the turn's
+                // events carried one. A turn that named none — a backend running outside the
+                // authority's claim never stamps one — still gets the steer: Hermes answers
+                // `rejected` or takes it, and either way the chat learns from the answer. Deciding
+                // locally that it "can't go" made every Steer queue on such a backend.
+                let generation = await correctionGeneration(for: live?.turn.id)
                 var result: JSONValue?
                 var failure: (any Error)?
                 do {
@@ -3451,16 +3449,11 @@ final class ConversationModel: Identifiable {
         Task {
             var result: JSONValue?
             var failure: (any Error)?
-            // The same fence a steer names (`session_busy_controls.py::correct` refuses a redirect
-            // that names no generation as `invalid_params`): without it this never reaches the turn.
-            // A turn that named none has ended as far as this chat can tell: nothing goes, and the
-            // text goes as the next message rather than waiting as one Hermes may have read.
-            guard let generation = await correctionGeneration(for: live?.turn.id) else {
-                let before = queue.prefix { $0.note?.sendsNext == true }.count
-                animateRows { queue.insert(QueuedFollowUp(text: text, note: .sendsNextInstead(sendsNextReason(for: nil))), at: before) }
-                drainQueueIfIdle()
-                return
-            }
+            // The same fence a steer names: carry it whenever the turn's events carried one. A turn
+            // that named none — a backend running outside the authority's claim never stamps one —
+            // still gets the redirect, and Hermes's answer says what became of it. Deciding locally
+            // that it "can't go" made every redirect queue on such a backend.
+            let generation = await correctionGeneration(for: live?.turn.id)
             do {
                 result = try await roster.request("session.redirect", GatewaySocket.correctionParams(sessionID: runtime, text: text, generation: generation))
             } catch {
@@ -7414,9 +7407,11 @@ extension ConversationModel {
 
     /// The generation a steer or a redirect names for `turnID` (`ExecutionFence`), or nil when the
     /// turn can't be named: it ended, or nothing of it ever carried a generation. Hermes's session
-    /// authority fences a correction on that generation (`session_busy_controls.py::correct`) and
-    /// refuses one that names none, so this is what lets a Steer reach the running turn at all.
-    /// Unlike Stop, nothing here changes the chat: a turn the person steered into stays as it is.
+    /// authority fences a correction on that generation (`session_busy_controls.py::correct`), so
+    /// naming it is what lets a Steer reach the running turn on such a backend. A backend whose
+    /// turns never stamp one still gets the correction without the fence: the answer says what
+    /// became of it, where deciding here would queue every steer. Unlike Stop, nothing here
+    /// changes the chat: a turn the person steered into stays as it is.
     private func correctionGeneration(for turnID: String?) async -> Int? {
         guard let turnID else { return nil }
         // A turn's first event names its generation; a steer tapped before it waits briefly for it.
