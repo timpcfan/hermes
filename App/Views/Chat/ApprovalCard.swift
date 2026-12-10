@@ -4,7 +4,7 @@ import SwiftUI
 /// Hermes is waiting for permission (`blocks/actions.elyx` `approvalAsk`, `approvalFlagged`,
 /// `approvalBatch`): the command and its risk, then every answer Hermes accepts as a tile with
 /// its scope. Extras live in the … menu; Always Allow asks first. Return allows once, Escape
-/// denies.
+/// denies; a panel over the chat takes both while it shows.
 struct ApprovalCard: View {
     let approval: ApprovalRequest
     /// Who is asking: "Hermes", or the Bot in a Bot Chat.
@@ -31,7 +31,8 @@ struct ApprovalCard: View {
     @State private var writingNote = false
     @State private var note = ""
     @State private var reviewingEach = false
-    /// A panel over the chat takes Esc while it shows, so Esc never denies by surprise.
+    /// A panel over the chat takes Esc and Return while it shows, so neither denies nor allows
+    /// by surprise.
     @Environment(\.panelOverChat) private var panelOverChat
 
     /// One answer for all only when each command shows whole on the card, and none is flagged or
@@ -156,7 +157,7 @@ struct ApprovalCard: View {
                 ActionTile(symbol: "checkmark", title: String(localized: "Allow Once"), detail: String(localized: "Only this command"), style: .primary) {
                     onChoice(.once)
                 }
-                .keyboardShortcut(.defaultAction)
+                .keyboardShortcut(panelOverChat ? nil : .defaultAction)
             }
             if showsSession || showsAlways {
                 GridRow {
@@ -204,7 +205,7 @@ struct ApprovalCard: View {
                 ActionTile(symbol: "xmark.shield", title: String(localized: "Keep Blocked"), detail: String(localized: "Recommended"), style: .primary) {
                     onChoice(.deny)
                 }
-                .keyboardShortcut(.defaultAction)
+                .keyboardShortcut(panelOverChat ? nil : .defaultAction)
             }
         }
     }
@@ -250,7 +251,7 @@ struct ApprovalCard: View {
                     ActionTile(symbol: "checkmark", title: String(localized: "Allow All Once"), detail: String(localized: "Only these \(all.count)"), style: .primary) {
                         onChoiceForAll?(.once, all.map(\.id))
                     }
-                    .keyboardShortcut(.defaultAction)
+                    .keyboardShortcut(panelOverChat ? nil : .defaultAction)
                 }
                 GridRow {
                     if all.allSatisfy({ $0.choices.contains(.session) }) {
