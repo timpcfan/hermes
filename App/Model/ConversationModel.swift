@@ -4708,7 +4708,14 @@ final class ConversationModel: Identifiable {
         }
         liveStorage?.apply(event)
         liveVersion &+= 1
-        syncDerivedState()
+        // `.textDelta` on a streaming turn only appends to `pendingText` and clears `status` /
+        // `isCompacting` (`LiveTurn.apply`). Steps, edits, changes, outline, plan, approval, id
+        // and finish state cannot move here, so sync only what can change instead of running full
+        // `syncDerivedState()` (which recomputes `TurnFileEdits.paths`, `TurnChanges.of`, outline
+        // and plan on every token).
+        if isResting { isResting = false }
+        let status = connectionNote ?? liveStorage?.status
+        if status != liveStatus { liveStatus = status }
         guard wordsRedraw == nil else { return }
         wordsRedraw = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(66))
