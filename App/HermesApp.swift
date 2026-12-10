@@ -194,15 +194,31 @@ struct HermesCommands: Commands {
     let model: AppModel
     /// The key window's sheets.
     @FocusedValue(\.windowRouter) private var router
+    #if os(macOS)
+    /// The main window bound to the currently focused separate Inspector window.
+    @FocusedValue(\.inspectorMainWindowID) private var focusedInspectorMainWindowID
+    @Environment(\.dismissWindow) private var dismissWindow
+    @AppStorage(PreferenceKey.inspectorPresentationMode) private var inspectorMode = InspectorPresentationMode.defaultMode
+    #endif
     /// A failed read's Try Again, or Setup's Check Again, in the key window, which ⌘R runs in place
     /// of Reload Conversation.
     @FocusedValue(\.tryAgain) private var tryAgain
     @Environment(\.openWindow) private var openWindow
 
+    /// The main window targeted by Inspector commands (the key main window, the main window bound
+    /// to a focused Inspector window, or the most recently active main window).
+    private var targetMainWindowID: UUID? {
+        #if os(macOS)
+        router?.windowID ?? focusedInspectorMainWindowID ?? model.mostRecentMainWindowID
+        #else
+        router?.windowID
+        #endif
+    }
+
     /// The key window's gateway; with no window in front, the last-used one
     /// (`docs/connecting-and-voice.md` §8).
     private var workspace: BotWorkspace? {
-        router.flatMap { model.workspace(in: $0.windowID) } ?? model.currentWorkspace
+        targetMainWindowID.flatMap { model.workspace(in: $0) } ?? model.currentWorkspace
     }
 
     /// A Bot Chat is on screen in the key window.
@@ -410,14 +426,15 @@ struct HermesCommands: Commands {
 
             // The Inspector (`docs/inspector.md` §1): show or hide it, open an address, switch tabs.
             let inspector = workspace?.currentConversation.inspector
-            Button(inspector?.isPresented == true ? "Hide Inspector" : "Show Inspector") {
-                inspector?.toggle()
+            let inspectorIsShown = isInspectorShown(inspector)
+            Button(inspectorIsShown ? "Hide Inspector" : "Show Inspector") {
+                runInspectorCommand(.toggle, inspector: inspector)
             }
             .keyboardShortcut("i", modifiers: [.command, .option])
             .disabled(inspector == nil)
             Button("Open Address…") {
                 inspector?.showsAddressPrompt = true
-                if inspector?.isPresented == false { inspector?.toggle() }
+                runInspectorCommand(.openAddress, inspector: inspector)
             }
             .keyboardShortcut("l", modifiers: .command)
             .disabled(inspector == nil)
@@ -425,6 +442,7 @@ struct HermesCommands: Commands {
             // the one it shows (⌘., under Chat, when no turn runs).
             Button("Show Terminal") {
                 inspector?.openTerminal()
+                runInspectorCommand(.showTerminal, inspector: inspector)
             }
             .keyboardShortcut("p", modifiers: [.command, .option])
             .disabled(inspector == nil)
@@ -434,7 +452,7 @@ struct HermesCommands: Commands {
                     ForEach(Array(inspector.tabs.prefix(9).enumerated()), id: \.element.id) { index, tab in
                         Button(tab.title) {
                             inspector.select(tab.id)
-                            if !inspector.isPresented { inspector.toggle() }
+                            runInspectorCommand(.selectTab, inspector: inspector)
                         }
                         .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: [.command, .option])
                     }
@@ -530,4 +548,59 @@ struct HermesCommands: Commands {
             }
         }
     }
+
+    private func isInspectorShown(_ inspector: InspectorModel?) -> Bool {
+        #if os(macOS)
+        if inspectorMode == .window {
+            guard let windowID = targetMainWindowID else { return false }
+            return model.isInspectorWindowOpen(for: windowID)
+        }
+        #endif
+        return inspector?.isPresented == true
+    }
+
+    private func runInspectorCommand(_ command: InspectorWindowRouting.Command, inspector: InspectorModel?) {
+        guard let inspector else { return }
+        #if os(macOS)
+        switch InspectorWindowRouting.route(command, mode: inspectorMode) {
+        case .togglePanel:
+            inspector.toggle()
+        case .presentPanel:
+            if !inspector.isPresented { inspector.toggle() }
+        case .openOrCloseWindow:
+            guard let windowID = targetMainWindowID else { return }
+            if model.isInspectorWindowOpen(for: windowID) {
+                dismissWindow(value: InspectorPanelWindowRef(mainWindowID: windowID))
+                model.closeInspectorWindow(for: windowID)
+                inspector.isPresented = false
+            } else {
+                if inspector.tabs.isEmpty { inspector.showsOpenGrid = true }
+                inspector.isPresented = true
+                openOrFrontInspectorWindow(for: windowID, stealFocus: true)
+            }
+        case .openAndFrontWindow(let stealFocus):
+            guard let windowID = targetMainWindowID else { return }
+            inspector.isPresented = true
+            openOrFrontInspectorWindow(for: windowID, stealFocus: stealFocus)
+        }
+        #else
+        if command == .toggle {
+            inspector.toggle()
+        } else if !inspector.isPresented {
+            inspector.toggle()
+        }
+        #endif
+    }
+
+    #if os(macOS)
+    private func openOrFrontInspectorWindow(for mainWindowID: UUID, stealFocus: Bool) {
+        if model.frontInspectorWindow(for: mainWindowID, stealFocus: stealFocus) {
+            return
+        }
+        if !stealFocus {
+            model.preserveFocusBeforeInspectorOpen(for: mainWindowID)
+        }
+        openWindow(value: InspectorPanelWindowRef(mainWindowID: mainWindowID))
+    }
+    #endif
 }

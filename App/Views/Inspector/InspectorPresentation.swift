@@ -174,9 +174,7 @@ struct InspectorPresentation: ViewModifier {
         case .panel:
             let wasOpen = isPopupWindowOpen
             closeSeparateWindow()
-            if wasOpen {
-                inspector.isPresented = true
-            }
+            inspector.isPresented = wasOpen
             syncPlacement()
         }
     }
@@ -454,18 +452,78 @@ private struct OpenProminence: ViewModifier {
     }
 }
 
-/// The toolbar's Inspector button (Mac, iPad): ink while the panel is open.
+/// The toolbar's Inspector button (Mac, iPad): ink while the panel or separate window is open.
 struct InspectorToolbarButton: View {
     let inspector: InspectorModel
 
+    #if os(macOS)
+    @Environment(AppModel.self) private var app
+    @Environment(WindowRouter.self) private var router: WindowRouter?
+    @Environment(\.openWindow) private var openWindow
+    @AppStorage(PreferenceKey.inspectorPresentationMode) private var inspectorMode = InspectorPresentationMode.defaultMode
+    #endif
+
+    private var isOpen: Bool {
+        #if os(macOS)
+        if inspectorMode == .window {
+            guard let windowID = router?.windowID else { return false }
+            return app.isInspectorWindowOpen(for: windowID)
+        }
+        #endif
+        return inspector.isPresented
+    }
+
+    private var accessibilityTitle: LocalizedStringKey {
+        #if os(macOS)
+        if inspectorMode == .window {
+            return isOpen ? "Show Inspector Window" : "Show Inspector"
+        }
+        #endif
+        return isOpen ? "Hide Inspector" : "Show Inspector"
+    }
+
+    private var helpText: LocalizedStringKey {
+        #if os(macOS)
+        if inspectorMode == .window {
+            return isOpen ? "Bring Inspector to Front (⌥⌘I to hide)" : "Show Inspector (⌥⌘I)"
+        }
+        #endif
+        return isOpen ? "Hide Inspector (⌥⌘I)" : "Show Inspector (⌥⌘I)"
+    }
+
     var body: some View {
         Button {
+            #if os(macOS)
+            switch InspectorWindowRouting.route(.toolbarTap, mode: inspectorMode) {
+            case .togglePanel:
+                inspector.toggle()
+            case .presentPanel:
+                inspector.requestPresent(stealFocus: true)
+            case .openOrCloseWindow:
+                openOrFrontWindow(stealFocus: true)
+            case .openAndFrontWindow(let stealFocus):
+                openOrFrontWindow(stealFocus: stealFocus)
+            }
+            #else
             inspector.toggle()
+            #endif
         } label: {
             Image(systemName: "sidebar.right")
         }
-        .modifier(OpenProminence(isOpen: inspector.isPresented))
-        .accessibilityLabel(inspector.isPresented ? "Hide Inspector" : "Show Inspector")
-        .help(inspector.isPresented ? "Hide Inspector (⌥⌘I)" : "Show Inspector (⌥⌘I)")
+        .modifier(OpenProminence(isOpen: isOpen))
+        .accessibilityLabel(accessibilityTitle)
+        .help(helpText)
     }
+
+    #if os(macOS)
+    private func openOrFrontWindow(stealFocus: Bool) {
+        guard let windowID = router?.windowID else { return }
+        if inspector.tabs.isEmpty, !app.isInspectorWindowOpen(for: windowID) {
+            inspector.showsOpenGrid = true
+        }
+        if !app.frontInspectorWindow(for: windowID, stealFocus: stealFocus) {
+            openWindow(value: InspectorPanelWindowRef(mainWindowID: windowID))
+        }
+    }
+    #endif
 }

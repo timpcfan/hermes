@@ -155,7 +155,7 @@ struct InspectorTabStrip: View {
                 Divider()
             }
             Button("Open Address…", systemImage: "globe") { inspector.showsAddressPrompt = true }
-            Button("Hide Inspector", systemImage: "sidebar.right") { inspector.toggle() }
+            Button("Hide Inspector", systemImage: "sidebar.right") { inspector.hide() }
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 14, weight: .medium))

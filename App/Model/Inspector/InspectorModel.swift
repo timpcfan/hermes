@@ -360,12 +360,17 @@ final class InspectorModel {
 
     func toggle() {
         if isPresented {
-            withAnimation(Theme.snappy) { isPresented = false }
-            hideRequestCount += 1
+            hide()
         } else {
             if tabs.isEmpty { showsOpenGrid = true }
             requestPresent(stealFocus: true)
         }
+    }
+
+    /// Explicitly hides the Inspector (the … menu's Hide Inspector or ⌥⌘I in window mode).
+    func hide() {
+        withAnimation(Theme.snappy) { isPresented = false }
+        hideRequestCount += 1
     }
 
     /// A tab dragged out into its own window (Mac); closing that window brings it back.
