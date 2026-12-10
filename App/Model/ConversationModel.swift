@@ -2747,7 +2747,7 @@ final class ConversationModel: Identifiable {
         }
         guard usesGateway, let roster = gatewayRoster else {
             appendLocal(.command(CommandEntry(name: name, argument: argument, outcome: .failed(
-                String(localized: "/\(name) runs over Bot Mode. Link this gateway's Hermes backend to use commands.")
+                String(localized: "/\(name) needs a connected Hermes server. Update this server's backend address to use commands.")
             ))))
             return
         }
@@ -3992,7 +3992,7 @@ final class ConversationModel: Identifiable {
     /// (`model.save_key`, Bot Mode), for this chat's Bot. The key is never kept or logged here.
     func saveProviderKey(_ key: String, for problem: ProviderProblem) async throws {
         guard let roster = gatewayRoster, roster.isConnected, let slug = problem.provider else {
-            throw HermesError.invalidResponse(String(localized: "Bot Mode isn't connected, so the key can't go to \(gatewayName) from here."))
+            throw HermesError.invalidResponse(String(localized: "\(gatewayName) isn't connected, so the key can't be saved there from here."))
         }
         var params: [String: JSONValue] = ["slug": .string(slug), "api_key": .string(key)]
         if let profile = gatewayProfile { params["profile"] = .string(profile) }
@@ -4004,7 +4004,7 @@ final class ConversationModel: Identifiable {
     /// does for Nous. True once Hermes says it's approved.
     func signInToProvider(_ problem: ProviderProblem) async throws -> Bool {
         guard let roster = gatewayRoster, roster.isConnected, let provider = problem.provider else {
-            throw HermesError.invalidResponse(String(localized: "Bot Mode isn't connected, so the sign-in can't start from here."))
+            throw HermesError.invalidResponse(String(localized: "\(gatewayName) isn't connected, so the sign-in can't start from here."))
         }
         let flow = try await roster.startProviderSignIn(provider: provider, profile: gatewayProfile)
         Task { @MainActor in _ = await BrowserSignIn.shared.open(flow.url) }
@@ -4119,7 +4119,7 @@ final class ConversationModel: Identifiable {
         var parts = text.isEmpty ? [] : [text]
         for file in files {
             guard let contents = file.inlineText else {
-                throw HermesError.invalidResponse(String(localized: "“\(file.name)” isn't text. Turn on Bot Mode to send other files"))
+                throw HermesError.invalidResponse(String(localized: "“\(file.name)” isn't text. Connect to a Hermes server to send other files."))
             }
             parts.append(AttachedFiles.inline(name: file.name, contents: contents))
         }

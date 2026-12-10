@@ -443,30 +443,30 @@ struct PendingCallCopy {
         meta = isWaiting ? String(localized: "Not started yet") : String(localized: "Didn’t start")
         switch call.state {
         case .waitingForBotMode, .ready:
-            title = String(localized: "Waiting for Bot Mode")
-            caption = String(localized: "The call starts as soon as Bot Mode connects.")
+            title = String(localized: "Connecting to server")
+            caption = String(localized: "The call starts as soon as your server connects.")
             hint = String(localized: "Hermes stops waiting after a minute.")
             fix = nil
         case .timedOut:
-            title = String(localized: "Bot Mode isn’t connected")
-            caption = String(localized: "\(name) can’t take the call until Bot Mode connects.")
+            title = String(localized: "Server isn’t connected")
+            caption = String(localized: "\(name) can’t take the call until your server connects.")
             hint = nil
             fix = (String(localized: "Try Again"), .tryAgain)
         case .cantStart(.noSuchBot):
             title = String(localized: "No Bot called \(call.callee.botName ?? name)")
-            caption = String(localized: "There’s no Bot with that name on this gateway.")
+            caption = String(localized: "There’s no Bot with that name on this server.")
             hint = nil
             fix = nil
         case .cantStart(.botModeNotSetUp):
-            title = String(localized: "Bot Mode isn’t set up")
-            caption = String(localized: "Talking with a Bot needs Bot Mode on this gateway.")
-            hint = String(localized: "Talk with Hermes works without it.")
-            fix = (String(localized: "Set Up Bot Mode"), .setUpBotMode)
-        case .cantStart(.noGateway):
-            title = String(localized: "No gateway yet")
-            caption = String(localized: "Add your Hermes gateway to start a call.")
+            title = String(localized: "Server needs an update")
+            caption = String(localized: "Talking with a Bot needs a Hermes backend address on this server.")
             hint = nil
-            fix = (String(localized: "Add Gateway"), .addGateway)
+            fix = (String(localized: "Update Server…"), .setUpBotMode)
+        case .cantStart(.noGateway):
+            title = String(localized: "No server yet")
+            caption = String(localized: "Add your Hermes server to start a call.")
+            hint = nil
+            fix = (String(localized: "Add Server"), .addGateway)
         }
     }
 

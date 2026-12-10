@@ -370,8 +370,8 @@ struct MediaStateView: View {
         switch problem {
         case .needsBotMode:
             VStack(spacing: 12) {
-                StateMessage(symbol: "server.rack", title: String(localized: "Bot Mode isn't linked"),
-                             message: String(localized: "Files Hermes keeps on the gateway open through Bot Mode. On the gateway's computer, run hermes serve, then link it in Edit Gateway."))
+                StateMessage(symbol: "server.rack", title: String(localized: "Server backend needed"),
+                             message: String(localized: "Files Hermes keeps on the server open through the Hermes backend. On that computer, run hermes serve, then update the address in Edit Server."))
                     .fixedSize(horizontal: false, vertical: true)
                 if let workspace = references.workspace {
                     HStack(spacing: 10) {
@@ -407,7 +407,7 @@ struct MediaStateView: View {
         case .notAllowed: String(localized: "Hermes doesn't share this file")
         case .couldntLoad: String(localized: "Couldn't load this picture")
         case .couldntPlay: String(localized: "Couldn't play this video")
-        case .needsBotMode: String(localized: "Bot Mode isn't linked")
+        case .needsBotMode: String(localized: "Server backend needed")
         }
     }
 

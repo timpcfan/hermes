@@ -185,7 +185,7 @@ final class PluginHubModel {
 
     /// Why a catalog entry can't install here, or nil.
     func unavailable(_ entry: PluginCatalogEntry) -> String? {
-        if needsBotMode { return String(localized: "Needs Bot Mode") }
+        if needsBotMode { return String(localized: "Needs server connection") }
         let state = presence[entry.name]
         return PluginOffers.unavailable(entry, gateway: gatewayName, gatewayOS: system?.os, hermesVersion: system?.hermesVersion,
                                         appState: state?.state, sentence: state?.sentence)

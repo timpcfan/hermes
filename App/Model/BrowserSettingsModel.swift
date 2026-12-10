@@ -52,7 +52,7 @@ final class BrowserSettingsModel {
 
     /// "A clean browser on Studio Mac": the Settings row and the Built-in row.
     var summary: String {
-        guard !needsBotMode else { return String(localized: "Needs Bot Mode") }
+        guard !needsBotMode else { return String(localized: "Needs server connection") }
         guard let place, let settings else { return String(localized: "Where Hermes browses") }
         return BrowserCopy.summary(place, settings: settings, gateway: gatewayName)
     }

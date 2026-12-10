@@ -900,7 +900,7 @@ struct ComposerView: View {
 
     private func pasteImages(_ images: [PlatformImage]) {
         guard conversation.supportsImages else {
-            attachError = String(localized: "This chat can't send pictures. Turn on Bot Mode to send them.")
+            attachError = String(localized: "This chat can't send pictures without a connected Hermes server.")
             return
         }
         Task {
@@ -935,7 +935,7 @@ struct ComposerView: View {
             do {
                 let file = try await Task.detached { try FileAttachment.load(url) }.value
                 if !conversation.usesGateway, file.inlineText == nil {
-                    problems.append(String(localized: "“\(file.name)” isn't text, and this chat can only send text files and PDFs. Turn on Bot Mode to send any file."))
+                    problems.append(String(localized: "“\(file.name)” isn't text, and this chat can only send text files and PDFs without a connected Hermes server."))
                     continue
                 }
                 conversation.files.append(file)

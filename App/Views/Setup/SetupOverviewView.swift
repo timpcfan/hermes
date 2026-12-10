@@ -39,13 +39,6 @@ struct SetupOverviewView: View {
                 Text("Hermes on \(workspace.bot.name)")
             }
             Section("Features") {
-                // Bot Mode stopped trying (`botModeRefused`, `botModeWrongServer`): why, above its row.
-                if let problem = BotModeWarning.stopped(setup.facts.botMode) {
-                    BotModeWarningCard(problem: problem, check: checkBotMode) {
-                        editing = workspace.bot
-                    }
-                    .listRowBackground(Theme.warningTint)
-                }
                 ForEach(setup.featureStatuses) { row($0) }
             }
             Section {
@@ -115,12 +108,6 @@ struct SetupOverviewView: View {
             }
             .settingsPage(back: String(localized: "Setup"))
         }
-    }
-
-    /// Check Again on a stopped Bot Mode: one more try, which lifts the stop, then the rows.
-    private func checkBotMode() async {
-        await workspace.roster?.reconnectNow()
-        await setup.check()
     }
 
     /// Check Again (⌘R on the Mac): dimmed through the first check, when every row already says

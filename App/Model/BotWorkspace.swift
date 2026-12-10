@@ -2586,7 +2586,7 @@ final class BotWorkspace: Identifiable {
     /// Add Key… for a provider without one (`model.save_key`, over Bot Mode), then the models again.
     func saveProviderKey(_ key: String, slug: String) async throws {
         guard let roster, roster.isConnected else {
-            throw HermesError.invalidResponse(String(localized: "Bot Mode isn't connected, so the key can't go to \(bot.name) from here."))
+            throw HermesError.invalidResponse(String(localized: "\(bot.name) isn't connected, so the key can't be saved there from here."))
         }
         var params: [String: JSONValue] = ["slug": .string(slug), "api_key": .string(key)]
         if let profile = bot.profileName { params["profile"] = .string(profile) }

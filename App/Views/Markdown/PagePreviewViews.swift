@@ -147,7 +147,7 @@ struct PagePreviewCard: View {
     /// "board.html" below the page's title, the folder below a file's own name, or why it can't open.
     private var detail: String {
         switch location {
-        case .needsBotMode: return String(localized: "Turn on Bot Mode to open it")
+        case .needsBotMode: return String(localized: "Connect to the Hermes backend to open it")
         case .unreadable: return String(localized: "This page's file can't be found")
         case .file(let path, _):
             let folder = (path as NSString).deletingLastPathComponent

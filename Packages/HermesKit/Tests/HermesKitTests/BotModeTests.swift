@@ -662,23 +662,23 @@ struct RosterLoadTests {
     }
 }
 
-@Suite("Bot Mode's wrong address and refused sign-in")
+@Suite("Server wrong address and refused sign-in")
 struct BotModeWarningTests {
     @Test func editGatewaySaysWhatTheAddressIs() throws {
         let gateway = try #require(BotModeWarning.check(.apiServer, address: "studio.local:8642"))
-        #expect(gateway.title == "This is the gateway, not Bot Mode's backend")
-        #expect(gateway.body.hasPrefix("studio.local:8642 answered as Hermes's API server."))
+        #expect(gateway.title == "This is the removed API server, not the Hermes backend")
+        #expect(gateway.body.hasPrefix("studio.local:8642 answered as Hermes's removed API server."))
         #expect(gateway.steps?.contains("`hermes serve --host 0.0.0.0`") == true)
         #expect(gateway.source == "From studio.local:8642")
-        // Edit Gateway has the fields themselves, so its card offers only Check Again.
+        // Edit Server has the fields themselves, so its card offers only Check Again.
         #expect(gateway.fix == nil)
 
         // Something other than Hermes has no card: the field's footer says so.
         #expect(BotModeWarning.check(.notHermes, address: "studio.local") == nil)
 
         let unsupported = try #require(BotModeWarning.check(.unsupported(providers: ["nous"]), address: "studio.local:9119"))
-        #expect(unsupported.title == "Bot Mode can't sign in to this backend")
-        #expect(unsupported.source == "From the backend at studio.local:9119")
+        #expect(unsupported.title == "Hermes can't sign in to this server")
+        #expect(unsupported.source == "From the server at studio.local:9119")
 
         #expect(BotModeWarning.check(.backend(signIns: [.token], version: nil), address: "studio.local:9119") == nil)
         #expect(BotModeWarning.check(.unreachable("Timed out."), address: "studio.local:9119") == nil)
@@ -686,15 +686,15 @@ struct BotModeWarningTests {
 
     @Test func setupSaysWhyBotModeStoppedTrying() throws {
         let refused = try #require(BotModeWarning.stopped(.refused(address: "studio.local:9119")))
-        #expect(refused.title == "The backend refused Bot Mode's sign-in")
-        #expect(refused.body.contains("Bot Mode stopped trying until you do. Chats still work."))
+        #expect(refused.title == "The server refused your sign-in")
+        #expect(refused.body.contains("Check the username and password, or the session token."))
         #expect(refused.fix?.title == "Edit Sign-In…")
         #expect(refused.fix?.action == .signIn)
 
         let gateway = try #require(BotModeWarning.stopped(.wrongServer(address: "studio.local")))
-        #expect(gateway.title == "Bot Mode's address is the gateway, not its backend")
-        #expect(gateway.body == "studio.local answered as Hermes's API server, so the sign-in could never work. Bot Mode stopped trying. Chats still work.")
-        #expect(gateway.fix?.title == "Edit Backend…")
+        #expect(gateway.title == "This address is the removed API server, not the Hermes backend")
+        #expect(gateway.body == "studio.local answered as Hermes's removed API server. Update this server to its Hermes backend address.")
+        #expect(gateway.fix?.title == "Edit Server…")
         #expect(gateway.fix?.action == .linkBotMode)
 
         #expect(BotModeWarning.stopped(.online) == nil)
@@ -704,19 +704,17 @@ struct BotModeWarningTests {
     @Test func setupListsTheStoppedState() {
         let refused = GatewaySetup.botMode(GatewaySetupFacts(gatewayName: "Studio Mac", gatewayOnline: true, botMode: .refused(address: "studio.local:9119")))
         #expect(refused.state == .notSetUp)
-        #expect(refused.detail == "Sign-in refused, so Bot Mode stopped trying.")
+        #expect(refused.detail == "Sign-in refused. Update your credentials to reconnect.")
         #expect(refused.fix?.title == "Edit Sign-In…")
 
         let wrong = GatewaySetup.botMode(GatewaySetupFacts(gatewayName: "Studio Mac", gatewayOnline: true, botMode: .wrongServer(address: "studio.local")))
         #expect(wrong.state == .notSetUp)
-        #expect(wrong.detail == "The address is the gateway, not its backend.")
+        #expect(wrong.detail == "This address is the removed API server, not the Hermes backend.")
         #expect(wrong.fix?.action == .linkBotMode)
 
-        // Features that need Bot Mode read as the nearest state they already have; Bot Mode's
-        // own row says why it stopped.
         let board = GatewaySetup.board(GatewaySetupFacts(gatewayName: "Studio Mac", gatewayOnline: true, botMode: .refused(address: "studio.local:9119")))
         #expect(board.state == .notSetUp)
-        #expect(board.detail == "Needs Bot Mode, which needs you to sign in again.")
+        #expect(board.detail == "Sign in to Studio Mac to use this feature.")
         #expect(board.fix?.action == .signIn)
         let boardOnGateway = GatewaySetup.board(GatewaySetupFacts(gatewayName: "Studio Mac", gatewayOnline: true, botMode: .wrongServer(address: "studio.local")))
         #expect(boardOnGateway == GatewaySetup.board(GatewaySetupFacts(gatewayName: "Studio Mac", gatewayOnline: true, botMode: .unreachable("Timed out."))))

@@ -20,7 +20,7 @@ struct PluginProfilesView: View {
         Form {
             if model.needsBotMode {
                 Section {
-                    Text("The app installs and checks its plugins through Bot Mode. Link Bot Mode for \(gateway) first.")
+                    Text("The app installs and checks its plugins through the Hermes backend. Update the server address for \(gateway) first.")
                         .foregroundStyle(Theme.secondaryText)
                     BotModeLinkButton(workspace: workspace)
                 }

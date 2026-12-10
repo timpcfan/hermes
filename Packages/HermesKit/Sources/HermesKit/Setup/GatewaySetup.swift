@@ -228,21 +228,21 @@ public enum GatewaySetup {
     }
 
     public static func botMode(_ facts: GatewaySetupFacts) -> SetupStatus {
-        let title = String(localized: "Bot Mode")
+        let title = String(localized: "Server")
         switch facts.botMode {
         case .notLinked:
             return SetupStatus(
                 id: ID.botMode, state: .notSetUp, title: title,
-                detail: String(localized: "Bots, projects, the Board, memory, Apps and Tools and searching what was said need Bot Mode. Chats work without it."),
+                detail: String(localized: "Enter this server's Hermes backend address to reconnect."),
                 fix: .linkBotMode,
-                steps: botModeSteps(facts), docs: Docs.botMode
+                steps: botModeSteps(facts), docs: Docs.remoteBackend
             )
         case .connecting:
             return .checking(id: ID.botMode, title: title)
         case .signInNeeded:
             return SetupStatus(
                 id: ID.botMode, state: .notSetUp, title: title,
-                detail: String(localized: "Bot Mode on \(facts.gatewayName) needs you to sign in again."),
+                detail: String(localized: "\(facts.gatewayName) needs you to sign in again."),
                 fix: .signIn,
                 docs: Docs.remoteBackend
             )
@@ -250,30 +250,29 @@ public enum GatewaySetup {
         case .refused:
             return SetupStatus(
                 id: ID.botMode, state: .notSetUp, title: title,
-                detail: String(localized: "Sign-in refused, so Bot Mode stopped trying."),
+                detail: String(localized: "Sign-in refused. Update your credentials to reconnect."),
                 fix: SetupFix(title: String(localized: "Edit Sign-In…"), action: .signIn),
                 docs: Docs.remoteBackend
             )
         case .wrongServer:
             return SetupStatus(
                 id: ID.botMode, state: .notSetUp, title: title,
-                detail: String(localized: "The address is the gateway, not its backend."),
-                fix: SetupFix(title: String(localized: "Edit Backend…"), action: .linkBotMode),
-                steps: botModeSteps(facts), docs: Docs.botMode
+                detail: String(localized: "This address is the removed API server, not the Hermes backend."),
+                fix: SetupFix(title: String(localized: "Edit Server…"), action: .linkBotMode),
+                steps: botModeSteps(facts), docs: Docs.remoteBackend
             )
         case .unreachable(let reason):
             return SetupStatus(
                 id: ID.botMode, state: .unknown, title: title,
                 detail: reason,
-                fallback: String(localized: "Chats still work."),
-                fix: SetupFix(title: String(localized: "Edit Gateway…"), action: .linkBotMode),
+                fix: SetupFix(title: String(localized: "Edit Server…"), action: .linkBotMode),
                 steps: [SetupStep(String(localized: "Check that Hermes's backend is running on \(facts.gatewayName):"), command: "hermes serve")],
-                docs: Docs.botMode
+                docs: Docs.remoteBackend
             )
         case .online:
             return SetupStatus(
                 id: ID.botMode, state: .ready, title: title,
-                detail: facts.botCount == 1 ? String(localized: "Linked · 1 Bot") : String(localized: "Linked · \(facts.botCount) Bots")
+                detail: facts.botCount == 1 ? String(localized: "Connected · 1 Bot") : String(localized: "Connected · \(facts.botCount) Bots")
             )
         }
     }
@@ -446,7 +445,7 @@ public enum GatewaySetup {
         default:
             return SetupStatus(
                 id: ID.search, state: .limited, title: title,
-                detail: String(localized: "Searching what was said needs Bot Mode."),
+                detail: String(localized: "Searching what was said needs a connected Hermes server."),
                 fallback: String(localized: "Search finds chats by their titles."),
                 fix: botModeFix(facts), docs: Docs.sessions
             )
@@ -619,27 +618,25 @@ public enum GatewaySetup {
 
     // MARK: Helpers
 
-    /// A feature that runs on Bot Mode, on a gateway without it working.
+    /// A feature that runs on the Hermes backend, when the server isn't connected.
     public static func needsBotMode(id: String, title: String, _ facts: GatewaySetupFacts) -> SetupStatus {
         switch facts.botMode {
         case .connecting:
             return .checking(id: id, title: title)
-        // A stopped Bot Mode reads as the nearest state these rows already have; Bot Mode's own
-        // row and card say why it stopped.
         case .unreachable, .wrongServer:
-            return .unknown(id: id, title: title, reason: String(localized: "Bot Mode on \(facts.gatewayName) isn't answering."))
+            return .unknown(id: id, title: title, reason: String(localized: "\(facts.gatewayName) isn't answering."))
         case .signInNeeded, .refused:
             return SetupStatus(
                 id: id, state: .notSetUp, title: title,
-                detail: String(localized: "Needs Bot Mode, which needs you to sign in again."),
-                fix: .signIn, docs: Docs.botMode
+                detail: String(localized: "Sign in to \(facts.gatewayName) to use this feature."),
+                fix: .signIn, docs: Docs.remoteBackend
             )
         case .notLinked, .online:
             return SetupStatus(
                 id: id, state: .notSetUp, title: title,
-                detail: String(localized: "Needs Bot Mode, which isn't linked for \(facts.gatewayName)."),
+                detail: String(localized: "Needs a Hermes backend address for \(facts.gatewayName)."),
                 fix: .linkBotMode,
-                steps: botModeSteps(facts), docs: Docs.botMode
+                steps: botModeSteps(facts), docs: Docs.remoteBackend
             )
         }
     }
@@ -649,7 +646,7 @@ public enum GatewaySetup {
         case .notLinked: .linkBotMode
         case .signInNeeded: .signIn
         case .refused: SetupFix(title: String(localized: "Edit Sign-In…"), action: .signIn)
-        case .wrongServer: SetupFix(title: String(localized: "Edit Backend…"), action: .linkBotMode)
+        case .wrongServer: SetupFix(title: String(localized: "Edit Server…"), action: .linkBotMode)
         default: nil
         }
     }

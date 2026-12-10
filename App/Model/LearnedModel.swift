@@ -90,7 +90,7 @@ final class LearnedModel {
 
     func load() async {
         guard let backend else {
-            loadError = String(localized: "What Hermes learned is part of Bot Mode.")
+            loadError = String(localized: "What Hermes learned needs a Hermes backend connection.")
             return
         }
         // Bot Mode still connecting: the page loads when it's up (`task(id: isOnline)`).

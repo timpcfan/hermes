@@ -305,11 +305,11 @@ struct OfflineNote: View {
     var body: some View {
         Label {
             VStack(alignment: .leading, spacing: 2) {
-                Text(model.needsBotMode ? "Turn on Bot Mode for \(model.gatewayName)" : "\(model.gatewayName) is offline")
+                Text(model.needsBotMode ? "Update backend address for \(model.gatewayName)" : "\(model.gatewayName) is offline")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Theme.primaryText)
                 Text(model.needsBotMode
-                     ? String(localized: "Apps and Tools are managed over Bot Mode's connection.")
+                     ? String(localized: "Apps and Tools need a Hermes backend connection.")
                      : (model.hasLoaded ? String(localized: "Showing what it had last. Changes wait until it's back.") : String(localized: "Its apps and tools show when it's back.")))
                     .font(.footnote)
                     .foregroundStyle(Theme.secondaryText)

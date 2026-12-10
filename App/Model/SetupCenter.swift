@@ -126,12 +126,11 @@ final class SetupCenter {
         }
     }
 
-    /// Hermes on the gateway, in the order the page lists them.
+    /// Hermes on the server, in the order the page lists them.
     var hermesStatuses: [SetupStatus] {
         let facts = facts
         return [
             GatewaySetup.access(facts),
-            GatewaySetup.botMode(facts),
             GatewaySetup.hermes(facts),
             GatewaySetup.priority(facts),
             GatewaySetup.models(facts),
@@ -224,19 +223,19 @@ final class SetupCenter {
         case .needsBackend?:
             return SetupStatus(
                 id: Self.notificationsID, state: .notSetUp, title: title,
-                detail: String(localized: "Needs Bot Mode, so Hermes can reach the app's plugin."),
+                detail: String(localized: "Needs a Hermes backend address so the app can reach the plugin."),
                 fallback: String(localized: "Hermes reaches you while the app is open."),
                 fix: .linkBotMode,
-                docs: GatewaySetup.Docs.botMode
+                docs: GatewaySetup.Docs.remoteBackend
             )
         case .needsSignIn?:
-            // Bot Mode refused its sign-in: its own fix, never Check Again (`docs/notifications.md` §5).
+            // Server refused sign-in: its own fix, never Check Again (`docs/notifications.md` §5).
             return SetupStatus(
                 id: Self.notificationsID, state: .notSetUp, title: title,
-                detail: String(localized: "Needs Bot Mode, which needs you to sign in again."),
+                detail: String(localized: "Sign in to \(gateway) so Hermes can reach the plugin."),
                 fallback: String(localized: "Hermes reaches you while the app is open."),
                 fix: SetupFix(title: String(localized: "Edit Sign-In…"), action: .signIn),
-                docs: GatewaySetup.Docs.botMode
+                docs: GatewaySetup.Docs.remoteBackend
             )
         case .notRegistered(let reason)?:
             return SetupStatus(
@@ -731,8 +730,8 @@ final class SetupCenter {
     @ObservationIgnored private var updating: Task<Void, Never>?
     @ObservationIgnored private var restarting: Task<Void, Never>?
 
-    static let needsBotModeToUpdate = String(localized: "Bot Mode isn't connected, so the app can't update Hermes.")
-    static let needsBotModeToRestart = String(localized: "Bot Mode isn't connected, so the app can't restart the gateway.")
+    static let needsBotModeToUpdate = String(localized: "This server isn't connected, so the app can't update Hermes.")
+    static let needsBotModeToRestart = String(localized: "This server isn't connected, so the app can't restart Hermes.")
 
     var isUpdatingHermes: Bool {
         switch updateRun {
@@ -933,7 +932,7 @@ final class SetupCenter {
 
     private func fix(_ change: @escaping (BackendClient) async throws -> Void) async {
         guard let client else {
-            fixError = String(localized: "Bot Mode isn't connected, so the app can't change this setting.")
+            fixError = String(localized: "This server isn't connected, so the app can't change this setting.")
             return
         }
         do {

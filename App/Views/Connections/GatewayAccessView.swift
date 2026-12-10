@@ -98,7 +98,7 @@ struct GatewayAccessSections: View {
         } header: {
             Text("Access gateway")
         } footer: {
-            Text("None, Service token or Browser sign-in. For Cloudflare Access and similar gateways. Hermes's own API key is still sent.")
+            Text("None, Service token or Browser sign-in. For Cloudflare Access and similar proxies. Your Hermes sign-in is still sent.")
         }
 
         if draft.method == .browserSignIn {

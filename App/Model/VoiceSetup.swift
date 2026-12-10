@@ -124,7 +124,7 @@ final class VoiceSetup {
     /// Live transcription on (`stt.streaming: true`, `PUT /api/config`), on the person's tap.
     func turnOnLiveTranscription(profile: String?) async {
         guard let backend = workspace?.roster?.backendClient else {
-            fixError = String(localized: "Bot Mode isn't connected, so the app can't change this setting.")
+            fixError = String(localized: "This server isn't connected, so the app can't change this setting.")
             return
         }
         do {
@@ -134,7 +134,7 @@ final class VoiceSetup {
             fixError = detail
         } catch {
             Self.logger.error("turning on live transcription failed: \((error as NSError).domain, privacy: .public) \((error as NSError).code)")
-            fixError = String(localized: "The gateway didn't take the change. Check that Bot Mode is connected and try again.")
+            fixError = String(localized: "The server didn't take the change. Check that it's connected and try again.")
         }
         await check(profile: profile)
     }
@@ -170,7 +170,7 @@ final class VoiceSetup {
 
     private func read(profile: String?) async -> [SetupStatus] {
         guard let roster = workspace?.roster else {
-            return Self.unknown(profile: profile, reason: String(localized: "Turn on Bot Mode for this gateway to see what voice it has."))
+            return Self.unknown(profile: profile, reason: String(localized: "Connect this server to a Hermes backend to see what voice it has."))
         }
         guard roster.isConnected else {
             return Self.unknown(profile: profile, reason: String(localized: "Can't reach the gateway. Talk and Listen use this \(Self.device)'s voice until it's back."))

@@ -57,11 +57,11 @@ struct PluginsHubSections: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 12) {
                     PluginTile(symbol: "puzzlepiece.extension", size: 40)
-                    Text("Plugins need Bot Mode")
+                    Text("Plugins need a Hermes backend")
                         .font(.headline)
                         .foregroundStyle(Theme.primaryText)
                 }
-                Text("The app installs and manages plugins through Hermes’s backend (hermes serve). Link Bot Mode for \(gateway) to see what’s installed and add more.")
+                Text("The app installs and manages plugins through your Hermes server (`hermes serve`). Update the backend address for \(gateway) to see what’s installed and add more.")
                     .font(.subheadline)
                     .foregroundStyle(Theme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -74,7 +74,7 @@ struct PluginsHubSections: View {
         Section {
             ForEach(AppPlugin.all.filter { !hub.answers.isHidden($0.name) }) { plugin in
                 PluginOfferRow(tile: plugin.tile, name: plugin.words.title, forThisApp: true, line: plugin.words.summary,
-                               note: String(localized: "Needs Bot Mode"), dimmed: true)
+                               note: String(localized: "Needs server connection"), dimmed: true)
             }
         } header: {
             countedHeader(String(localized: "Suggested"), AppPlugin.all.count)

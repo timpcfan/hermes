@@ -217,10 +217,10 @@ enum BrowserControlCopy {
         switch refusal {
         case .turnedOff: String(localized: "In this app is off on \(gateway). Turn it on in Settings → Browser.")
         case .needsNewerHermes: String(localized: "This needs a newer Hermes Agent on \(gateway). Update it in Settings → Setup → Hermes Agent, or run hermes update there.")
-        case .needsAPIKey: String(localized: "\(gateway)'s API server has no key, and Hermes lets only an app with the key drive its browser. Set API_SERVER_KEY there.")
-        case .keyRefused: String(localized: "\(gateway) didn't accept this app's key. Check it in Edit Gateway.")
+        case .needsAPIKey: String(localized: "\(gateway) needs a signed-in Hermes backend connection to drive its browser.")
+        case .keyRefused: String(localized: "\(gateway) didn't accept this app's sign-in. Check it in Edit Server.")
         case .unknownSession: String(localized: "Hermes doesn't know this chat yet. Send a message, then it can use the browser here.")
-        case .needsSignIn: String(localized: "Bot Mode on \(gateway) signs in automatically, and Hermes lets only a signed-in app drive its browser. Sign in to Bot Mode with a password or a session token in Edit Gateway.")
+        case .needsSignIn: String(localized: "This connection to \(gateway) signs in automatically, and Hermes lets only a signed-in app drive its browser. Sign in with a password or a session token in Edit Server.")
         case .other(let message): String(localized: "Hermes said: \(message)")
         }
     }

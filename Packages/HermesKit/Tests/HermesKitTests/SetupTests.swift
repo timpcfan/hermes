@@ -123,14 +123,14 @@ struct GatewaySetupTests {
         #expect(offline.state == .unknown)
         #expect(offline.detail == "Bots are offline")
         #expect(GatewaySetup.botMode(facts()).state == .ready)
-        #expect(GatewaySetup.botMode(facts()).detail == "Linked · 3 Bots")
+        #expect(GatewaySetup.botMode(facts()).detail == "Connected · 3 Bots")
     }
 
     @Test func botModeFeaturesSayWhatTheyNeed() {
         for check in [GatewaySetup.memory, GatewaySetup.board, GatewaySetup.projects, GatewaySetup.learned, GatewaySetup.groupChats] {
             let status = check(facts(.notLinked))
             #expect(status.state == .notSetUp)
-            #expect(status.fix?.title == "Link Bot Mode…")
+            #expect(status.fix?.title == "Edit Server…")
             #expect(check(facts(.connecting)).state == .checking)
             #expect(check(facts(.unreachable("x"))).state == .unknown)
         }

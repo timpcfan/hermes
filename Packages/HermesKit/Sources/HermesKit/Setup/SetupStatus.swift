@@ -190,7 +190,7 @@ public struct SetupFix: Hashable, Sendable {
         self.action = action
     }
 
-    public static var linkBotMode: SetupFix { SetupFix(title: String(localized: "Link Bot Mode…"), action: .linkBotMode) }
+    public static var linkBotMode: SetupFix { SetupFix(title: String(localized: "Edit Server…"), action: .linkBotMode) }
     public static var signIn: SetupFix { SetupFix(title: String(localized: "Sign In…"), action: .signIn) }
     public static var openSettings: SetupFix { SetupFix(title: String(localized: "Open Settings"), action: .openSettings) }
 }

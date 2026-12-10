@@ -248,7 +248,7 @@ struct PushSetupSheet: View {
 
     private var needsBackend: some View {
         VStack(spacing: 12) {
-            Text("The app reaches the plugin through the gateway’s Hermes backend (`hermes serve`). Link Bot Mode for \(bot?.name ?? "this gateway") first, then set up push.")
+            Text("The app reaches the plugin through your Hermes server (`hermes serve`). Update the backend address for \(bot?.name ?? "this server") first, then set up push.")
                 .font(.subheadline)
                 .foregroundStyle(Theme.primaryText)
                 .multilineTextAlignment(.center)

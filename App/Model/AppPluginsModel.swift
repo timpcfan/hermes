@@ -355,7 +355,7 @@ final class AppPluginsModel {
 
     static func line(for status: AppPluginStatus, title: (String) -> String) -> String {
         switch status {
-        case .needsBotMode: String(localized: "Needs Bot Mode")
+        case .needsBotMode: String(localized: "Needs server connection")
         case .offline: String(localized: "Offline")
         case .checking: String(localized: "Checking…")
         case .current(let profiles): String(localized: "Installed in \(places(profiles, title: title))")

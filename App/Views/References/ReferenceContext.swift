@@ -274,7 +274,7 @@ struct GatewayFileImage<Content: View>: View {
         if shown?.source != request.source, !isEmpty { phase = .empty }
         switch request.picture {
         case .needsBotMode:
-            phase = .failure(note: String(localized: "Turn on Bot Mode to load this image"))
+            phase = .failure(note: String(localized: "Connect to the Hermes backend to load this image"))
         case .unreadable:
             phase = .failure(note: String(localized: "Couldn't load this image"))
         case .file(let path, let profile):

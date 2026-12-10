@@ -77,7 +77,7 @@ final class PasswordsModel {
 
     /// "Hermes vault and 1Password · 50 logins": the Settings row.
     var summary: String {
-        guard !needsBotMode else { return String(localized: "Needs Bot Mode") }
+        guard !needsBotMode else { return String(localized: "Needs server connection") }
         guard isOnline else { return String(localized: "Needs \(gatewayName) online") }
         guard hasLoaded else { return String(localized: "Logins Hermes can use") }
         if needsNewerHermes { return String(localized: "Needs a newer Hermes Agent") }

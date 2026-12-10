@@ -36,8 +36,8 @@ struct LearnedPage: View {
         Group {
             if model.graph == nil, model.needsBotMode {
                 // Not linked: the notice links it (`docs/learned.md` §7).
-                stateNotice(MemoryNotice(symbol: "server.rack", title: String(localized: "Turn on Bot Mode for \(model.gatewayName)"),
-                                         detail: String(localized: "What \(model.learnerName) learned is read over Bot Mode's connection."),
+                stateNotice(MemoryNotice(symbol: "server.rack", title: String(localized: "Update backend address for \(model.gatewayName)"),
+                                         detail: String(localized: "What \(model.learnerName) learned needs a Hermes backend connection."),
                                          linksBotMode: model.workspace))
             } else if model.graph == nil, model.workspace.botModeIsDown {
                 // Linked but signed out, refused or not answering: the setup message names which.

@@ -78,7 +78,7 @@ extension GatewaySetup {
         // identity drive a browser.
         case .needsSignIn?:
             return SetupStatus(id: ID.browser, state: .limited, title: title,
-                               detail: String(localized: "Hermes lets only a signed-in app drive its browser, and Bot Mode on \(facts.gatewayName) signs in automatically."),
+                               detail: String(localized: "Hermes lets only a signed-in app drive its browser, and this connection to \(facts.gatewayName) signs in automatically."),
                                fallback: fallback,
                                steps: [SetupStep(String(localized: "Give the backend a sign-in: add these to ~/.hermes/.env on \(facts.gatewayName), restart it, then sign in with them in Edit Gateway:"),
                                                  command: "HERMES_DASHBOARD_BASIC_AUTH_USERNAME=…\nHERMES_DASHBOARD_BASIC_AUTH_PASSWORD=…\nHERMES_DASHBOARD_BASIC_AUTH_SECRET=…")],

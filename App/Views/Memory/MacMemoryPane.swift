@@ -45,8 +45,8 @@ private struct MacMemoryContent: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     if model.needsBotMode {
-                        MemoryNotice(symbol: "server.rack", title: String(localized: "Turn on Bot Mode for \(model.gatewayName)"),
-                                     detail: String(localized: "Memory is read and edited over Bot Mode's connection."),
+                        MemoryNotice(symbol: "server.rack", title: String(localized: "Update backend address for \(model.gatewayName)"),
+                                     detail: String(localized: "Memory needs a Hermes backend connection."),
                                      linksBotMode: model.workspace)
                     } else if !model.isOnline {
                         MemoryNotice(symbol: "wifi.slash", title: String(localized: "\(model.gatewayName) is offline"),

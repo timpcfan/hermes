@@ -76,7 +76,7 @@ enum StartingPoint: Identifiable, Hashable {
     var detail: String {
         switch self {
         case .bots(_, let lead):
-            lead.map { String(localized: "\($0) and the others are ready in Bot Mode") } ?? String(localized: "They're ready in Bot Mode")
+            lead.map { String(localized: "\($0) and the others are ready on this server") } ?? String(localized: "They're ready on this server")
         case .briefing: String(localized: "Weather, calendar and what needs you, at 07:30")
         case .question: "“\(StartingPoint.firstQuestion)”"
         }

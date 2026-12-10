@@ -45,7 +45,7 @@ struct BotModeSetupMessage: View {
                 HStack(spacing: 8) {
                     Spinner()
                         .accessibilityHidden(true)
-                    Text("Checking Bot Mode on \(workspace.bot.name)…")
+                    Text("Checking \(workspace.bot.name)…")
                         .font(.subheadline)
                         .foregroundStyle(Theme.secondaryText)
                         .multilineTextAlignment(.center)
@@ -61,18 +61,18 @@ struct BotModeSetupMessage: View {
 
     private func headline(_ status: SetupStatus) -> String {
         switch workspace.setup.facts.botMode {
-        case .signInNeeded: String(localized: "Sign in to Bot Mode")
-        case .refused: String(localized: "The backend refused Bot Mode's sign-in")
-        case .wrongServer: String(localized: "Bot Mode's address is the gateway, not its backend")
-        case .unreachable: String(localized: "Bot Mode isn't answering")
-        default: String(localized: "\(title) needs Bot Mode")
+        case .signInNeeded: String(localized: "Sign in to \(workspace.bot.name)")
+        case .refused: String(localized: "The server refused your sign-in")
+        case .wrongServer: String(localized: "This address is not a Hermes backend")
+        case .unreachable: String(localized: "\(workspace.bot.name) isn't answering")
+        default: String(localized: "\(title) needs a server connection")
         }
     }
 }
 
 extension BotWorkspace {
-    /// Bot Mode isn't working for this gateway: not linked, waiting for a sign-in, stopped
-    /// after a refusal, or not answering. Connecting doesn't count.
+    /// Server backend isn't connected: awaiting migration, sign-in, stopped after refusal, or
+    /// unreachable. Connecting doesn't count.
     var botModeIsDown: Bool {
         switch setup.facts.botMode {
         case .notLinked, .signInNeeded, .refused, .wrongServer, .unreachable: true
@@ -80,15 +80,15 @@ extension BotWorkspace {
         }
     }
 
-    /// Settings' line for a gateway whose backend refused Bot Mode's sign-in, in place of its
-    /// address; nil otherwise (`docs/setup.md` §4.1).
+    /// Settings' line for a server whose backend refused sign-in, in place of its address; nil
+    /// otherwise (`docs/setup.md` §4.1).
     var botModeStopLine: String? {
-        roster?.stop == .refused || roster?.stop == .tokenWithheld ? String(localized: "Bot Mode can't sign in") : nil
+        roster?.stop == .refused || roster?.stop == .tokenWithheld ? String(localized: "Sign-in required") : nil
     }
 }
 
-/// Link Bot Mode… (or Sign In…, Edit Sign-In…, Edit Backend…): Edit Gateway, presented from the
-/// button itself, so it works inside Settings too (`docs/setup.md` §4.1).
+/// Edit Server… (or Sign In…, Edit Sign-In…): Edit Server, presented from the button itself, so it
+/// works inside Settings too (`docs/setup.md` §4.1).
 struct BotModeLinkButton: View {
     let workspace: BotWorkspace
     @State private var editing = false
@@ -109,13 +109,13 @@ struct BotModeLinkButton: View {
 
     private var title: String { Self.title(for: workspace) }
 
-    /// What linking Bot Mode is called for this gateway now; a file a reply sent offers it too.
+    /// What opening the server editor is called for this server now.
     static func title(for workspace: BotWorkspace) -> String {
         switch workspace.setup.facts.botMode {
         case .signInNeeded: String(localized: "Sign In…")
         case .refused: String(localized: "Edit Sign-In…")
-        case .wrongServer: String(localized: "Edit Backend…")
-        default: String(localized: "Link Bot Mode…")
+        case .wrongServer: String(localized: "Edit Server…")
+        default: String(localized: "Edit Server…")
         }
     }
 }

@@ -249,7 +249,7 @@ final class ShareArrival {
             guard let attachment = try? FileAttachment.load(file.url) else { throw Refusal.unreadable(file.file.name) }
             if !conversation.usesGateway, attachment.inlineText == nil {
                 // An API-server-only connection can't take a file that isn't text: said, not dropped.
-                conversation.banner = .invalidResponse(String(localized: "“\(attachment.name)” isn't text, and this chat can only send text files and PDFs. Turn on Bot Mode to send any file."))
+                conversation.banner = .invalidResponse(String(localized: "“\(attachment.name)” isn't text, and this chat can only send text files and PDFs without a Hermes backend connection."))
                 continue
             }
             conversation.files.append(attachment)

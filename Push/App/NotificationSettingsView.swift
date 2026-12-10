@@ -357,9 +357,9 @@ struct GatewayPushRow: View {
             String(localized: "Needs the Hermes app plugin to send notifications.")
             #endif
         case .needsBackend:
-            String(localized: "Needs Bot Mode, so Hermes can reach the plugin.")
+            String(localized: "Needs a Hermes backend address so the app can reach the plugin.")
         case .needsSignIn:
-            String(localized: "Needs Bot Mode, which needs you to sign in again.")
+            String(localized: "Sign in to this server so Hermes can reach the plugin.")
         case .stopped:
             String(localized: "You stopped notifications from this gateway.")
         case .notRegistered(let reason):

@@ -710,7 +710,7 @@ struct ReplyFileCard: View {
         switch problem {
         case .gone: String(localized: "Not on the gateway anymore")
         case .notAllowed: String(localized: "Hermes doesn't share this file")
-        case .needsBotMode: String(localized: "Turn on Bot Mode to open it")
+        case .needsBotMode: String(localized: "Connect to the Hermes backend to open it")
         case .couldntLoad: String(localized: "Couldn't load this file")
         case .couldntPlay: String(localized: "Couldn't play this video")
         case .tooBig(let bytes):

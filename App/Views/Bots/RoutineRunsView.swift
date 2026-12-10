@@ -45,7 +45,7 @@ struct RoutineRunsView: View {
             StateMessage(
                 symbol: "exclamationmark.triangle",
                 title: String(localized: "Couldn't load past runs"),
-                message: roster.isConnected ? nil : String(localized: "Past runs need Bot Mode connected."),
+                message: roster.isConnected ? nil : String(localized: "Past runs need a connected Hermes server."),
                 actionTitle: String(localized: "Try Again"),
                 action: { Task { await load() } }
             )
