@@ -1,20 +1,14 @@
 import Foundation
 
-/// A Bot's body (`docs/bot-faces.md` §1): Hermes Bot Mode's seven flat shapes plus eleven
-/// Hermes-app-exclusive geometric shapes.
+/// A Bot's body (`docs/bot-faces.md` §1): Hermes Bot Mode's seven flat shapes.
 public enum FaceShape: String, CaseIterable, Sendable, Codable {
     case circle, squircle, pill, triangle, hexagon, cloud, drop
-    case blob, pebble, heart, gem, shield, leaf, flower, star, moon, chip, gear
-
-    /// The seven shapes Hermes Desktop derives from a profile name, in Desktop's fixed order.
-    public static let hermesDefaults: [FaceShape] = [.circle, .squircle, .pill, .triangle, .hexagon, .cloud, .drop]
 
     /// Hermes's `defaultShapeFor`: the shape a Bot gets from its name when none is picked.
-    /// Kept strictly mod 7 over `hermesDefaults` so existing Bots keep their faces.
     public static func forName(_ name: String) -> FaceShape {
         // Hermes walks code points (`for … of`) and takes each one's first UTF-16 unit.
         let hash = name.unicodeScalars.reduce(UInt32(0)) { $0 &* 31 &+ UInt32(String($1).utf16.first ?? 0) }
-        return hermesDefaults[Int(hash % UInt32(hermesDefaults.count))]
+        return allCases[Int(hash % UInt32(allCases.count))]
     }
 }
 
@@ -89,34 +83,6 @@ public struct FaceColor: Hashable, Sendable, Codable {
             return
         }
         return nil
-    }
-
-    /// CSS HSL `(hue 0…360, saturation 0…1, lightness 0…1)` from double-precision sRGB.
-    public var hsl: (hue: Double, saturation: Double, lightness: Double) {
-        let hi = max(red, green, blue)
-        let lo = min(red, green, blue)
-        let lightness = (hi + lo) / 2
-        guard hi != lo else { return (0, 0, lightness) }
-        let delta = hi - lo
-        let saturation = lightness > 0.5 ? delta / (2 - hi - lo) : delta / (hi + lo)
-        let sector: Double
-        if hi == red {
-            sector = (green - blue) / delta + (green < blue ? 6 : 0)
-        } else if hi == green {
-            sector = (blue - red) / delta + 2
-        } else {
-            sector = (red - green) / delta + 4
-        }
-        return (sector * 60, saturation, lightness)
-    }
-
-    /// Thinking dim: lowers saturation by 8% and lightness by 5% at `amount = 1`, keeping the body
-    /// readable without touching eye contrast.
-    public func dimmed(by amount: Double) -> FaceColor {
-        let t = max(0, min(1, amount))
-        guard t > 0 else { return self }
-        let (h, s, l) = hsl
-        return FaceColor(hue: h, saturation: s * (1 - 0.08 * t), lightness: l * (1 - 0.05 * t))
     }
 
     /// 0.2126 R + 0.7152 G + 0.0722 B on 0–255 (Hermes `isDarkColor`).

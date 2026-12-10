@@ -45,7 +45,7 @@ extension FaceLayers: UIViewRepresentable {
 }
 #endif
 
-/// The layers of one face, in the painter's face box (40 × 40 units, y down) scaled to points:
+/// The layers of one face, in the painter's face box (40 × 44 units, y down) scaled to points:
 /// the body leans and breathes about its bottom, the eyes move together to where they look, and
 /// each eye is an ellipse its lids scale, a catchlight, and the stroke a shut eye draws.
 final class FaceLayerView: FacePlatformView {
@@ -61,14 +61,10 @@ final class FaceLayerView: FacePlatformView {
 
     private let breathe = CALayer()
     private let lean = CALayer()
-    private let outerShape = CAShapeLayer()
     private let bodyShape = CAShapeLayer()
-    private let detailClip = CALayer()
-    private let detailMask = CAShapeLayer()
-    private let detailStroke = CAShapeLayer()
-    private let detailFill = CAShapeLayer()
     private let eyes = CALayer()
     private let eyeLayers = (0..<2).map { _ in (open: CAShapeLayer(), sparkle: CAShapeLayer(), shut: CAShapeLayer()) }
+    private let dots = (0..<3).map { _ in CAShapeLayer() }
     private var shown: Shown?
     private var face: FaceLayers?
     private var outline: CGColor?
@@ -84,12 +80,7 @@ final class FaceLayerView: FacePlatformView {
         let root = rootLayer
         root.addSublayer(breathe)
         breathe.addSublayer(lean)
-        lean.addSublayer(outerShape)
         lean.addSublayer(bodyShape)
-        detailClip.mask = detailMask
-        detailClip.addSublayer(detailStroke)
-        detailClip.addSublayer(detailFill)
-        lean.addSublayer(detailClip)
         lean.addSublayer(eyes)
         for eye in eyeLayers {
             let group = CALayer()
@@ -98,6 +89,7 @@ final class FaceLayerView: FacePlatformView {
             group.addSublayer(eye.shut)
             eyes.addSublayer(group)
         }
+        dots.forEach(lean.addSublayer)
     }
 
     @available(*, unavailable)
@@ -168,52 +160,11 @@ final class FaceLayerView: FacePlatformView {
             layer.position = pivot
         }
         var scaled = CGAffineTransform(scaleX: s, y: s)
-        let scaledBodyPath = body.path.copy(using: &scaled)
-        let bodyFaceColor = shown.loop.tint > 0 ? shown.look.color.dimmed(by: shown.loop.tint) : shown.look.color
-
-        outerShape.frame = box
-        if let outer = body.details?.outerFill {
-            outerShape.isHidden = false
-            outerShape.path = outer.path.copy(using: &scaled)
-            outerShape.fillColor = Self.cgColor(outer.color)
-        } else {
-            outerShape.isHidden = true
-            outerShape.path = nil
-        }
-
         bodyShape.frame = box
-        bodyShape.path = scaledBodyPath
-        bodyShape.fillColor = Self.cgColor(bodyFaceColor)
+        bodyShape.path = body.path.copy(using: &scaled)
+        bodyShape.fillColor = Self.cgColor(shown.look.color)
         bodyShape.strokeColor = shown.outline
         bodyShape.lineWidth = shown.outline == nil ? 0 : 1
-
-        detailClip.frame = box
-        detailMask.frame = box
-        detailMask.path = scaledBodyPath
-        detailStroke.frame = box
-        detailFill.frame = box
-        if let stroke = body.details?.innerStroke {
-            let ink = shown.look.color.isDark ? stroke.darkInk : stroke.lightInk
-            detailStroke.isHidden = false
-            detailStroke.path = stroke.path.copy(using: &scaled)
-            detailStroke.strokeColor = Self.cgColor(ink)
-            detailStroke.fillColor = nil
-            detailStroke.lineWidth = stroke.lineWidth * s
-            detailStroke.lineCap = Self.caLineCap(stroke.lineCap)
-            detailStroke.lineJoin = Self.caLineJoin(stroke.lineJoin)
-        } else {
-            detailStroke.isHidden = true
-            detailStroke.path = nil
-        }
-        if let fill = body.details?.innerFill {
-            detailFill.isHidden = false
-            detailFill.path = fill.path.copy(using: &scaled)
-            detailFill.fillColor = Self.cgColor(fill.color)
-        } else {
-            detailFill.isHidden = true
-            detailFill.path = nil
-        }
-        detailClip.isHidden = body.details?.innerStroke == nil && body.details?.innerFill == nil
 
         // The eyes' midpoint is animated; each eye sits ±spread from it.
         eyes.bounds = .zero
@@ -238,7 +189,13 @@ final class FaceLayerView: FacePlatformView {
             eye.shut.lineCap = .round
         }
 
-        for shape in [outerShape, bodyShape, detailMask, detailStroke, detailFill] + eyeLayers.flatMap({ [$0.open, $0.sparkle, $0.shut] }) {
+        // Dots: r 1.15 in the body colour, bigger below 24 pt so they still read.
+        let radius = 1.15 * (shown.size < 24 ? 1.4 : 1) * s
+        for (dot, x) in zip(dots, [16.4, 20, 23.6]) {
+            dot.path = CGPath(ellipseIn: CGRect(x: x * s - radius, y: 41.2 * s - radius, width: radius * 2, height: radius * 2), transform: nil)
+            dot.fillColor = Self.cgColor(shown.look.color)
+        }
+        for shape in [bodyShape] + eyeLayers.flatMap({ [$0.open, $0.sparkle, $0.shut] }) + dots {
             shape.contentsScale = shown.scale
         }
     }
@@ -279,21 +236,9 @@ final class FaceLayerView: FacePlatformView {
             play(eye.sparkle, "opacity", loop.catchlight, discrete: true)
             play(eye.shut, "opacity", loop.open, discrete: true) { 1 - $0 }
         }
-    }
-
-    private static func caLineCap(_ cap: CGLineCap) -> CAShapeLayerLineCap {
-        switch cap {
-        case .round: .round
-        case .square: .square
-        default: .butt
-        }
-    }
-
-    private static func caLineJoin(_ join: CGLineJoin) -> CAShapeLayerLineJoin {
-        switch join {
-        case .round: .round
-        case .bevel: .bevel
-        default: .miter
+        for (dot, track) in zip(dots, loop.dots) {
+            dot.isHidden = !shown.dots
+            if shown.dots { play(dot, "opacity", track) }
         }
     }
 

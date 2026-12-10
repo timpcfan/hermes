@@ -171,8 +171,8 @@ private struct MotionChecks: View {
 /// `controls/bot-face.elyx` and `flows/bot-faces.elyx`: the seven shapes × thirteen colours at
 /// 56 pt (still, Hermes's first paint), then every mood moving, and the sizes.
 private struct FacesPage: View {
-    /// The board's rows and columns: all 18 shapes × default violet and the twelve swatches.
-    private static let shapes: [FaceShape] = FaceShape.allCases
+    /// The board's rows and columns: default violet, then the twelve swatches.
+    private static let shapes: [FaceShape] = [.squircle, .circle, .pill, .hexagon, .triangle, .cloud, .drop]
     private static let colors: [FaceColor] = [.defaultViolet] + FaceColor.swatches
 
     var body: some View {

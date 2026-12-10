@@ -38,12 +38,12 @@ public struct FaceFrame: Sendable {
     }
 }
 
-/// Draws a Bot's face in the 40 × 40 face box (`docs/bot-faces.md` §1): a flat body fitted into the
-/// box (`FaceBody`) and two eyes with a catchlight. No gradient, gloss, glow or shadow. The body
-/// only moves as a whole, so its outline keeps its shape.
+/// Draws a Bot's face in the 40 × 44 face box (`docs/bot-faces.md` §1): a flat body fitted into the
+/// box (`FaceBody`), two eyes with a catchlight, and three dots in the body colour. No gradient,
+/// gloss, glow or shadow. The body only moves as a whole, so its outline keeps its shape.
 public enum FacePainter {
-    /// The height a face of `width` points takes (1:1 square box).
-    public static func height(forWidth width: CGFloat) -> CGFloat { width }
+    /// The height a face of `width` points takes (the dots sit under the body).
+    public static func height(forWidth width: CGFloat) -> CGFloat { width * 1.1 }
 
     /// The body outline, in face units: the fitted shape, or a blend while it morphs.
     public static func body(_ shape: FaceShape, morph: (from: FaceShape, progress: Double)? = nil) -> Path {
@@ -72,13 +72,12 @@ public enum FacePainter {
         )
     }
 
-    /// Draws `look` filling `size` (width = the face's point size, height = width).
+    /// Draws `look` filling `size` (width = the face's point size, height = width × 1.1).
     public static func draw(_ look: FaceLook, frame: FaceFrame, in context: inout GraphicsContext, size: CGSize) {
         let pointSize = size.width
         let scale = pointSize / 40
         context.scaleBy(x: scale, y: scale)
-        let bodyInfo = FaceBody.of(look.shape)
-        let base = bodyInfo.bounds.maxY
+        let base = FaceBody.of(look.shape).bounds.maxY
         // Hop up; squash and breathe about the bottom of the body; lean about it too.
         if frame.hop != 0 { context.translateBy(x: 0, y: -frame.hop) }
         let breath = frame.pose.breath
@@ -94,38 +93,24 @@ public enum FacePainter {
             context.translateBy(x: -20, y: -base)
         }
 
-        let isMorphing = frame.morph.map { $0.progress < 1 && $0.from != look.shape } ?? false
-        if !isMorphing, let outer = bodyInfo.details?.outerFill {
-            context.fill(Path(outer.path), with: .color(Color(outer.color).opacity(frame.bodyOpacity)))
-        }
-
-        // Thinking dims the body in HSL while keeping eyes and catchlights at full contrast.
-        let tintedBodyColor = frame.pose.tint > 0 ? look.color.dimmed(by: frame.pose.tint) : look.color
-        let bodyColor = Color(tintedBodyColor)
+        let bodyColor = Color(look.color)
         let body = Self.body(look.shape, morph: frame.morph)
         context.fill(body, with: .color(bodyColor.opacity(frame.bodyOpacity)))
-
-        if !isMorphing, let details = bodyInfo.details {
-            var clipped = context
-            clipped.clip(to: body)
-            if let stroke = details.innerStroke {
-                let ink = look.color.isDark ? stroke.darkInk : stroke.lightInk
-                clipped.stroke(
-                    Path(stroke.path),
-                    with: .color(Color(ink).opacity(frame.bodyOpacity)),
-                    style: StrokeStyle(lineWidth: stroke.lineWidth, lineCap: stroke.lineCap, lineJoin: stroke.lineJoin)
-                )
-            }
-            if let fill = details.innerFill {
-                clipped.fill(Path(fill.path), with: .color(Color(fill.color).opacity(frame.bodyOpacity)))
-            }
-        }
-
         if let outline = frame.outline {
             context.stroke(body, with: .color(outline), lineWidth: 1 / scale)
         }
 
         drawEyes(look, frame: frame, in: &context, pointSize: pointSize)
+
+        // Dots: r 1.15 in the body colour; bigger below 24 pt so they still read.
+        let (d0, d1, d2) = frame.pose.dots
+        let radius = 1.15 * (pointSize < 24 ? 1.4 : 1)
+        for (x, opacity) in zip([16.4, 20, 23.6], [d0, d1, d2]) where opacity > 0.001 {
+            context.fill(
+                Path(ellipseIn: CGRect(x: x - radius, y: 41.2 - radius, width: radius * 2, height: radius * 2)),
+                with: .color(bodyColor.opacity(opacity * frame.bodyOpacity))
+            )
+        }
     }
 
     static func drawEyes(_ look: FaceLook, frame: FaceFrame, in context: inout GraphicsContext, pointSize: CGFloat) {
@@ -226,9 +211,9 @@ public struct StillFace: View {
             ? FacePainter.contrastOutline(for: look.color, on: FacePainter.background(dark: colorScheme == .dark), separator: FacePainter.separator)
             : nil
         Canvas { context, canvasSize in
-            // A still frame: eyes open (slightly narrowed while thinking), looking ahead, body at rest.
+            // A still frame: eyes open, looking ahead, body at rest.
             var pose = FacePose.of(mood, at: time).stilled
-            pose.lid = mood == .sleeping ? 0 : (mood == .thinking ? 0.74 : 1)
+            pose.lid = 1
             var frame = FaceFrame(mood: mood, pose: pose)
             frame.outline = outline
             FacePainter.draw(look, frame: frame, in: &context, size: canvasSize)

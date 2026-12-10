@@ -37,12 +37,10 @@ public struct FaceLoop: Sendable, Equatable {
     /// Discrete, 1 or 0: the eyes draw open (else as the closed stroke), and show a catchlight.
     public var open: Track
     public var catchlight: Track
-    /// Kept for compatibility; always constant 0.
+    /// The three dots' opacities.
     public var dots: [Track]
     /// The open eyes' half-height in face units: 2.6 for the busy and listening moods, else 2.3.
     public var eyeHeight: Double
-    /// Thinking dim strength (0…1) held across the loop.
-    public var tint: Double
 
     /// The loop for `target` on `shape`. `stilled` is Reduce Motion's pose (blinks and dots only).
     /// Faces under 24 pt draw no catchlight, as the painter.
@@ -90,8 +88,7 @@ public struct FaceLoop: Sendable, Equatable {
             open: steps(times: times, values: open, duration: duration),
             catchlight: steps(times: times, values: catchlight, duration: duration),
             dots: dots.map { line($0, tolerance: 0.01) },
-            eyeHeight: eyeHeight,
-            tint: mood == .thinking ? 1 : 0
+            eyeHeight: eyeHeight
         )
     }
 

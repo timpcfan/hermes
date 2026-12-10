@@ -229,6 +229,8 @@ struct ProfileAvatarView: View {
                 needsYou: false,
                 dots: false
             )
+            // Compensate for BotFace's 1.1× vertical frame so the face sits optically centered.
+            .offset(y: size * 0.05)
             // Drawn sleeping faces already dim their body inside `BotFace`; photo faces need the
             // matching 0.52 dimming explicitly when offline.
             .opacity(state.isOffline && hasPhoto ? 0.52 : 1)

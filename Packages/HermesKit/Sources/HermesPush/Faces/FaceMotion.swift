@@ -7,16 +7,16 @@ public enum FaceMood: String, Sendable, Codable, CaseIterable {
     case idle
     /// Eyes wider, on the composer, while the person types or talks.
     case listening
-    /// Hermes "think": looks up with slightly narrowed eyes, slower sway, and dimmed body tone.
+    /// Hermes "think": looks up, sways, dots wave.
     case thinking
-    /// Hermes "work": eyes down on the work, reading along.
+    /// Hermes "work": eyes down on the work, reading along, dots wave a little faster.
     case working
     /// ^ ^ for a moment: a reply landed, or it was tapped.
     case happy
     /// Offline or reclaimed: eyes closed, half strength, breathing slowly.
     case sleeping
 
-    /// The working moods' eyes are 2.6 tall instead of 2.3.
+    /// The working moods' eyes are 2.6 tall instead of 2.3, and their dots wave.
     public var isBusy: Bool { self == .thinking || self == .working }
 }
 
@@ -44,25 +44,22 @@ public struct FacePose: Sendable, Equatable {
     public var gazeY: Double
     /// How open the eyelids are, 0 (shut) to 1.
     public var lid: Double
-    /// Kept for source compatibility; always `(0, 0, 0)` and no longer drawn.
+    /// The three dots' opacities.
     public var dots: (Double, Double, Double)
-    /// Thinking dim strength (0…1): 1 while thinking, 0 otherwise, blended across mood changes.
-    public var tint: Double
 
-    public init(lean: Double = 0, breath: Double = 1, gazeX: Double = 0, gazeY: Double = 0, lid: Double = 1, dots: (Double, Double, Double) = (0, 0, 0), tint: Double = 0) {
+    public init(lean: Double = 0, breath: Double = 1, gazeX: Double = 0, gazeY: Double = 0, lid: Double = 1, dots: (Double, Double, Double) = (0, 0, 0)) {
         self.lean = lean
         self.breath = breath
         self.gazeX = gazeX
         self.gazeY = gazeY
         self.lid = lid
         self.dots = dots
-        self.tint = tint
     }
 
     public static let rest = FacePose()
 
     public static func == (a: FacePose, b: FacePose) -> Bool {
-        a.lean == b.lean && a.breath == b.breath && a.gazeX == b.gazeX && a.gazeY == b.gazeY && a.lid == b.lid && a.dots == b.dots && a.tint == b.tint
+        a.lean == b.lean && a.breath == b.breath && a.gazeX == b.gazeX && a.gazeY == b.gazeY && a.lid == b.lid && a.dots == b.dots
     }
 
     /// The pose of `mood` at `t` seconds on the shared clock. `seed` (from the Bot's name) gives
@@ -70,7 +67,7 @@ public struct FacePose: Sendable, Equatable {
     public static func of(_ mood: FaceMood, at t: Double, seed: UInt32 = 0) -> FacePose {
         let rate = 0.9 + 0.2 * FaceNoise.unit(seed, 0, salt: 1)
         let time = t * rate + FaceNoise.unit(seed, 0, salt: 2) * 97
-        var pose = FacePose()
+        var pose = FacePose(dots: mood.isBusy ? wave(t, frequency: mood == .working ? 2.6 : 2.2) : (0, 0, 0))
         switch mood {
         case .idle, .happy:
             pose.lean = 1.4 * sin(2 * .pi * time / 6.3) + 0.5 * sin(2 * .pi * time / 2.9)
@@ -95,15 +92,14 @@ public struct FacePose: Sendable, Equatable {
             }
             pose.lid = blink(time, seed: seed, every: 5.2)
         case .thinking:
-            // Eyes raised and narrowed 26%, slower sway, dimmed body tone.
-            pose.lean = 2.0 * sin(2 * .pi * time / 4.6)
-            pose.breath = 1 + 0.011 * sin(2 * .pi * time / 3.2)
-            (pose.gazeX, pose.gazeY) = glance(time, seed: seed, every: 2.1, settle: 0.30) { k in
+            // Eyes up, drifting from one side to the other; a slow sway.
+            pose.lean = 3.2 * sin(2 * .pi * time / 4.1)
+            pose.breath = 1 + 0.014 * sin(2 * .pi * time / 3.0)
+            (pose.gazeX, pose.gazeY) = glance(time, seed: seed, every: 1.7, settle: 0.38) { k in
                 let side: Double = FaceNoise.unit(seed, k, salt: 8) < 0.5 ? -1 : 1
-                return (side * (1.0 + FaceNoise.unit(seed, k, salt: 9) * 1.0), -2.3 - FaceNoise.unit(seed, k, salt: 10) * 0.5)
+                return (side * (1.2 + FaceNoise.unit(seed, k, salt: 9) * 1.4), -1.6 - FaceNoise.unit(seed, k, salt: 10) * 0.8)
             }
-            pose.lid = blink(time, seed: seed, every: 3.8) * 0.74
-            pose.tint = 1
+            pose.lid = blink(time, seed: seed, every: 3.4)
         case .working:
             // Eyes down on the work, reading along a line and back.
             pose.lean = 1.1 * sin(2 * .pi * time / 1.8)
@@ -121,6 +117,13 @@ public struct FacePose: Sendable, Equatable {
             pose.lid = 0
         }
         return pose
+    }
+
+    /// 0.2 + 0.8·max(0, sin(f·t − 0.7k)) for dot k.
+    static func wave(_ t: Double, frequency: Double) -> (Double, Double, Double) {
+        (0.2 + 0.8 * max(0, sin(t * frequency)),
+         0.2 + 0.8 * max(0, sin(t * frequency - 0.7)),
+         0.2 + 0.8 * max(0, sin(t * frequency - 1.4)))
     }
 
     /// Eyes that hop between targets: one target per `every` seconds, switched at an uneven moment
@@ -157,9 +160,9 @@ public struct FacePose: Sendable, Equatable {
         }
     }
 
-    /// Reduce Motion: no sway, breath or glances; the blink and tint stay.
+    /// Reduce Motion: no sway, breath or glances; the blink and the dots stay.
     public var stilled: FacePose {
-        FacePose(lid: lid, dots: dots, tint: tint)
+        FacePose(lid: lid, dots: dots)
     }
 
     /// `self` moved toward `other` by `amount`.
@@ -168,8 +171,7 @@ public struct FacePose: Sendable, Equatable {
         return FacePose(
             lean: mix(lean, other.lean), breath: mix(breath, other.breath),
             gazeX: mix(gazeX, other.gazeX), gazeY: mix(gazeY, other.gazeY), lid: mix(lid, other.lid),
-            dots: (mix(dots.0, other.dots.0), mix(dots.1, other.dots.1), mix(dots.2, other.dots.2)),
-            tint: mix(tint, other.tint)
+            dots: (mix(dots.0, other.dots.0), mix(dots.1, other.dots.1), mix(dots.2, other.dots.2))
         )
     }
 }
@@ -218,8 +220,7 @@ public struct FaceTarget: Sendable, Equatable {
         let next = basePose(at: into - Self.period)
         var pose = now.blended(toward: next, by: w)
         // Each stretch's blinks fade with it rather than averaging into a half-shut stare.
-        let restLid = mood == .sleeping ? 0.0 : (mood == .thinking ? 0.74 : 1.0)
-        pose.lid = min(now.lid + (restLid - now.lid) * w, restLid + (next.lid - restLid) * w)
+        pose.lid = min(now.lid + (1 - now.lid) * w, 1 + (next.lid - 1) * w)
         return pose
     }
 

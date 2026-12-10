@@ -50,17 +50,6 @@ extension FaceShape {
         case .hexagon: String(localized: "Hexagon")
         case .cloud: String(localized: "Cloud")
         case .drop: String(localized: "Drop")
-        case .blob: String(localized: "三瓣团块")
-        case .pebble: String(localized: "鹅卵石")
-        case .heart: String(localized: "圆角心")
-        case .gem: String(localized: "六边宝石")
-        case .shield: String(localized: "切角盾形")
-        case .leaf: String(localized: "中脉叶片")
-        case .flower: String(localized: "六瓣花")
-        case .star: String(localized: "圆角五角星")
-        case .moon: String(localized: "新月")
-        case .chip: String(localized: "芯片方")
-        case .gear: String(localized: "外齿齿轮")
         }
     }
 }
@@ -160,14 +149,14 @@ private struct FaceClockView<Content: View>: View {
     }
 }
 
-/// A Bot's face: Hermes Bot Mode's shapes and colours plus app-exclusive geometric shapes (a flat
-/// body and two small eyes with a catchlight), fitted so every shape shows whole in a 1:1 box. The
-/// body only leans, breathes and hops as one piece; the life is in the eyes, which glance about and
+/// A Bot's face: Hermes Bot Mode's shapes and colours (a flat body, two small eyes with a
+/// catchlight, three dots while it thinks or works where it stands alone), fitted so every shape shows whole. The body
+/// only leans, breathes and hops as one piece; the life is in the eyes, which glance about and
 /// blink on each Bot's own timing (`docs/bot-faces.md`).
 ///
 /// One clock drives every face (`FaceTicker`): 12 fps for a face at rest, 24 for one that's busy,
 /// big or in the middle of a boop or a new shape, and nothing while the face is off screen.
-/// Reduce Motion keeps the blink and thinking dim.
+/// Reduce Motion keeps the blink and the dots.
 struct BotFace: View {
     let appearance: BotAppearance
     var size: CGFloat = 36
@@ -419,13 +408,13 @@ struct BotFace: View {
     private func frame(at t: Double, settled: Bool = false) -> FaceFrame {
         var pose = settled ? transition.target.pose(at: t) : transition.pose(at: t)
         // A still frame never lands mid-blink.
-        if settled { pose.lid = mood == .sleeping ? 0 : (mood == .thinking ? 0.74 : 1) }
+        if settled { pose.lid = mood == .sleeping ? 0 : 1 }
         if !moves { pose = pose.stilled }
         if holdsStill {
-            // A still frame: eyes open (narrowed while thinking) and ahead.
-            pose = FacePose(lid: pose.lid, tint: pose.tint)
+            // A still frame: eyes open and ahead, dots mid-wave.
+            pose = FacePose(lid: pose.lid, dots: FacePose.of(mood, at: 0.6).dots)
         }
-        pose.dots = (0, 0, 0)
+        if !dots { pose.dots = (0, 0, 0) }
         if let blinkSince { pose.lid = min(pose.lid, FacePose.lidCurve(t - blinkSince)) }
         let happyNow = mood == .happy || (happySince.map { t - $0 < 1.2 && t >= $0 } ?? false)
         var frame = FaceFrame(mood: happyNow ? .happy : mood, pose: pose)
@@ -433,7 +422,7 @@ struct BotFace: View {
         frame.outline = outline
         guard moves else { return frame }
         // The happy hop: up 6% of the size, then back on a spring (response 0.35, damping 0.6).
-        if let happySince { frame.hop = Self.hop(t - happySince) * 40 * 0.06 }
+        if let happySince { frame.hop = Self.hop(t - happySince) * 44 * 0.06 }
         if let boopSince { frame.squash = Self.boopSquash(t - boopSince) }
         if let voiceLevel {
             let sy = 0.94 + 0.16 * max(0, min(1, voiceLevel))
@@ -507,7 +496,7 @@ struct BotFace: View {
                 .clipShape(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
                 .scaleEffect(breath, anchor: .bottom)
         }
-        // Same footprint as a drawn face (40 × 40), so rows and cards line up.
+        // Same footprint as a drawn face (40 × 44), so rows and cards line up.
         .frame(width: size, height: FacePainter.height(forWidth: size), alignment: .top)
     }
 
