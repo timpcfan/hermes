@@ -1128,6 +1128,10 @@ final class ConversationModel: Identifiable {
     }
     /// The profile whose config Turn On Checkpoints writes.
     var gatewayProfileForCheckpoints: String? { gatewayProfile }
+    /// The chat's profile, for naming it where the face alone is a guess — the composer's
+    /// placeholder says "Ask paimon anything" rather than "Ask Hermes anything". Same source as
+    /// `gatewayProfile`.
+    var chatProfile: String? { gatewayProfile }
     /// The backend this chat's audio goes to (the Bot's voice, Realtime), with its profile.
     var audioBackend: (client: BackendClient, profile: String?)? {
         guard let roster = gatewayRoster, roster.isConnected else { return nil }

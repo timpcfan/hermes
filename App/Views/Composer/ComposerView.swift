@@ -107,7 +107,12 @@ struct ComposerView: View {
         }
         // A chat being opened is a reply from the start, while its messages load.
         let isNew = conversation.isEmpty && conversation.sessionID == nil
-        return isNew ? String(localized: "Ask Hermes anything") : String(localized: "Reply to Hermes")
+        // Name the profile, not the product: the face alone is a guess, and a chat can be started
+        // in any profile (`ProfileRows.profileName` falls back to the gateway's own).
+        let profile = ProfileRows.profileName(conversation.chatProfile, home: workspace.bot.profileName)
+        return isNew
+            ? String(localized: "Ask \(profile) anything")
+            : String(localized: "Reply to \(profile)")
     }
 
     private var hint: String? {
