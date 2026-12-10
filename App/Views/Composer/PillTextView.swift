@@ -1520,6 +1520,12 @@ extension PillTextView: NSViewRepresentable {
         let isFirstResponder = textView.window?.firstResponder === textView
         if isFocused, !isFirstResponder, let window = textView.window {
             DispatchQueue.main.async { window.makeFirstResponder(textView) }
+        } else if !isFocused, isFirstResponder, let window = textView.window {
+            let coordinator = context.coordinator
+            DispatchQueue.main.async {
+                guard !coordinator.parent.isFocused, window.firstResponder === textView else { return }
+                window.makeFirstResponder(nil)
+            }
         }
     }
 
