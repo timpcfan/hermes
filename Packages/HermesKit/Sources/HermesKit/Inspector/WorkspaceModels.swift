@@ -236,6 +236,10 @@ public enum InspectorCodeLayout {
     /// Line-height multiplier for code in the Inspector, relaxed from 1.25× to 1.40× for denser
     /// CJK and Markdown readability.
     public static let lineHeightMultiplier: Double = 1.40
+    /// Horizontal text container inset on macOS (pt, each side).
+    public static let macTextContainerInsetWidth: Double = 4
+    /// Line fragment padding on macOS (pt, each side).
+    public static let macLineFragmentPadding: Double = 2
 
     /// Whether the side-by-side file tree should show for `panelWidth`, letting a manual toggle
     /// override the automatic threshold.
@@ -251,6 +255,34 @@ public enum InspectorCodeLayout {
     /// Line height in points for a font whose natural glyph height is `glyphHeight`.
     public static func lineHeight(glyphHeight: Double) -> Double {
         glyphHeight * lineHeightMultiplier
+    }
+
+    /// macOS line-number ruler width for `lineCount` lines (`digits * 7 + 12`, minimum 2 digits).
+    public static func macGutterThickness(lineCount: Int) -> Double {
+        let digits = max(2, String(max(1, lineCount)).count)
+        return Double(digits) * 7 + 12
+    }
+
+    /// Maximum title width (pt) for an `InspectorTabChip` so long filenames don't crowd sibling tabs.
+    public static func tabChipMaxTitleWidth(tabCount: Int) -> Double {
+        tabCount > 1 ? 160 : 260
+    }
+
+    /// Splits a relative file path into its optional leading directory (including the trailing `/`)
+    /// and file name so the header can keep the file name intact while middle-truncating folders.
+    public static func splitRelativePath(_ relativePath: String) -> (directory: String?, fileName: String) {
+        let trimmed = relativePath.hasSuffix("/") && relativePath.count > 1
+            ? String(relativePath.dropLast())
+            : relativePath
+        guard let slash = trimmed.lastIndex(of: "/") else {
+            return (nil, trimmed)
+        }
+        let directory = String(trimmed[...slash])
+        let fileName = String(trimmed[trimmed.index(after: slash)...])
+        if fileName.isEmpty {
+            return (nil, trimmed)
+        }
+        return (directory, fileName)
     }
 
     /// UTF-16 start offset of each 1-based line in `string`.

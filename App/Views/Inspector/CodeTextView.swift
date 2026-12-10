@@ -163,7 +163,8 @@ private struct CodeTextRepresentable: NSViewRepresentable {
         textView.drawsBackground = false
         textView.isVerticallyResizable = true
         textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        textView.textContainerInset = NSSize(width: 6, height: 10)
+        textView.textContainer?.lineFragmentPadding = CGFloat(InspectorCodeLayout.macLineFragmentPadding)
+        textView.textContainerInset = NSSize(width: CGFloat(InspectorCodeLayout.macTextContainerInsetWidth), height: 10)
         textView.typingAttributes = CodeStyler.baseAttributes(for: codeSize)
         textView.delegate = context.coordinator
         scroll.documentView = textView
@@ -342,6 +343,7 @@ final class LineNumberRuler: NSRulerView {
     init(textView: NSTextView) {
         super.init(scrollView: textView.enclosingScrollView, orientation: .verticalRuler)
         clientView = textView
+        clipsToBounds = true
         updateThickness()
     }
 
@@ -349,8 +351,7 @@ final class LineNumberRuler: NSRulerView {
     required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     private func updateThickness() {
-        let digits = max(2, String(lineStarts.count).count)
-        ruleThickness = CGFloat(digits) * 8 + 16
+        ruleThickness = CGFloat(InspectorCodeLayout.macGutterThickness(lineCount: lineStarts.count))
     }
 
     override func drawHashMarksAndLabels(in rect: NSRect) {
@@ -372,7 +373,7 @@ final class LineNumberRuler: NSRulerView {
             let label = "\(line)" as NSString
             let size = label.size(withAttributes: attributes)
             let y = fragment.minY + origin.y + offset + (fragment.height - size.height) / 2
-            label.draw(at: NSPoint(x: self.ruleThickness - size.width - 8, y: y), withAttributes: attributes)
+            label.draw(at: NSPoint(x: self.ruleThickness - size.width - 6, y: y), withAttributes: attributes)
         }
     }
 }

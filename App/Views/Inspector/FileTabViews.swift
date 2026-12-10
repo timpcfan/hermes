@@ -201,14 +201,15 @@ private struct FileEditorView: View {
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 12)
-                    .frame(height: 28)
+                    .frame(height: 24)
             }
         }
         .task { await editor.loadIfNeeded() }
     }
 
     private var header: some View {
-        HStack(spacing: 8) {
+        let pathParts = InspectorCodeLayout.splitRelativePath(relativePath)
+        return HStack(spacing: 8) {
             if canToggleTree {
                 Button(action: onToggleTree) {
                     Image(systemName: "list.bullet.indent")
@@ -224,13 +225,24 @@ private struct FileEditorView: View {
                 .accessibilityValue(showsTree ? Text("Shown") : Text("Hidden"))
                 .accessibilityAddTraits(.isToggle)
             }
-            Text(relativePath)
-                .font(Theme.Typography.code)
-                .foregroundStyle(Theme.primaryText)
-                .lineLimit(1)
-                .truncationMode(.head)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .textSelection(.enabled)
+            HStack(spacing: 0) {
+                if let directory = pathParts.directory {
+                    Text(directory)
+                        .font(.caption)
+                        .foregroundStyle(Theme.tertiaryText)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Text(pathParts.fileName)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.primaryText)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .layoutPriority(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .textSelection(.enabled)
+            .help(editor.path)
             if editor.isEdited {
                 TagLabel(title: String(localized: "Edited"), style: .warning)
             }
@@ -268,7 +280,7 @@ private struct FileEditorView: View {
             GatewayFileKeepButton(path: editor.path, profile: inspector.profile, client: inspector.backend)
         }
         .padding(.horizontal, 12)
-        .frame(height: 44)
+        .frame(height: 38)
     }
 
     @ViewBuilder

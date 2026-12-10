@@ -89,7 +89,8 @@ follows its behaviour where this doc is silent.
   - When Hermes opens something, the sheet doesn't rise over the chat: the tab waits behind the
     pill. On the Mac and iPad landscape the panel opens.
 - **Toolbar** (Mac, iPad): an Inspector button, ink-filled while the panel is open.
-- **Tabs** (`inspectorTab`, `InspectorTabChip`): a kind glyph and a short title.
+- **Tabs** (`inspectorTab`, `InspectorTabChip`): a kind glyph and a short title (capped at 160 pt
+  with middle truncation when multiple tabs are open, 260 pt when alone) inside a 36 pt glass strip.
   - The selected tab shows ✕ (on the Mac, any tab under the pointer does).
   - **Ink dot:** Hermes opened the tab (`preview.open`) or acted in it and its turn is still
     running, or Hermes is driving it right now.
@@ -410,10 +411,16 @@ rebinding) isn't caught.
   the app runs.
 - SVG renders centred on an empty page. A viewport tag is added when the HTML has none.
 - **Code view** (`CodeTextView`, also the File tab's editor): monospaced, with line numbers and
-  Xcode's colours (`syntax.*`), lines never wrapping, text selection and the system find bar (⌘F).
-  It follows Dynamic Type on iPhone and iPad. In a File tab, lines changed since opening are tinted
-  and the status line says "TypeScript · line 8 · you changed 1 line · Hermes sees your edit next
-  turn"; a file over 512 KB opens its first 512 KB read only.
+  Xcode's colours (`syntax.*`), 1.40× line height, optional soft word wrap (off by default; toggled
+  from the File tab header or Settings → Chat, tinting every wrapped fragment of changed lines
+  without inserting newlines), text selection and the system find bar (⌘F). On the Mac, Settings →
+  Chat offers three text sizes (Compact 12 pt, Standard 12.5 pt default, Comfortable 14 pt) and the
+  line-number gutter and container insets stay compact; on iPhone and iPad it follows Dynamic Type.
+  In a File tab, the header separates the folder prefix from the file name (with full-path tooltip),
+  the project tree appears beside the editor automatically at 760 pt or wider (176–240 pt wide) and
+  can be toggled per tab from the header, lines changed since opening are tinted and the status line
+  says "TypeScript · line 8 · you changed 1 line · Hermes sees your edit next turn"; a file over
+  512 KB opens its first 512 KB read only.
 
 ## 5. Accessibility
 

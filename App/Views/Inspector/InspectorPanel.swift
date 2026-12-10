@@ -26,8 +26,8 @@ struct InspectorPanel: View {
             if onlyTab == nil {
                 InspectorTabStrip(inspector: inspector, style: style)
                     .padding(.horizontal, style == .sheet ? 12 : 8)
-                    .padding(.top, style == .sheet ? 4 : 8)
-                    .padding(.bottom, 6)
+                    .padding(.top, style == .sheet ? 4 : 6)
+                    .padding(.bottom, 4)
             }
             Group {
                 if let tab = shown {
@@ -102,7 +102,7 @@ struct InspectorTabStrip: View {
             }
         }
         .padding(.horizontal, 5)
-        .frame(height: 40)
+        .frame(height: 36)
         .glassEffect(.regular, in: Capsule())
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text("Inspector tabs"))
@@ -133,7 +133,7 @@ struct InspectorTabStrip: View {
                 .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(Theme.primaryText)
         }
-        .buttonStyle(IconButtonStyle(size: 30))
+        .buttonStyle(IconButtonStyle(size: 28))
         .accessibilityLabel("Open in Inspector")
         .help("Open in Inspector")
         .popover(isPresented: $showsMenu, arrowEdge: .bottom) {
@@ -160,7 +160,7 @@ struct InspectorTabStrip: View {
             Image(systemName: "ellipsis")
                 .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(Theme.primaryText)
-                .frame(width: 30, height: 30)
+                .frame(width: 28, height: 28)
                 .contentShape(Rectangle())
         }
         .menuStyle(.button)
@@ -203,6 +203,8 @@ struct InspectorTabChip: View {
                 .font(.footnote.weight(unseen ? .bold : .medium))
                 .foregroundStyle(isSelected || unseen ? Theme.primaryText : Theme.secondaryText)
                 .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: CGFloat(InspectorCodeLayout.tabChipMaxTitleWidth(tabCount: count)), alignment: .leading)
             if hermesUses {
                 Circle()
                     .fill(Theme.ink)
@@ -228,8 +230,8 @@ struct InspectorTabChip: View {
                     .accessibilityHidden(true)
             }
         }
-        .padding(.horizontal, 10)
-        .frame(height: 30)
+        .padding(.horizontal, 8)
+        .frame(height: 26)
         .background {
             if isSelected {
                 Capsule()

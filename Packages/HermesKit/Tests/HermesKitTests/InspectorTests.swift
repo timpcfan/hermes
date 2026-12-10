@@ -255,4 +255,30 @@ struct InspectorTests {
         #expect(InspectorCodeLayout.lineHeightMultiplier == 1.40)
         #expect(abs(InspectorCodeLayout.lineHeight(glyphHeight: 15.0) - 21.0) < 0.001)
     }
+
+    @Test func macGutterPaddingPathSplitAndTabChipCaps() {
+        #expect(InspectorCodeLayout.macGutterThickness(lineCount: 1) == 26)
+        #expect(InspectorCodeLayout.macGutterThickness(lineCount: 99) == 26)
+        #expect(InspectorCodeLayout.macGutterThickness(lineCount: 100) == 33)
+        #expect(InspectorCodeLayout.macGutterThickness(lineCount: 999) == 33)
+        #expect(InspectorCodeLayout.macGutterThickness(lineCount: 1000) == 40)
+        #expect(InspectorCodeLayout.macTextContainerInsetWidth == 4)
+        #expect(InspectorCodeLayout.macLineFragmentPadding == 2)
+
+        let nested = InspectorCodeLayout.splitRelativePath("cache/scratch/EX-25-VLM-format-samples.md")
+        #expect(nested.directory == "cache/scratch/")
+        #expect(nested.fileName == "EX-25-VLM-format-samples.md")
+
+        let rootFile = InspectorCodeLayout.splitRelativePath("README.md")
+        #expect(rootFile.directory == nil)
+        #expect(rootFile.fileName == "README.md")
+
+        let absolute = InspectorCodeLayout.splitRelativePath("/Users/studio/file.swift")
+        #expect(absolute.directory == "/Users/studio/")
+        #expect(absolute.fileName == "file.swift")
+
+        #expect(InspectorCodeLayout.tabChipMaxTitleWidth(tabCount: 1) == 260)
+        #expect(InspectorCodeLayout.tabChipMaxTitleWidth(tabCount: 2) == 160)
+        #expect(InspectorCodeLayout.tabChipMaxTitleWidth(tabCount: 5) == 160)
+    }
 }
