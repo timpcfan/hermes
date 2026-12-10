@@ -2734,7 +2734,7 @@ struct BotDraft: Equatable {
         let parts = color.dropFirst(4).drop(while: { $0 == " " }).split(whereSeparator: { " ,/".contains($0) })
         guard let first = parts.first, let hue = Double(first), let percent = parts.count > 2 ? Double(parts[2]) : 58 else { return nil }
         let lightness = Int(percent.rounded())
-        if let exact = swatches.first(where: { $0.lightness == lightness }) {
+        if swatches.contains(where: { $0.lightness == lightness }) {
             return nearestSwatch(hue, in: swatches.filter { $0.lightness == lightness })
         }
         let finish = paletteRows.min { abs($0[0].lightness - lightness) < abs($1[0].lightness - lightness) } ?? paletteRows[0]
