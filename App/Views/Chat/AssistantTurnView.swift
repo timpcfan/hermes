@@ -121,6 +121,8 @@ struct AssistantTurnView: View, Equatable {
 
     var body: some View {
         let teams = delegates ? helperStore.map { TurnTeams.slots(for: turn, extra: extraTeamIDs, store: $0) } ?? [] : []
+        // Worked out once here: the two lists below and the animation each asked for them.
+        let steers = steerBubbles
         VStack(alignment: .leading, spacing: 12) {
             // Hermes warns as the agent starts (a compression setting, a refusal): above the work.
             if let warning = turn.warning {
@@ -146,7 +148,7 @@ struct AssistantTurnView: View, Equatable {
             // Steers Hermes read come before what it went on to say. With the steps folded, the
             // risk notes from after each steer show after it, where the page was read.
             let afterSteers = showsWork && !isExpanded && !turn.isWorking ? Array(turn.foldedAttachmentGroups.dropFirst()) : []
-            ForEach(Array(steerBubbles.filter { !$0.isPending }.enumerated()), id: \.element.id) { index, bubble in
+            ForEach(Array(steers.filter { !$0.isPending }.enumerated()), id: \.element.id) { index, bubble in
                 steerBubble(bubble)
                 if afterSteers.indices.contains(index) {
                     ForEach(afterSteers[index]) { tool in
@@ -197,7 +199,7 @@ struct AssistantTurnView: View, Equatable {
                     .transition(.opacity.animation(.easeOut(duration: 0.3)))
             }
             // One still waiting sits at the end, where it was sent; read, it glides into place.
-            ForEach(steerBubbles.filter(\.isPending)) { bubble in
+            ForEach(steers.filter(\.isPending)) { bubble in
                 steerBubble(bubble)
             }
             // What the reply made or opened, as cards that open in the Inspector (`artifactCard`).
@@ -210,7 +212,7 @@ struct AssistantTurnView: View, Equatable {
             footer
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .animation(.smooth(duration: 0.32), value: steerBubbles)
+        .animation(.smooth(duration: 0.32), value: steers)
     }
 
     private func steerBubble(_ bubble: SteerBubbleItem) -> some View {
@@ -246,6 +248,26 @@ struct AssistantTurnView: View, Equatable {
         let store = widgetHost?.store
         let words = SpokenWidgets.words(of: replyText(turn.answer), inlineWidgets: WidgetSettings.rendersInlineBlocks) { store?.payload($0) }
         return words.text.isEmpty ? nil : ListenPlayer.Reading(id: turn.id, text: words.text, context: listenContext, isPrivate: words.isPrivate)
+    }
+
+    /// The reply to read aloud, put together when Listen is tapped; `nil` when it has no words.
+    /// Finding a reply's words can mean splitting it into widgets and their payloads, and most
+    /// replies are never listened to.
+    private var listen: (@MainActor () -> ListenPlayer.Reading?)? {
+        guard canListen else { return nil }
+        return { listenReading }
+    }
+
+    /// Whether this reply has words to read aloud, which is all Listen's button needs to know to
+    /// show. Prose has them by its text; a reply holding a widget is asked as before, because
+    /// only its words say whether it has any.
+    private var canListen: Bool {
+        guard listenContext != nil else { return false }
+        let text = replyText(turn.answer)
+        guard !text.isEmpty else { return false }
+        // The markers `SpokenWidgets.words` splits on: only a reply with one can be all widgets.
+        let holdsWidgets = text.contains("::widget{") || text.contains("```widget") || text.contains("::preview{")
+        return !holdsWidgets || listenReading != nil
     }
 
     private func replyText(_ text: String) -> String {
@@ -360,7 +382,7 @@ struct AssistantTurnView: View, Equatable {
             if !turn.copyableText.isEmpty {
                 // The receipt shares the actions' row; the badge keeps its own line above.
                 HStack(alignment: .center, spacing: 8) {
-                    MessageActions(text: turn.copyableText, listen: listenReading, onBranch: onBranch) { replyMenu }
+                    MessageActions(text: turn.copyableText, turnID: turn.id, listen: listen, onBranch: onBranch) { replyMenu }
                         .environment(\.voiceOverLandingEnds, landingEnd == .actions)
                     TurnReceipt(turn: turn)
                 }
@@ -383,7 +405,7 @@ struct AssistantTurnView: View, Equatable {
             // The receipt shares the actions' row: the speed after the glyphs, the time at the end.
             HStack(alignment: .center, spacing: 8) {
                 if !turn.copyableText.isEmpty {
-                    MessageActions(text: turn.copyableText, listen: listenReading, onBranch: onBranch) { replyMenu }
+                    MessageActions(text: turn.copyableText, turnID: turn.id, listen: listen, onBranch: onBranch) { replyMenu }
                         .environment(\.voiceOverLandingEnds, landingEnd == .actions)
                 }
                 TurnReceipt(turn: turn)
@@ -429,8 +451,10 @@ struct AssistantTurnView: View, Equatable {
 
 private struct MessageActions<More: View>: View {
     let text: String
-    /// The reply to read aloud; `nil` while it's written or has no words.
-    var listen: ListenPlayer.Reading?
+    /// The reply these actions are for, which Listen knows it by.
+    let turnID: String
+    /// The reply to read aloud, put together when it's tapped; `nil` while it's written or has no words.
+    var listen: (@MainActor () -> ListenPlayer.Reading?)?
     var onBranch: BranchAction?
     /// The rest of the reply menu (Try Again, Branch from Here, Show Usage…).
     @ViewBuilder var more: () -> More
@@ -470,9 +494,9 @@ private struct MessageActions<More: View>: View {
 
             if let listen {
                 // Listen (`docs/voice.md` §3): the reply in the Bot's own voice.
-                let isListening = ListenPlayer.shared.isReading(listen.id)
+                let isListening = ListenPlayer.shared.isReading(turnID)
                 Button {
-                    ListenPlayer.shared.toggle(listen)
+                    if let reading = listen() { ListenPlayer.shared.toggle(reading) }
                 } label: {
                     Image(systemName: isListening ? "stop.circle" : "speaker.wave.2")
                         .font(.system(size: glyph, weight: .semibold))
