@@ -1,0 +1,370 @@
+import Foundation
+import HermesKit
+import Observation
+import SwiftUI
+
+/// Coordinator model for one locked `targetProfile` inside View Agent (`AGENT-DESIGN.md` §2 & §5.2).
+///
+/// Created once per locked profile (or recreated if the user explicitly picks another agent in the
+/// Overview header switcher). It never tracks `workspace.selectedProfile` in the background, so
+/// switching the rail while View Agent is open cannot drift writes to another agent.
+@MainActor
+@Observable
+final class AgentOverviewModel {
+    /// An actionable alert rendered in Overview's conditional `Needs your attention` section
+    /// (`AGENT-DESIGN.md` §2.2).
+    struct AttentionItem: Identifiable, Hashable {
+        enum Kind: Hashable {
+            case missingProvider
+            case failedRoutine(title: String)
+            case capabilityIssue(route: AgentRoute)
+        }
+
+        let id: String
+        let kind: Kind
+        let title: String
+        let detail: String
+        let badge: String
+        let isDanger: Bool
+    }
+
+    let workspace: BotWorkspace
+    /// Immutable profile this model is bound to.
+    let targetProfile: String
+
+    // Per-agent sub-models (instantiated once and passed into Layer 2 subpages so summaries stay
+    // live when returning to Overview).
+    let memory: MemoryModel
+    let voice: BotVoiceModel?
+    let appsAndTools: AppsAndToolsModel
+    let passwords: PasswordsModel
+    let browser: BrowserSettingsModel
+    let routines: RoutinesModel?
+    let tasks: TasksModel
+
+    // Instructions (SOUL.md) Phase 1 read-only state
+    private(set) var soulText: String?
+    private(set) var hasLoadedSoul = false
+    private(set) var soulError: String?
+
+    // Per-profile skills state (loaded via BackendClient.skills(profile: targetProfile))
+    private(set) var skills: [Skill] = []
+    private(set) var hasLoadedSkills = false
+    private(set) var isLoadingSkills = false
+    private(set) var skillsError: String?
+    private(set) var togglingSkills: Set<String> = []
+    var skillActionError: String?
+
+    private(set) var isLoadingOverview = false
+
+    init(workspace: BotWorkspace, targetProfile: String) {
+        self.workspace = workspace
+        self.targetProfile = targetProfile
+
+        // MemoryModel.Scope.bot(targetProfile) binds every memory API call explicitly to
+        // `targetProfile` (including "default"), avoiding the legacy `.hermes` binding.
+        // TODO(profile-binding): switch to MemoryModel(workspace:profile:) once Slice C lands.
+        self.memory = MemoryModel(workspace: workspace, scope: .bot(targetProfile))
+
+        if let roster = workspace.roster {
+            let title = roster.bot(named: targetProfile)?.title ?? targetProfile
+            self.voice = BotVoiceModel(backend: roster.backendClient, profile: targetProfile, title: title)
+            self.routines = RoutinesModel(roster: roster, botName: targetProfile)
+        } else {
+            self.voice = nil
+            self.routines = nil
+        }
+
+        // TODO(profile-binding): pass `profile: targetProfile` once AppsAndToolsModel,
+        // PasswordsModel, and BrowserSettingsModel accept an explicit profile parameter.
+        self.appsAndTools = AppsAndToolsModel(workspace: workspace)
+        self.passwords = PasswordsModel(workspace: workspace)
+        self.browser = BrowserSettingsModel(workspace: workspace)
+        self.tasks = TasksModel()
+    }
+
+    // MARK: Identity & Status
+
+    var roster: BotRoster? { workspace.roster }
+    var bot: BotProfile? { roster?.bot(named: targetProfile) }
+    var serverName: String { workspace.bot.name }
+
+    var isDefaultProfile: Bool {
+        bot?.isDefault == true || workspace.isHomeProfile(named: targetProfile)
+    }
+
+    var isOnline: Bool {
+        if let roster { return roster.isConnected }
+        return workspace.connection.isOnline
+    }
+
+    var title: String {
+        if let bot, !bot.title.isEmpty { return bot.title }
+        if isDefaultProfile { return "Hermes" }
+        return targetProfile
+    }
+
+    var handle: String {
+        bot?.mentionTag ?? (isDefaultProfile ? "hermes" : targetProfile)
+    }
+
+    var appearance: BotAppearance {
+        if let roster, let bot { return roster.appearance(for: bot) }
+        return BotAppearance(profile: targetProfile)
+    }
+
+    var canOpenBotChat: Bool {
+        roster?.bot(named: targetProfile) != nil
+    }
+
+    // MARK: Loading
+
+    func loadOverview() async {
+        guard isOnline else { return }
+        isLoadingOverview = true
+        defer { isLoadingOverview = false }
+
+        async let soulTask: Void = loadInstructions()
+        async let voiceTask: Void = loadVoice()
+        async let memoryTask: Void = memory.load(includingPending: true)
+        async let appsTask: Void = appsAndTools.load()
+        async let skillsTask: Void = loadSkills()
+        async let passwordsTask: Void = passwords.load()
+        async let browserTask: Void = browser.load()
+        async let routinesTask: Void = loadRoutines()
+        _ = await (soulTask, voiceTask, memoryTask, appsTask, skillsTask, passwordsTask, browserTask, routinesTask)
+    }
+
+    private func loadVoice() async {
+        guard let voice else { return }
+        await voice.load()
+    }
+
+    private func loadRoutines() async {
+        if let routines {
+            await routines.load()
+        } else if let backend = roster?.backendClient {
+            await tasks.load(source: .backend(backend, profile: targetProfile))
+        }
+    }
+
+    /// Reads the profile's `SOUL.md` read-only via `/api/fs/read-text?path=SOUL.md&profile=`.
+    func loadInstructions() async {
+        guard let backend = roster?.backendClient, roster?.isConnected == true else { return }
+        do {
+            let file = try await backend.readText("SOUL.md", profile: targetProfile)
+            soulText = file.text
+            soulError = nil
+            hasLoadedSoul = true
+        } catch BackendClient.Failure.http(404, _) {
+            soulText = nil
+            soulError = nil
+            hasLoadedSoul = true
+        } catch {
+            // Keep prior text if any; fall back gracefully when `/api/fs/read-text` isn't available.
+            soulError = error.localizedDescription
+            hasLoadedSoul = true
+        }
+    }
+
+    /// Loads skills scoped strictly to `targetProfile` via `BackendClient.skills(profile:)`.
+    func loadSkills() async {
+        guard let backend = roster?.backendClient, roster?.isConnected == true else { return }
+        isLoadingSkills = true
+        defer { isLoadingSkills = false }
+        do {
+            skills = try await backend.skills(profile: targetProfile)
+            skillsError = nil
+            hasLoadedSkills = true
+        } catch {
+            skillsError = BotRoster.describe(error)
+            hasLoadedSkills = true
+        }
+    }
+
+    /// Toggles a single skill on or off for `targetProfile` (`PUT /api/skills/toggle`).
+    func setSkillEnabled(_ skill: Skill, enabled: Bool) async {
+        guard let backend = roster?.backendClient, roster?.isConnected == true else { return }
+        guard !togglingSkills.contains(skill.name) else { return }
+        togglingSkills.insert(skill.name)
+        defer { togglingSkills.remove(skill.name) }
+
+        let previous = skills
+        if let idx = skills.firstIndex(where: { $0.name == skill.name }) {
+            skills[idx].enabled = enabled
+        }
+        do {
+            try await backend.setSkillEnabled(enabled, name: skill.name, profile: targetProfile)
+        } catch {
+            skills = previous
+            skillActionError = BotRoster.describe(error)
+        }
+    }
+
+    // MARK: Needs Your Attention (`AGENT-DESIGN.md` §2.2)
+
+    var attentionItems: [AttentionItem] {
+        guard isOnline else { return [] }
+        var items: [AttentionItem] = []
+
+        if let bot, bot.model == nil, workspace.modelOptions?.providers.isEmpty == true {
+            items.append(AttentionItem(
+                id: "missing-provider",
+                kind: .missingProvider,
+                title: String(localized: "AI Providers & Keys"),
+                detail: String(localized: "No AI provider is set up. Add one in Hermes Web."),
+                badge: String(localized: "Fix"),
+                isDanger: false
+            ))
+        }
+
+        if let failing = routines?.routines.first(where: \.hasFailed) {
+            items.append(AttentionItem(
+                id: "failed-routine-\(failing.id)",
+                kind: .failedRoutine(title: failing.title),
+                title: failing.title,
+                detail: String(localized: "Failed on its last run."),
+                badge: String(localized: "Failed"),
+                isDanger: true
+            ))
+        }
+
+        if let attentionApp = appsAndTools.apps.first(where: \.needsAttention) {
+            items.append(AttentionItem(
+                id: "app-\(attentionApp.id)",
+                kind: .capabilityIssue(route: .connectedApps),
+                title: attentionApp.name,
+                detail: String(localized: "Needs reconnection or an API key to work."),
+                badge: String(localized: "Set up"),
+                isDanger: false
+            ))
+        } else if let failedServer = appsAndTools.servers.first(where: { $0.enabled && $0.status == .failed }) {
+            items.append(AttentionItem(
+                id: "mcp-\(failedServer.name)",
+                kind: .capabilityIssue(route: .connectedApps),
+                title: failedServer.name,
+                detail: String(localized: "Needs reconnection or an API key to work."),
+                badge: String(localized: "Set up"),
+                isDanger: false
+            ))
+        } else if let missingKeyToolset = appsAndTools.toolsetsWithoutKeys.sorted().first {
+            let label = BuiltInToolsetInfo.info(missingKeyToolset, gateway: serverName)?.title ?? missingKeyToolset
+            items.append(AttentionItem(
+                id: "toolset-\(missingKeyToolset)",
+                kind: .capabilityIssue(route: .builtInTools),
+                title: label,
+                detail: String(localized: "Needs reconnection or an API key to work."),
+                badge: String(localized: "Set up"),
+                isDanger: false
+            ))
+        }
+
+        return Array(items.prefix(3))
+    }
+
+    // MARK: Overview Row Summaries (`AGENT-DESIGN.md` §2.3)
+
+    var identityValue: String { title }
+
+    var instructionsValue: String {
+        if let text = soulText?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+            return String(localized: "\(text.count.formatted()) chars")
+        }
+        if let role = bot?.role, !role.isEmpty {
+            return String(localized: "Custom")
+        }
+        if hasLoadedSoul { return String(localized: "Default") }
+        return isOnline ? "…" : String(localized: "Offline")
+    }
+
+    var voiceValue: String {
+        guard let voice else { return String(localized: "Unavailable") }
+        guard !voice.isLoading else { return isOnline ? "…" : String(localized: "Offline") }
+        return "\(voice.realtimeTitle) · \(voice.provider.title)"
+    }
+
+    var memoryValue: String {
+        if memory.settings?.isOff == true { return String(localized: "Off") }
+        if memory.list != nil { return memory.summary }
+        return isOnline ? "…" : String(localized: "Offline")
+    }
+
+    var connectedAppsValue: String {
+        guard appsAndTools.hasLoaded else { return isOnline ? "…" : String(localized: "Offline") }
+        var parts: [String] = []
+        if appsAndTools.appsAvailable {
+            parts.append(appsAndTools.apps.count == 1
+                         ? String(localized: "1 app")
+                         : String(localized: "\(appsAndTools.apps.count) apps"))
+        }
+        parts.append("\(appsAndTools.servers.count) MCP")
+        return parts.joined(separator: " · ")
+    }
+
+    var connectedAppsAttentionSubtitle: String? {
+        if let app = appsAndTools.apps.first(where: \.needsAttention) {
+            return String(localized: "\(app.name) needs reconnection")
+        }
+        if let server = appsAndTools.servers.first(where: { $0.enabled && $0.status == .failed }) {
+            return String(localized: "\(server.name) needs reconnection")
+        }
+        return nil
+    }
+
+    var skillsValue: String {
+        guard hasLoadedSkills else { return isOnline ? "…" : String(localized: "Offline") }
+        guard !skills.isEmpty else { return String(localized: "None") }
+        let enabledCount = skills.count { $0.enabled != false }
+        return String(localized: "\(enabledCount) of \(skills.count) on")
+    }
+
+    var builtInToolsValue: String {
+        guard appsAndTools.hasLoaded else { return isOnline ? "…" : String(localized: "Offline") }
+        let enabledCount = BuiltInToolsetInfo.main.count { name in
+            appsAndTools.toolsets.contains { $0.name == name && $0.enabled }
+        }
+        return String(localized: "\(enabledCount) on")
+    }
+
+    var builtInToolsAttentionSubtitle: String? {
+        guard let name = appsAndTools.toolsetsWithoutKeys.sorted().first else { return nil }
+        let label = BuiltInToolsetInfo.info(name, gateway: serverName)?.title ?? name
+        return String(localized: "\(label) needs a key")
+    }
+
+    var pluginsValue: String {
+        guard appsAndTools.hasLoaded else { return isOnline ? "…" : String(localized: "Offline") }
+        let count = appsAndTools.installedPlugins.count
+        return count == 0 ? String(localized: "None") : String(localized: "\(count) installed")
+    }
+
+    var websiteLoginsValue: String {
+        guard passwords.hasLoaded else { return isOnline ? "…" : String(localized: "Offline") }
+        return passwords.summary
+    }
+
+    var browserValue: String {
+        guard browser.hasLoaded else { return isOnline ? "…" : String(localized: "Offline") }
+        return browser.summary
+    }
+
+    var routinesValue: String {
+        if let routines {
+            if case .loading = routines.phase, routines.routines.isEmpty {
+                return isOnline ? "…" : String(localized: "Offline")
+            }
+            let list = routines.routines
+            let active = list.count { !$0.isPaused }
+            let failing = list.count { $0.hasFailed }
+            if list.isEmpty { return String(localized: "None") }
+            let base = active == 1 ? String(localized: "1 active") : String(localized: "\(active) active")
+            if failing > 0 {
+                return String(localized: "\(base) · \(failing) failing")
+            }
+            return base
+        }
+        let jobs = tasks.jobs
+        let active = jobs.count { !$0.isPaused }
+        return active == 0 ? String(localized: "None") : String(localized: "\(active) active")
+    }
+}
