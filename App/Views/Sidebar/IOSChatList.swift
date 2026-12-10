@@ -125,12 +125,7 @@ struct IOSChatList: View {
         let isFilterActive = !workspace.inboxScope.isFilterStandard
         let filterSummary = workspace.inboxScope.filterSummary
         return HStack(alignment: .center, spacing: 8) {
-            Text(selectedProfile)
-                .font(.system(size: 28, weight: .bold))
-                .foregroundStyle(Theme.primaryText)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-                .accessibilityAddTraits(.isHeader)
+            IOSAgentHeaderTitleButton(workspace: workspace)
             HStack(spacing: 6) {
                 Circle()
                     .fill(status.color)
