@@ -155,6 +155,7 @@ final class BotWorkspace: Identifiable {
                    storedSelectedProfile != profile {
                     storedSelectedProfile = profile
                     UserDefaults.standard.set(profile, forKey: Self.selectedProfileKey(id))
+                    skillsGeneration += 1
                 }
                 settled.refresh()
                 snoozed.refresh()
@@ -492,82 +493,148 @@ final class BotWorkspace: Identifiable {
         openPanel(.skills)
     }
 
-    /// The Skills page's list, kept while the app runs so Skills opens on it at once.
-    private(set) var skillCatalog = SkillCatalog()
-    private(set) var isLoadingSkills = false
-    /// Counts the turns that wrote a skill, so a Skills page on screen reads its list again.
+    /// Per-profile Skills caches, keyed by resolved profile name so switching the rail or opening
+    /// View Agent for another profile never leaks or overwrites another profile's skills.
+    private var skillCatalogsByProfile: [String: SkillCatalog] = [:]
+    /// Profiles with an in-flight Skills read, so concurrent loads for different profiles do not
+    /// block each other.
+    private var loadingSkillsProfiles: Set<String> = []
+    /// Counts turns that wrote a skill or rail profile switches, so an open Skills page reads the
+    /// active profile's list when needed.
     private(set) var skillsGeneration = 0
 
-    /// Reads the skills when this gateway's list hasn't been read yet (or the last read failed),
-    /// or always with `force` (pull to refresh).
+    /// The Skills list for the currently selected profile (`selectedProfile`), kept while the app
+    /// runs so Skills opens on it at once.
+    var skillCatalog: SkillCatalog {
+        skillCatalog(for: selectedProfile)
+    }
+
+    /// Whether Skills is currently loading for `selectedProfile`.
+    var isLoadingSkills: Bool {
+        isLoadingSkills(for: selectedProfile)
+    }
+
+    /// Returns the cached Skills list for `profile` (defaulting to `selectedProfile`).
+    func skillCatalog(for profile: String?) -> SkillCatalog {
+        skillCatalogsByProfile[resolvedSkillsProfile(profile)] ?? SkillCatalog()
+    }
+
+    /// Whether Skills is currently loading for `profile` (defaulting to `selectedProfile`).
+    func isLoadingSkills(for profile: String?) -> Bool {
+        loadingSkillsProfiles.contains(resolvedSkillsProfile(profile))
+    }
+
     /// Cache key address for `skillCatalog` (prefers backend URL, falls back to legacy URL).
     var skillsAddress: URL {
         bot.primaryURL ?? URL(string: "hermes://\(bot.id.uuidString)")!
     }
 
-    func loadSkills(force: Bool = false) async {
+    /// Reads the skills for `profile` (defaulting to `selectedProfile`, never hardcoded to
+    /// `backendProfile`) when that profile's cache hasn't been read yet, failed, or went stale,
+    /// or always with `force` (pull to refresh).
+    func loadSkills(for profile: String? = nil, force: Bool = false) async {
+        let targetProfile = resolvedSkillsProfile(profile)
         let address = skillsAddress
         let isOnline = connection.isOnline || hasBackendSession
-        guard !isLoadingSkills,
-              force || skillCatalog.needsLoad(from: address, isOnline: isOnline) else { return }
+        let current = skillCatalogsByProfile[targetProfile] ?? SkillCatalog()
+        guard !loadingSkillsProfiles.contains(targetProfile),
+              force || current.needsLoad(from: address, isOnline: isOnline) else { return }
         switch route(.skills) {
         case .backend:
             guard let backend = roster?.backendClient else { return }
-            isLoadingSkills = true
-            defer { isLoadingSkills = false }
+            loadingSkillsProfiles.insert(targetProfile)
+            defer { loadingSkillsProfiles.remove(targetProfile) }
             do {
-                let skills = try await backend.skills(profile: backendProfile)
+                let skills = try await backend.skills(profile: targetProfile)
                 recordBackendSuccess(for: .skills)
-                skillCatalog.received(skills, from: address)
+                var catalog = skillCatalogsByProfile[targetProfile] ?? SkillCatalog()
+                catalog.received(skills, from: address)
+                skillCatalogsByProfile[targetProfile] = catalog
             } catch {
                 guard !Task.isCancelled else { return }
+                var catalog = skillCatalogsByProfile[targetProfile] ?? SkillCatalog()
                 switch recordBackendFailure(error, for: .skills) {
                 case .legacy where hasLegacyAPIKey:
                     if let client {
-                        await loadSkillsFromLegacy(client, address: address)
+                        await loadSkillsFromLegacy(client, address: address, profile: targetProfile)
+                        return
                     } else {
-                        skillCatalog.failed(error as? HermesError ?? .invalidResponse(error.localizedDescription), from: address)
+                        catalog.failed(error as? HermesError ?? .invalidResponse(error.localizedDescription), from: address)
                     }
                 case .missing:
                     let failure = BackendCapabilities.Failure.backendUpgradeRequired(
                         domain: .skills,
                         detail: missingDetail(for: .skills)
                     )
-                    skillCatalog.failed(.invalidResponse(failure.localizedDescription), from: address)
+                    catalog.failed(.invalidResponse(failure.localizedDescription), from: address)
                 case .needsSignIn:
                     let failure = BackendCapabilities.Failure.needsSignIn(domain: .skills)
-                    skillCatalog.failed(.invalidResponse(failure.localizedDescription), from: address)
+                    catalog.failed(.invalidResponse(failure.localizedDescription), from: address)
                 case .backend, .legacy:
-                    skillCatalog.failed(error as? HermesError ?? .invalidResponse(error.localizedDescription), from: address)
+                    catalog.failed(error as? HermesError ?? .invalidResponse(error.localizedDescription), from: address)
                 }
+                skillCatalogsByProfile[targetProfile] = catalog
             }
         case .legacy:
             guard let client else { return }
-            isLoadingSkills = true
-            defer { isLoadingSkills = false }
-            await loadSkillsFromLegacy(client, address: address)
+            loadingSkillsProfiles.insert(targetProfile)
+            defer { loadingSkillsProfiles.remove(targetProfile) }
+            await loadSkillsFromLegacy(client, address: address, profile: targetProfile)
         case .missing:
+            var catalog = skillCatalogsByProfile[targetProfile] ?? SkillCatalog()
             let failure = BackendCapabilities.Failure.backendUpgradeRequired(
                 domain: .skills,
                 detail: missingDetail(for: .skills)
             )
-            skillCatalog.failed(.invalidResponse(failure.localizedDescription), from: address)
+            catalog.failed(.invalidResponse(failure.localizedDescription), from: address)
+            skillCatalogsByProfile[targetProfile] = catalog
         case .needsSignIn:
             if roster != nil {
+                var catalog = skillCatalogsByProfile[targetProfile] ?? SkillCatalog()
                 let failure = BackendCapabilities.Failure.needsSignIn(domain: .skills)
-                skillCatalog.failed(.invalidResponse(failure.localizedDescription), from: address)
+                catalog.failed(.invalidResponse(failure.localizedDescription), from: address)
+                skillCatalogsByProfile[targetProfile] = catalog
             }
         }
     }
 
-    private func loadSkillsFromLegacy(_ client: HermesClient, address: URL) async {
+    /// Enables or disables `name` in `profile` (defaulting to `selectedProfile`, never
+    /// `backendProfile`), updating that profile's cached catalog on success.
+    func setSkillEnabled(_ enabled: Bool, name: String, for profile: String? = nil) async throws {
+        guard route(.skills) == .backend, let backend = roster?.backendClient else {
+            throw BackendCapabilities.Failure.needsSignIn(domain: .skills)
+        }
+        let targetProfile = resolvedSkillsProfile(profile)
+        try await backend.setSkillEnabled(enabled, name: name, profile: targetProfile)
+        recordBackendSuccess(for: .skills)
+        if var catalog = skillCatalogsByProfile[targetProfile] {
+            var updated = catalog.skills
+            if let index = updated.firstIndex(where: { $0.name == name }) {
+                updated[index].enabled = enabled
+                catalog.received(updated, from: skillsAddress)
+            } else {
+                catalog.markStale()
+            }
+            skillCatalogsByProfile[targetProfile] = catalog
+        }
+        skillsGeneration += 1
+    }
+
+    private func loadSkillsFromLegacy(_ client: HermesClient, address: URL, profile: String) async {
+        var catalog = skillCatalogsByProfile[profile] ?? SkillCatalog()
         do {
-            skillCatalog.received(try await client.skills(), from: address)
+            catalog.received(try await client.skills(), from: address)
+            skillCatalogsByProfile[profile] = catalog
         } catch {
             // Skills closed before the answer: the next open asks again.
             guard !Task.isCancelled else { return }
-            skillCatalog.failed(error as? HermesError ?? .invalidResponse(error.localizedDescription), from: address)
+            catalog.failed(error as? HermesError ?? .invalidResponse(error.localizedDescription), from: address)
+            skillCatalogsByProfile[profile] = catalog
         }
+    }
+
+    private func resolvedSkillsProfile(_ profile: String?) -> String {
+        Self.normalizedProfileName(profile) ?? selectedProfile
     }
 
     /// The line under What Hermes Learned on Skills ("2 new skills this week · tidied today"),
@@ -590,8 +657,14 @@ final class BotWorkspace: Identifiable {
     /// A turn wrote a skill: the list and the line are read again the next time Skills opens,
     /// or now when it shows. The Mac has no pull to refresh, so this is how a new skill shows
     /// there without a relaunch.
-    func skillsChanged() {
-        skillCatalog.markStale()
+    func skillsChanged(for profile: String? = nil) {
+        if let target = Self.normalizedProfileName(profile) {
+            skillCatalogsByProfile[target]?.markStale()
+        } else {
+            for key in skillCatalogsByProfile.keys {
+                skillCatalogsByProfile[key]?.markStale()
+            }
+        }
         hasLearnedSkillsSubtitle = false
         skillsGeneration += 1
     }
@@ -797,6 +870,8 @@ final class BotWorkspace: Identifiable {
             profileModelOptions = [:]
             profileModelLoads.values.forEach { $0.cancel() }
             profileModelLoads = [:]
+            skillCatalogsByProfile = [:]
+            loadingSkillsProfiles = []
             connection = .idle
             reconcileSelectedProfile()
         }
@@ -860,6 +935,14 @@ final class BotWorkspace: Identifiable {
 
     var hasBackendSession: Bool { roster?.isConnected == true }
     var hasLegacyAPIKey: Bool { client != nil }
+
+    /// The connection record's default profile (`bot.profileName`), if explicitly configured.
+    ///
+    /// Represents only which profile this connection defaults to on the server (used for
+    /// `homeProfileName` fallback and home-profile session routing when a session has no
+    /// `keyProfile`). Never use `backendProfile` as the data source for profile-scoped assets
+    /// (Skills, Tasks, Memory, View Agent); pass the caller's target profile, `selectedProfile`,
+    /// or `lockedAgentProfile()` instead.
     var backendProfile: String? { bot.profileName }
 
     /// Atomic route for a feature domain, delegating to `BackendCapabilities.decide`.
@@ -1114,12 +1197,44 @@ final class BotWorkspace: Identifiable {
     /// The single selected profile for the rail and chat list. Never empty; falls back to the
     /// gateway's home profile — or the first profile still showing — when unset, no longer
     /// available, or hidden on this device.
+    ///
+    /// Strictly distinct from `backendProfile` (the connection record's default profile):
+    /// - Existing session reads/writes/deletes must use the session's own profile, never `selectedProfile`.
+    /// - New chat drafts, Skills, and Tasks may read `selectedProfile`.
+    /// - View Agent must lock its target profile on open via `lockedAgentProfile()` (or
+    ///   `lockedAgentProfile(for:)`) so rail switches do not drift an open View Agent sheet.
     var selectedProfile: String {
-        let available = visibleProfiles
-        if let stored = storedSelectedProfile, !stored.isEmpty, available.contains(stored) {
-            return stored
+        get {
+            let available = visibleProfiles
+            if let stored = storedSelectedProfile, !stored.isEmpty, available.contains(stored) {
+                return stored
+            }
+            return available.contains(homeProfileName) ? homeProfileName : (available.first ?? homeProfileName)
         }
-        return available.contains(homeProfileName) ? homeProfileName : (available.first ?? homeProfileName)
+        set {
+            selectProfile(newValue)
+        }
+    }
+
+    /// Captures the target profile for View Agent at the moment it opens.
+    /// The returned value is an immutable snapshot of `selectedProfile`: subsequent rail switches
+    /// update `selectedProfile` without changing what View Agent locked onto, preventing a panel
+    /// showing profile A from saving into profile B.
+    func lockedAgentProfile() -> String? {
+        Self.normalizedProfileName(selectedProfile)
+    }
+
+    /// Captures an explicit target profile for View Agent (for example when opened from a rail or
+    /// strip context menu for a profile other than `selectedProfile`), falling back to
+    /// `selectedProfile` when `profile` is nil or blank.
+    func lockedAgentProfile(for profile: String?) -> String? {
+        Self.normalizedProfileName(profile) ?? lockedAgentProfile()
+    }
+
+    private static func normalizedProfileName(_ profile: String?) -> String? {
+        guard let trimmed = profile?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else { return nil }
+        return trimmed
     }
 
     /// The profiles the rail shows: `orderedProfiles` without the ones hidden on this device. The
@@ -1174,6 +1289,7 @@ final class BotWorkspace: Identifiable {
             rememberScreen(under: showing)
         }
         let changed = storedSelectedProfile != target || inboxScope.profile != target
+        let profileSwitched = storedSelectedProfile != target
         storedSelectedProfile = target
         UserDefaults.standard.set(target, forKey: Self.selectedProfileKey(id))
         if inboxScope.profile != target {
@@ -1181,6 +1297,9 @@ final class BotWorkspace: Identifiable {
         } else if changed {
             settled.refresh()
             snoozed.refresh()
+        }
+        if profileSwitched {
+            skillsGeneration += 1
         }
         if isForeign(target) {
             Task { await loadModelOptions(for: target) }
@@ -1682,11 +1801,12 @@ final class BotWorkspace: Identifiable {
         forgetWaiting(chat)
         if selection == .session(chat.rowKey) { closeSelection() }
         if let sessionID = chat.sessionID {
+            let targetProfile = chat.profile ?? self.backendProfile
             _ = try? await performSessionRoute(
-                backend: { try await $0.deleteSession(storedSessionID: sessionID, profile: self.backendProfile) },
+                backend: { try await $0.deleteSession(storedSessionID: sessionID, profile: targetProfile) },
                 legacy: { try await $0.deleteSession(id: sessionID) }
             )
-            allSessions.removeAll { $0.stableID == sessionID }
+            allSessions.removeAll { $0.stableID == sessionID || $0.stableID == chat.rowKey }
         }
     }
 
