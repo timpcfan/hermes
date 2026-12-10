@@ -170,6 +170,142 @@ struct FaceGalleryTests {
         #expect(CGImageDestinationFinalize(destination))
     }
 
+    /// Renders the full 6 styles × 18 shapes matrix into `$TMPDIR/face-style-gallery.png` (80 pt cells, 2×).
+    @MainActor
+    @Test func renderSixByEighteenStyleGallery() throws {
+        let styles = FaceStyle.allCases
+        let shapes = FaceShape.allCases
+        #expect(styles.count == 6 && shapes.count == 18)
+
+        let cellSize: CGFloat = 80
+        let labelWidth: CGFloat = 112
+
+        let matrix = VStack(alignment: .leading, spacing: 10) {
+            // Column headers (18 shapes).
+            HStack(spacing: 8) {
+                Color.clear.frame(width: labelWidth, height: 18)
+                ForEach(shapes, id: \.self) { shape in
+                    Text(shape.rawValue)
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Color(white: 0.85))
+                        .frame(width: cellSize)
+                }
+            }
+            ForEach(styles, id: \.self) { style in
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(style.label)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(Color(white: 0.95))
+                        Text(style.rawValue)
+                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                            .foregroundStyle(Color(white: 0.6))
+                    }
+                    .frame(width: labelWidth, alignment: .leading)
+
+                    ForEach(shapes, id: \.self) { shape in
+                        let color = Self.palette[shape] ?? .defaultViolet
+                        let look = FaceLook(shape: shape, color: color, style: style)
+                        Canvas { ctx, sz in
+                            let frame = FaceFrame(mood: .idle, pose: Self.galleryPose(for: .idle))
+                            FacePainter.draw(look, frame: frame, in: &ctx, size: sz)
+                        }
+                        .frame(width: cellSize, height: FacePainter.height(forWidth: cellSize))
+                        .background(Color(red: 0.08, green: 0.09, blue: 0.12))
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                }
+                .padding(8)
+                .background(Color(red: 0.12, green: 0.14, blue: 0.18))
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+        }
+        .padding(16)
+        .background(Color(red: 0.06, green: 0.07, blue: 0.09))
+
+        let renderer = ImageRenderer(content: matrix)
+        renderer.scale = 2
+        let cgImage = try #require(renderer.cgImage, "ImageRenderer failed to produce style gallery CGImage")
+        #expect(cgImage.width >= Int((labelWidth + cellSize * 18) * 2))
+        #expect(cgImage.height >= Int(cellSize * 6 * 2))
+
+        let tmpDir = ProcessInfo.processInfo.environment["TMPDIR"] ?? NSTemporaryDirectory()
+        let outputURL = URL(fileURLWithPath: tmpDir, isDirectory: true).appendingPathComponent("face-style-gallery.png")
+        let destination = try #require(
+            CGImageDestinationCreateWithURL(outputURL as CFURL, UTType.png.identifier as CFString, 1, nil),
+            "Failed to create PNG destination at \(outputURL.path)"
+        )
+        CGImageDestinationAddImage(destination, cgImage, nil)
+        #expect(CGImageDestinationFinalize(destination))
+        #expect(FileManager.default.fileExists(atPath: outputURL.path))
+    }
+
+    /// Renders the 6 styles × 18 shapes matrix at **real 40 pt size** (4× for crisp pixel inspection)
+    /// into `$TMPDIR/face-style-gallery-40.png`.
+    @MainActor
+    @Test func renderSixByEighteenFortyPointStyleGallery() throws {
+        let styles = FaceStyle.allCases
+        let shapes = FaceShape.allCases
+        let side: CGFloat = 40
+        let labelWidth: CGFloat = 68
+
+        let matrix = VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Color.clear.frame(width: labelWidth, height: 12)
+                ForEach(shapes, id: \.self) { shape in
+                    Text(shape.rawValue)
+                        .font(.system(size: 6.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Color(white: 0.8))
+                        .frame(width: side)
+                }
+            }
+            ForEach(styles, id: \.self) { style in
+                HStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(style.label)
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(Color(white: 0.94))
+                        Text(style.rawValue)
+                            .font(.system(size: 6.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(Color(white: 0.6))
+                    }
+                    .frame(width: labelWidth, alignment: .leading)
+
+                    ForEach(shapes, id: \.self) { shape in
+                        let color = Self.palette[shape] ?? .defaultViolet
+                        let look = FaceLook(shape: shape, color: color, style: style)
+                        Canvas { ctx, sz in
+                            let frame = FaceFrame(mood: .idle, pose: Self.galleryPose(for: .idle))
+                            FacePainter.draw(look, frame: frame, in: &ctx, size: sz)
+                        }
+                        .frame(width: side, height: FacePainter.height(forWidth: side))
+                        .background(Color(red: 0.08, green: 0.09, blue: 0.12))
+                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    }
+                }
+                .padding(5)
+                .background(Color(red: 0.12, green: 0.14, blue: 0.18))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+        }
+        .padding(10)
+        .background(Color(red: 0.06, green: 0.07, blue: 0.09))
+
+        let renderer = ImageRenderer(content: matrix)
+        renderer.scale = 4
+        let cgImage = try #require(renderer.cgImage, "ImageRenderer failed to produce 40pt style gallery CGImage")
+
+        let tmpDir = ProcessInfo.processInfo.environment["TMPDIR"] ?? NSTemporaryDirectory()
+        let outputURL = URL(fileURLWithPath: tmpDir, isDirectory: true).appendingPathComponent("face-style-gallery-40.png")
+        let destination = try #require(
+            CGImageDestinationCreateWithURL(outputURL as CFURL, UTType.png.identifier as CFString, 1, nil),
+            "Failed to create PNG destination at \(outputURL.path)"
+        )
+        CGImageDestinationAddImage(destination, cgImage, nil)
+        #expect(CGImageDestinationFinalize(destination))
+        #expect(FileManager.default.fileExists(atPath: outputURL.path))
+    }
+
     /// Deterministic non-blinking pose that highlights each mood's signature expression.
     private static func galleryPose(for mood: FaceMood) -> FacePose {
         switch mood {

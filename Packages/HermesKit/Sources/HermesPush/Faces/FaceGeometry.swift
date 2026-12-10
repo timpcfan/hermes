@@ -382,6 +382,9 @@ public struct FaceBody: @unchecked Sendable {
     }
 
     public let shape: FaceShape
+    public let style: FaceStyle
+    /// 52-point outline (`FaceGeometry.hermesSteps`) after applying `style`.
+    public let ring: [CGPoint]
     /// `pointCount` points evenly spaced along the outline, the same way round for every shape and
     /// starting at the top: drawn as is, and morphed point to point.
     public let points: [CGPoint]
@@ -393,6 +396,8 @@ public struct FaceBody: @unchecked Sendable {
     public let gaze: GazeRange
     /// Optional shape-specific exterior/interior details (gem, leaf, chip, gear).
     public let details: Details?
+    /// Style-level transformation result and optional decorations (`soft`, `celestial`, `technical`).
+    public let styleResult: FaceStyleResult
 
     public struct GazeRange: Sendable, Equatable {
         public var left: Double
@@ -414,11 +419,26 @@ public struct FaceBody: @unchecked Sendable {
     static let targetArea = 680.0
     static let maxExtent = 33.0
 
-    public static func of(_ shape: FaceShape) -> FaceBody {
-        cache[shape] ?? make(shape)
+    private struct CacheKey: Hashable, Sendable {
+        let shape: FaceShape
+        let style: FaceStyle
     }
 
-    private static let cache: [FaceShape: FaceBody] = Dictionary(uniqueKeysWithValues: FaceShape.allCases.map { ($0, make($0)) })
+    public static func of(_ shape: FaceShape, style: FaceStyle = .classic) -> FaceBody {
+        cache[CacheKey(shape: shape, style: style)] ?? make(shape, style: style)
+    }
+
+    private static let cache: [CacheKey: FaceBody] = {
+        var map: [CacheKey: FaceBody] = [:]
+        map.reserveCapacity(FaceShape.allCases.count * FaceStyle.allCases.count)
+        for shape in FaceShape.allCases {
+            let base = makeBase(shape)
+            for style in FaceStyle.allCases {
+                map[CacheKey(shape: shape, style: style)] = make(shape, style: style, base: base)
+            }
+        }
+        return map
+    }()
 
     /// The eye line, as a share of the body's height from its top: lower where the top narrows or
     /// carries a cutout.
@@ -433,21 +453,69 @@ public struct FaceBody: @unchecked Sendable {
         }
     }
 
-    static func make(_ shape: FaceShape) -> FaceBody {
+    private struct FittedBase {
+        let fitted: [CGPoint]
+        let ring52: [CGPoint]
+        let bounds52: CGRect
+        let center: CGPoint
+        let scale: Double
+        let details: Details?
+    }
+
+    private static func makeBase(_ shape: FaceShape) -> FittedBase {
         let raw = FaceGeometry.resample(FaceGeometry.ring(shape, steps: 480), count: 480)
         let rawBounds = boundingBox(raw)
         var scale = (targetArea / max(1, area(raw))).squareRoot()
         scale = min(scale, maxExtent / max(rawBounds.width, rawBounds.height))
         let center = CGPoint(x: rawBounds.midX, y: rawBounds.midY)
         let fitted = raw.map { CGPoint(x: 20 + ($0.x - center.x) * scale, y: 20 + ($0.y - center.y) * scale) }
-        let points = FaceGeometry.resample(fitted, count: pointCount)
-        let path = CGMutablePath()
-        path.addLines(between: points)
-        path.closeSubpath()
-        let bounds = boundingBox(points)
-        let eyes = CGPoint(x: 20, y: bounds.minY + bounds.height * eyeLine(shape))
+        let ring52 = FaceGeometry.resample(fitted, count: FaceGeometry.hermesSteps)
+        let bounds52 = boundingBox(ring52)
         let details = makeDetails(shape, center: center, scale: scale)
-        return FaceBody(shape: shape, points: points, path: path, bounds: bounds, eyes: eyes, gaze: gazeRange(path: path, eyes: eyes), details: details)
+        return FittedBase(fitted: fitted, ring52: ring52, bounds52: bounds52, center: center, scale: scale, details: details)
+    }
+
+    static func make(_ shape: FaceShape, style: FaceStyle = .classic) -> FaceBody {
+        make(shape, style: style, base: makeBase(shape))
+    }
+
+    private static func make(_ shape: FaceShape, style: FaceStyle, base: FittedBase) -> FaceBody {
+        let styleResult = FaceStyleTransform.apply(style, to: base.ring52, bounds: base.bounds52, shape: shape)
+        let points: [CGPoint]
+        let pathPoints: [CGPoint]
+        switch style {
+        case .classic, .celestial, .technical:
+            points = FaceGeometry.resample(base.fitted, count: pointCount)
+            pathPoints = points
+        case .sharp:
+            if let verts = styleResult.polygonVertices, !verts.isEmpty {
+                points = FaceStyleTransform.subdividePolygon(verts, totalPoints: pointCount)
+                pathPoints = verts
+            } else {
+                points = FaceGeometry.resample(styleResult.ring, count: pointCount)
+                pathPoints = styleResult.ring
+            }
+        case .soft, .organic:
+            points = FaceGeometry.resample(styleResult.ring, count: pointCount)
+            pathPoints = styleResult.ring
+        }
+        let path = CGMutablePath()
+        path.addLines(between: pathPoints)
+        path.closeSubpath()
+        let bounds = boundingBox(pathPoints)
+        let eyes = CGPoint(x: 20, y: bounds.minY + bounds.height * eyeLine(shape))
+        return FaceBody(
+            shape: shape,
+            style: style,
+            ring: styleResult.ring,
+            points: points,
+            path: path,
+            bounds: bounds,
+            eyes: eyes,
+            gaze: gazeRange(path: path, eyes: eyes),
+            details: base.details,
+            styleResult: styleResult
+        )
     }
 
     private static func makeDetails(_ shape: FaceShape, center: CGPoint, scale: Double) -> Details? {

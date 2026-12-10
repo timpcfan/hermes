@@ -22,7 +22,8 @@ Code:
 
 | Where | What |
 |---|---|
-| `Packages/HermesKit/Sources/HermesPush/Faces/FaceStyle.swift` | `FaceShape`, `FaceColor`, `FaceInk`, `FaceLook`: shapes, colours, eye inks, Hermes's appearance rules |
+| `Packages/HermesKit/Sources/HermesPush/Faces/FaceStyle.swift` | `FaceShape`, `FaceStyle`, `FaceColor`, `FaceInk`, `FaceLook`: shapes, styles, colours, eye inks, Hermes's appearance rules |
+| `…/Faces/FaceStyleTransform.swift` | `FaceStyleTransform`, `FaceStyleResult`, `FaceStyleDecorations`: 6 style contour transforms and decorations |
 | `…/Faces/FaceGeometry.swift` | `FaceGeometry` (Hermes's outlines) and `FaceBody` (the fitted outline, eye line and gaze range) |
 | `…/Faces/FaceMotion.swift` | `FaceMood`, `FacePose`, `FaceNoise`, `FaceTarget`, `FaceTransition` |
 | `…/Faces/FacePainter.swift` | `FaceFrame`, `FacePainter` (draws a frame into a `GraphicsContext`), `StillFace` |
@@ -30,8 +31,9 @@ Code:
 
 The face code lives in `HermesPush` so the widget extension (Live Activity) and the notification
 avatar renderer draw the same faces as the app. The public API of the view is
-`BotFace(appearance:size:mood:…)`; `BotAppearance(profile:shape:color:image:customized:)` builds
-the appearance from a Bot's `ui_meta["hermes-bots"]`.
+`BotFace(appearance:size:mood:…)`; `BotAppearance(profile:shape:color:style:image:customized:)`
+builds the appearance from a Bot's `ui_meta["hermes-bots"]` (`faceStyle` defaults to `classic`
+when missing or unrecognised, keeping `shape` untouched for Desktop compatibility).
 
 ## 1. Geometry (40 × 40 box)
 

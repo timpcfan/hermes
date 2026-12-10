@@ -61,12 +61,16 @@ final class FaceLayerView: FacePlatformView {
 
     private let breathe = CALayer()
     private let lean = CALayer()
+    private let outerHalo = CAShapeLayer()
+    private let outerStars = CAShapeLayer()
     private let outerShape = CAShapeLayer()
     private let bodyShape = CAShapeLayer()
     private let detailClip = CALayer()
     private let detailMask = CAShapeLayer()
     private let detailStroke = CAShapeLayer()
     private let detailFill = CAShapeLayer()
+    private let styleInnerStroke = CAShapeLayer()
+    private let styleInnerFill = CAShapeLayer()
     private let eyes = CALayer()
     private let eyeLayers = (0..<2).map { _ in (open: CAShapeLayer(), sparkle: CAShapeLayer(), shut: CAShapeLayer()) }
     private var shown: Shown?
@@ -84,11 +88,15 @@ final class FaceLayerView: FacePlatformView {
         let root = rootLayer
         root.addSublayer(breathe)
         breathe.addSublayer(lean)
+        lean.addSublayer(outerHalo)
+        lean.addSublayer(outerStars)
         lean.addSublayer(outerShape)
         lean.addSublayer(bodyShape)
         detailClip.mask = detailMask
         detailClip.addSublayer(detailStroke)
         detailClip.addSublayer(detailFill)
+        detailClip.addSublayer(styleInnerStroke)
+        detailClip.addSublayer(styleInnerFill)
         lean.addSublayer(detailClip)
         lean.addSublayer(eyes)
         for eye in eyeLayers {
@@ -159,7 +167,7 @@ final class FaceLayerView: FacePlatformView {
     private func build(_ shown: Shown) {
         let s = shown.size / 40
         let box = CGRect(x: 0, y: 0, width: shown.size, height: FacePainter.height(forWidth: shown.size))
-        let body = FaceBody.of(shown.look.shape)
+        let body = FaceBody.of(shown.look.shape, style: shown.look.style)
         let pivot = CGPoint(x: 20 * s, y: body.bounds.maxY * s)
         let anchor = CGPoint(x: pivot.x / box.width, y: pivot.y / box.height)
         for layer in [breathe, lean] {
@@ -170,6 +178,36 @@ final class FaceLayerView: FacePlatformView {
         var scaled = CGAffineTransform(scaleX: s, y: s)
         let scaledBodyPath = body.path.copy(using: &scaled)
         let bodyFaceColor = shown.loop.tint > 0 ? shown.look.color.dimmed(by: shown.loop.tint) : shown.look.color
+        let styleDecorations = body.styleResult.decorations
+
+        outerHalo.frame = box
+        if let halo = styleDecorations.outerHalo {
+            outerHalo.isHidden = false
+            outerHalo.path = scaledBodyPath
+            outerHalo.fillColor = nil
+            outerHalo.strokeColor = Self.cgColor(bodyFaceColor, alpha: halo.opacity)
+            outerHalo.lineWidth = halo.radiusOffset * 2 * s
+            outerHalo.lineCap = .round
+            outerHalo.lineJoin = .round
+        } else {
+            outerHalo.isHidden = true
+            outerHalo.path = nil
+        }
+
+        outerStars.frame = box
+        if !styleDecorations.stars.isEmpty {
+            let starsPath = CGMutablePath()
+            for star in styleDecorations.stars {
+                let r = star.radius * s
+                starsPath.addEllipse(in: CGRect(x: star.center.x * s - r, y: star.center.y * s - r, width: r * 2, height: r * 2))
+            }
+            outerStars.isHidden = false
+            outerStars.path = starsPath
+            outerStars.fillColor = Self.cgColor(bodyFaceColor.adjustingLightness(by: 0.14), alpha: 0.85)
+        } else {
+            outerStars.isHidden = true
+            outerStars.path = nil
+        }
 
         outerShape.frame = box
         if let outer = body.details?.outerFill {
@@ -192,6 +230,8 @@ final class FaceLayerView: FacePlatformView {
         detailMask.path = scaledBodyPath
         detailStroke.frame = box
         detailFill.frame = box
+        styleInnerStroke.frame = box
+        styleInnerFill.frame = box
         if let stroke = body.details?.innerStroke {
             let ink = shown.look.color.isDark ? stroke.darkInk : stroke.lightInk
             detailStroke.isHidden = false
@@ -213,7 +253,33 @@ final class FaceLayerView: FacePlatformView {
             detailFill.isHidden = true
             detailFill.path = nil
         }
+        if let innerStroke = styleDecorations.innerStroke {
+            styleInnerStroke.isHidden = false
+            styleInnerStroke.path = scaledBodyPath
+            styleInnerStroke.fillColor = nil
+            styleInnerStroke.strokeColor = Self.cgColor(bodyFaceColor.adjustingLightness(by: innerStroke.lightnessDelta))
+            styleInnerStroke.lineWidth = innerStroke.lineWidth * 2 * s
+            styleInnerStroke.lineCap = .round
+            styleInnerStroke.lineJoin = .round
+        } else {
+            styleInnerStroke.isHidden = true
+            styleInnerStroke.path = nil
+        }
+        if !styleDecorations.rivets.isEmpty {
+            let rivetsPath = CGMutablePath()
+            for rivet in styleDecorations.rivets {
+                let r = rivet.radius * s
+                rivetsPath.addEllipse(in: CGRect(x: rivet.center.x * s - r, y: rivet.center.y * s - r, width: r * 2, height: r * 2))
+            }
+            styleInnerFill.isHidden = false
+            styleInnerFill.path = rivetsPath
+            styleInnerFill.fillColor = Self.cgColor(bodyFaceColor.adjustingLightness(by: styleDecorations.rivetLightnessDelta))
+        } else {
+            styleInnerFill.isHidden = true
+            styleInnerFill.path = nil
+        }
         detailClip.isHidden = body.details?.innerStroke == nil && body.details?.innerFill == nil
+            && styleDecorations.innerStroke == nil && styleDecorations.rivets.isEmpty
 
         // The eyes' midpoint is animated; each eye sits ±spread from it.
         eyes.bounds = .zero
@@ -238,7 +304,8 @@ final class FaceLayerView: FacePlatformView {
             eye.shut.lineCap = .round
         }
 
-        for shape in [outerShape, bodyShape, detailMask, detailStroke, detailFill] + eyeLayers.flatMap({ [$0.open, $0.sparkle, $0.shut] }) {
+        for shape in [outerHalo, outerStars, outerShape, bodyShape, detailMask, detailStroke, detailFill, styleInnerStroke, styleInnerFill]
+            + eyeLayers.flatMap({ [$0.open, $0.sparkle, $0.shut] }) {
             shape.contentsScale = shown.scale
         }
     }
@@ -297,8 +364,8 @@ final class FaceLayerView: FacePlatformView {
         }
     }
 
-    private static func cgColor(_ color: FaceColor) -> CGColor {
-        CGColor(srgbRed: color.red, green: color.green, blue: color.blue, alpha: 1)
+    private static func cgColor(_ color: FaceColor, alpha: Double = 1) -> CGColor {
+        CGColor(srgbRed: color.red, green: color.green, blue: color.blue, alpha: alpha)
     }
 
     private static func cgColor(_ ink: FaceInk) -> CGColor {
@@ -396,16 +463,18 @@ final class FaceLoops {
         let lookX: Double?
         let lookY: Double?
         let shape: FaceShape
+        let style: FaceStyle
         /// Faces under 24 pt draw no catchlight.
         let catchlights: Bool
         let stilled: Bool
 
-        init(target: FaceTarget, shape: FaceShape, size: CGFloat, stilled: Bool) {
+        init(target: FaceTarget, shape: FaceShape, style: FaceStyle, size: CGFloat, stilled: Bool) {
             mood = target.mood
             seed = target.seed
             lookX = target.look.map { Double($0.dx) }
             lookY = target.look.map { Double($0.dy) }
             self.shape = shape
+            self.style = style
             catchlights = size >= 24
             self.stilled = stilled
         }
@@ -433,6 +502,6 @@ final class FaceLoops {
 
     @concurrent
     private nonisolated static func make(_ target: FaceTarget, key: Key) async -> FaceLoop {
-        FaceLoop.make(target, shape: key.shape, pointSize: key.catchlights ? 40 : 20, stilled: key.stilled)
+        FaceLoop.make(target, shape: key.shape, style: key.style, pointSize: key.catchlights ? 40 : 20, stilled: key.stilled)
     }
 }

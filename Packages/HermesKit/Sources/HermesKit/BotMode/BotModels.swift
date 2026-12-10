@@ -1,4 +1,5 @@
 import Foundation
+import HermesPush
 
 /// The exact title that makes a session a Bot's canonical, forever "Bot Chat".
 public let botChatTitle = "Bot Chat"
@@ -51,6 +52,7 @@ public struct BotMeta: Hashable, Sendable {
     public var title: String? { nonEmpty(raw["title"]?.stringValue) }
     public var description: String? { nonEmpty(raw["description"]?.stringValue) }
     public var shape: String? { nonEmpty(raw["shape"]?.stringValue) }
+    public var faceStyle: String? { nonEmpty(raw["faceStyle"]?.stringValue) }
     public var color: String? { nonEmpty(raw["color"]?.stringValue) }
     public var isCustom: Bool { raw["custom"]?.boolValue ?? false }
     public var isHidden: Bool { raw["hidden"]?.boolValue ?? false }
@@ -210,6 +212,20 @@ public struct BotProfile: Identifiable, Hashable, Sendable {
             return quiet ? "⏰ \(name)" : "⏰ \(name): \(BotMentions.stripMarkdown(delivery.body))"
         }
         return BotMentions.stripMarkdown(raw)
+    }
+}
+
+extension FaceLook {
+    /// Builds a Bot's `FaceLook` directly from its `BotProfile` (parsing `ui_meta['hermes-bots']`
+    /// including `shape`, `color` and `faceStyle`).
+    public init(profile: BotProfile) {
+        self.init(
+            profile: profile.name,
+            shape: profile.meta.shape,
+            color: profile.meta.color,
+            style: profile.meta.faceStyle,
+            customized: profile.meta.isCustom
+        )
     }
 }
 

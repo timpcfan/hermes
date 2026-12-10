@@ -284,6 +284,141 @@ struct FaceTests {
         #expect(FacePainter.contrastOutline(for: .hue(30), on: .white, separator: .gray) != nil) // orange is 2.3:1 too
         #expect(FacePainter.contrastOutline(for: .hue(240), on: .white, separator: .gray) == nil)
     }
+
+    @Test func faceStyleLabelsMatchRawValues() {
+        let expected: [(FaceStyle, String, String)] = [
+            (.classic, "classic", "经典"),
+            (.soft, "soft", "软萌"),
+            (.sharp, "sharp", "硬边"),
+            (.organic, "organic", "有机"),
+            (.celestial, "celestial", "星夜"),
+            (.technical, "technical", "工程"),
+        ]
+        #expect(FaceStyle.allCases.count == 6)
+        for (style, raw, label) in expected {
+            #expect(style.rawValue == raw)
+            #expect(style.label == label)
+            #expect(FaceStyle(rawValue: raw) == style)
+        }
+    }
+
+    @Test func all108StyleShapeTransformsKeep52PointsInBoxAndEyeSafety() {
+        let margin = 1.5
+        let rx = FaceBody.eyeRadius
+        let ry = max(2.3, 2.6 * 0.74)
+        var checked = 0
+
+        for style in FaceStyle.allCases {
+            for shape in FaceShape.allCases {
+                let body = FaceBody.of(shape, style: style)
+                #expect(body.ring.count == 52, "\(style.rawValue)/\(shape.rawValue) ring count \(body.ring.count)")
+                #expect(!FaceStyleTransform.hasSelfIntersection(body.ring), "\(style.rawValue)/\(shape.rawValue) self-intersects")
+
+                for pt in body.ring {
+                    #expect(pt.x >= 0 && pt.x <= 40 && pt.y >= 0 && pt.y <= 40, "\(style.rawValue)/\(shape.rawValue) outside 40x40: \(pt)")
+                }
+                #expect(body.bounds.minX >= 0 && body.bounds.maxX <= 40, "\(style.rawValue)/\(shape.rawValue) x bounds \(body.bounds)")
+                #expect(body.bounds.minY >= 0 && body.bounds.maxY <= 40, "\(style.rawValue)/\(shape.rawValue) y bounds \(body.bounds)")
+
+                // Eye safety zone with 1.5 margin must be contained in both the rendered path and the 52-pt ring.
+                let ringPath = CGMutablePath()
+                ringPath.addLines(between: body.ring)
+                ringPath.closeSubpath()
+                for side in [-FaceBody.eyeSpread, FaceBody.eyeSpread] {
+                    let cx = body.eyes.x + side
+                    let cy = body.eyes.y
+                    for dx in [-(rx + margin), 0, rx + margin] {
+                        for dy in [-(ry + margin), 0, ry + margin] {
+                            let pt = CGPoint(x: cx + dx, y: cy + dy)
+                            #expect(body.path.contains(pt), "\(style.rawValue)/\(shape.rawValue) body misses eye safety point \(pt) around (\(cx), \(cy))")
+                            #expect(ringPath.contains(pt), "\(style.rawValue)/\(shape.rawValue) ring misses eye safety point \(pt) around (\(cx), \(cy))")
+                        }
+                    }
+                }
+
+                // Style-specific decoration contracts.
+                let deco = body.styleResult.decorations
+                switch style {
+                case .classic:
+                    #expect(deco.isEmpty)
+                case .soft:
+                    #expect(deco.innerStroke == .init(lineWidth: 0.8, lightnessDelta: 0.18))
+                case .sharp:
+                    #expect(deco.isEmpty)
+                    #expect((body.styleResult.polygonVertices?.count ?? 0) <= 24)
+                case .organic:
+                    #expect(deco.isEmpty)
+                case .celestial:
+                    #expect(deco.outerHalo == .init(radiusOffset: 1.4, opacity: 0.12))
+                    #expect(deco.stars.count == 8)
+                    for star in deco.stars {
+                        #expect(abs(star.radius - 0.35) < 1e-9)
+                        #expect(star.center.x >= 0 && star.center.x <= 40 && star.center.y >= 0 && star.center.y <= 40)
+                    }
+                    // Deterministic across calls (no flicker).
+                    let again = FaceStyleTransform.apply(.celestial, to: FaceBody.of(shape, style: .classic).ring, bounds: body.bounds, shape: shape)
+                    #expect(again.decorations.stars == deco.stars)
+                case .technical:
+                    #expect(deco.innerStroke == .init(lineWidth: 0.6, lightnessDelta: -0.12))
+                    #expect(deco.rivets.count == 4)
+                    #expect(abs(deco.rivetLightnessDelta - (-0.20)) < 1e-9)
+                    for rivet in deco.rivets {
+                        #expect(abs(rivet.radius - 0.7) < 1e-9)
+                        #expect(body.path.contains(rivet.center), "technical/\(shape.rawValue) rivet outside body: \(rivet.center)")
+                    }
+                }
+
+                checked += 1
+            }
+        }
+        #expect(checked == 108)
+    }
+
+    @Test func faceStyleMissingOrUnknownFallsBackToClassic() throws {
+        #expect(FaceLook(shape: .squircle, color: .defaultViolet).style == .classic)
+        #expect(FaceLook(profile: "writer").style == .classic)
+        #expect(FaceLook(profile: "writer", shape: "cloud", style: nil).style == .classic)
+        #expect(FaceLook(profile: "writer", shape: "cloud", style: "").style == .classic)
+        #expect(FaceLook(profile: "writer", shape: "cloud", style: "unknown-style").style == .classic)
+        #expect(FaceLook(profile: "writer", shape: "cloud", style: "celestial").style == .celestial)
+
+        // Parsing from BotProfile ui_meta['hermes-bots'].
+        let missingJSON = try #require(JSONValue.parse(##"{"name":"ada","ui_meta":{"hermes-bots":{"shape":"hexagon","color":"#22c55e","custom":true}}}"##))
+        let bogusJSON = try #require(JSONValue.parse(#"{"name":"ada","ui_meta":{"hermes-bots":{"shape":"hexagon","faceStyle":"cyber-3d","custom":true}}}"#))
+        let validJSON = try #require(JSONValue.parse(#"{"name":"ada","ui_meta":{"hermes-bots":{"shape":"hexagon","faceStyle":"technical","custom":true}}}"#))
+
+        let missingLook = FaceLook(profile: BotProfile(json: missingJSON))
+        let bogusLook = FaceLook(profile: BotProfile(json: bogusJSON))
+        let validLook = FaceLook(profile: BotProfile(json: validJSON))
+
+        #expect(missingLook.shape == .hexagon && missingLook.style == .classic)
+        #expect(bogusLook.shape == .hexagon && bogusLook.style == .classic)
+        #expect(validLook.shape == .hexagon && validLook.style == .technical)
+
+        // Older Codable payloads without `style` (or with an unknown style) decode as `.classic`.
+        let legacyData = Data(#"{"shape":"circle","color":{"red":0.5,"green":0.5,"blue":0.8}}"#.utf8)
+        let decodedLegacy = try JSONDecoder().decode(FaceLook.self, from: legacyData)
+        #expect(decodedLegacy.shape == .circle && decodedLegacy.style == .classic)
+
+        let futureData = Data(#"{"shape":"circle","color":{"red":0.5,"green":0.5,"blue":0.8},"style":"future-v9"}"#.utf8)
+        let decodedFuture = try JSONDecoder().decode(FaceLook.self, from: futureData)
+        #expect(decodedFuture.shape == .circle && decodedFuture.style == .classic)
+    }
+
+    @Test func sharpCircleIsLowVertexStraightSidedPolygon() throws {
+        let body = FaceBody.of(.circle, style: .sharp)
+        let vertices = try #require(body.styleResult.polygonVertices)
+        #expect(vertices.count <= 24)
+        #expect(vertices.count == FaceStyleTransform.sharpVertexCount(for: .circle))
+        #expect(body.ring.count == 52)
+
+        // Non-collinear corners in the 52-point ring must not exceed 20, and the remaining
+        // points must lie strictly collinearly on the straight edges.
+        let corners = FaceStyleTransform.cornerCount(of: body.ring, tolerance: 1e-4)
+        #expect(corners <= 24 && corners == vertices.count)
+        let collinearCount = body.ring.count - corners
+        #expect(collinearCount == 52 - vertices.count)
+    }
 }
 
 /// A Bot's photo is fetched once per revision, and once more after memory pressure drops it

@@ -1,4 +1,5 @@
 import HermesKit
+import HermesPush
 import SwiftUI
 
 /// Create a Bot, or change one's name, role and look.
@@ -47,7 +48,7 @@ struct BotSheet: View {
         if let bot, roster.photos[bot.name] != nil, draft == BotDraft(bot: bot, appearance: roster.appearance(for: bot)) {
             return roster.appearance(for: bot)
         }
-        return BotAppearance(profile: faceID, shape: draft.shape.rawValue, color: draft.colorValue, customized: true)
+        return BotAppearance(profile: faceID, shape: draft.shape.rawValue, color: draft.colorValue, style: draft.style.rawValue, customized: true)
     }
 
     private var canSave: Bool {
@@ -140,15 +141,49 @@ struct BotSheet: View {
                 }
 
                 Section("Look") {
-                    // All 18 shapes in a 6-column grid, each a live face in the picked colour; the
-                    // highlight slides to the one picked.
+                    // Six style capsules above the shape grid; switching redraws every shape thumbnail.
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: Self.isCompact ? 6 : 8) {
+                            ForEach(FaceStyle.allCases, id: \.self) { style in
+                                let selected = style == draft.style
+                                Button {
+                                    withAnimation(Theme.snappy) { draft.style = style }
+                                } label: {
+                                    Text(style.label)
+                                        .font(Self.isCompact ? .caption.weight(selected ? .semibold : .regular) : .subheadline.weight(selected ? .semibold : .medium))
+                                        .foregroundStyle(selected ? Theme.primaryText : Theme.secondaryText)
+                                        .padding(.horizontal, Self.isCompact ? 10 : 12)
+                                        .padding(.vertical, Self.isCompact ? 5 : 7)
+                                        .background {
+                                            if selected {
+                                                Capsule()
+                                                    .fill(Theme.controlFill)
+                                                    .overlay(Capsule().strokeBorder(Theme.primaryText.opacity(0.85), lineWidth: 1.5))
+                                                    .matchedGeometryEffect(id: "style", in: picks)
+                                            } else {
+                                                Capsule()
+                                                    .fill(Theme.controlFill.opacity(0.45))
+                                            }
+                                        }
+                                        .contentShape(Capsule())
+                                }
+                                .buttonStyle(PressableStyle())
+                                .accessibilityLabel(style.label)
+                                .accessibilityAddTraits(selected ? .isSelected : [])
+                            }
+                        }
+                        .padding(.vertical, 2)
+                        .padding(.horizontal, 1)
+                    }
+                    // All 18 shapes in a 6-column grid, each a live face in the picked style and
+                    // colour; the highlight slides to the one picked.
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.isCompact ? 4 : 6), count: 6), spacing: 6) {
                         ForEach(BotAppearance.Shape.allCases, id: \.self) { shape in
                             Button {
                                 withAnimation(Theme.snappy) { draft.shape = shape }
                             } label: {
                                 // Each its own timing, so the grid doesn't blink in unison.
-                                BotFace(appearance: BotAppearance(profile: "\(faceID)·\(shape.rawValue)", shape: shape.rawValue, color: draft.colorValue, customized: true), size: Self.isCompact ? 26 : 36)
+                                BotFace(appearance: BotAppearance(profile: "\(faceID)·\(shape.rawValue)", shape: shape.rawValue, color: draft.colorValue, style: draft.style.rawValue, customized: true), size: Self.isCompact ? 26 : 36)
                                     .padding(.vertical, 7)
                                     .frame(maxWidth: .infinity)
                                     .background {
@@ -227,6 +262,7 @@ struct BotSheet: View {
                 }
             }
             .onAppear(perform: populate)
+            .onChange(of: draft.style) { delight() }
             .onChange(of: draft.shape) { delight() }
             .onChange(of: draft.hue) { delight() }
             .interactiveDismissDisabled(isSaving)
@@ -273,6 +309,7 @@ struct BotSheet: View {
         } else {
             draft.hue = BotDraft.hues.randomElement() ?? 210
             draft.shape = BotAppearance.Shape.allCases.randomElement() ?? .squircle
+            draft.style = .classic
             focus = .name
         }
     }

@@ -45,24 +45,24 @@ public enum FacePainter {
     /// The height a face of `width` points takes (1:1 square box).
     public static func height(forWidth width: CGFloat) -> CGFloat { width }
 
-    /// The body outline, in face units: the fitted shape, or a blend while it morphs.
-    public static func body(_ shape: FaceShape, morph: (from: FaceShape, progress: Double)? = nil) -> Path {
+    /// The body outline, in face units: the fitted shape (with `style`), or a blend while it morphs.
+    public static func body(_ shape: FaceShape, style: FaceStyle = .classic, morph: (from: FaceShape, progress: Double)? = nil) -> Path {
         if let morph, morph.progress < 1, morph.from != shape {
-            let a = FaceBody.of(morph.from).points, b = FaceBody.of(shape).points
+            let a = FaceBody.of(morph.from, style: style).points, b = FaceBody.of(shape, style: style).points
             let p = max(0, min(1, morph.progress))
             var path = Path()
             path.addLines(zip(a, b).map { CGPoint(x: $0.x + ($1.x - $0.x) * p, y: $0.y + ($1.y - $0.y) * p) })
             path.closeSubpath()
             return path
         }
-        return Path(FaceBody.of(shape).path)
+        return Path(FaceBody.of(shape, style: style).path)
     }
 
     /// Where the eyes sit (their midpoint) and how far they may look: blended while morphing.
-    static func eyeAnchor(_ shape: FaceShape, morph: (from: FaceShape, progress: Double)?) -> (CGPoint, FaceBody.GazeRange) {
-        let body = FaceBody.of(shape)
+    static func eyeAnchor(_ shape: FaceShape, style: FaceStyle = .classic, morph: (from: FaceShape, progress: Double)?) -> (CGPoint, FaceBody.GazeRange) {
+        let body = FaceBody.of(shape, style: style)
         guard let morph, morph.progress < 1, morph.from != shape else { return (body.eyes, body.gaze) }
-        let from = FaceBody.of(morph.from)
+        let from = FaceBody.of(morph.from, style: style)
         let p = max(0, min(1, morph.progress))
         func mix(_ a: Double, _ b: Double) -> Double { a + (b - a) * p }
         return (
@@ -77,7 +77,7 @@ public enum FacePainter {
         let pointSize = size.width
         let scale = pointSize / 40
         context.scaleBy(x: scale, y: scale)
-        let bodyInfo = FaceBody.of(look.shape)
+        let bodyInfo = FaceBody.of(look.shape, style: look.style)
         let base = bodyInfo.bounds.maxY
         // Hop up; squash and breathe about the bottom of the body; lean about it too.
         if frame.hop != 0 { context.translateBy(x: 0, y: -frame.hop) }
@@ -95,29 +95,64 @@ public enum FacePainter {
         }
 
         let isMorphing = frame.morph.map { $0.progress < 1 && $0.from != look.shape } ?? false
+        // Thinking dims the body in HSL while keeping eyes and catchlights at full contrast.
+        let tintedBodyColor = frame.pose.tint > 0 ? look.color.dimmed(by: frame.pose.tint) : look.color
+        let bodyColor = Color(tintedBodyColor)
+        let body = Self.body(look.shape, style: look.style, morph: frame.morph)
+        let styleDecorations = bodyInfo.styleResult.decorations
+
+        if let halo = styleDecorations.outerHalo {
+            context.stroke(
+                body,
+                with: .color(bodyColor.opacity(halo.opacity * frame.bodyOpacity)),
+                style: StrokeStyle(lineWidth: halo.radiusOffset * 2, lineCap: .round, lineJoin: .round)
+            )
+        }
+        if !isMorphing, !styleDecorations.stars.isEmpty {
+            let starColor = Color(tintedBodyColor.adjustingLightness(by: 0.14)).opacity(0.85 * frame.bodyOpacity)
+            for star in styleDecorations.stars {
+                let rect = CGRect(x: star.center.x - star.radius, y: star.center.y - star.radius, width: star.radius * 2, height: star.radius * 2)
+                context.fill(Path(ellipseIn: rect), with: .color(starColor))
+            }
+        }
         if !isMorphing, let outer = bodyInfo.details?.outerFill {
             context.fill(Path(outer.path), with: .color(Color(outer.color).opacity(frame.bodyOpacity)))
         }
 
-        // Thinking dims the body in HSL while keeping eyes and catchlights at full contrast.
-        let tintedBodyColor = frame.pose.tint > 0 ? look.color.dimmed(by: frame.pose.tint) : look.color
-        let bodyColor = Color(tintedBodyColor)
-        let body = Self.body(look.shape, morph: frame.morph)
         context.fill(body, with: .color(bodyColor.opacity(frame.bodyOpacity)))
 
-        if !isMorphing, let details = bodyInfo.details {
+        let hasShapeInner = !isMorphing && bodyInfo.details != nil
+        let hasStyleInner = styleDecorations.innerStroke != nil || (!isMorphing && !styleDecorations.rivets.isEmpty)
+        if hasShapeInner || hasStyleInner {
             var clipped = context
             clipped.clip(to: body)
-            if let stroke = details.innerStroke {
-                let ink = look.color.isDark ? stroke.darkInk : stroke.lightInk
+            if !isMorphing, let details = bodyInfo.details {
+                if let stroke = details.innerStroke {
+                    let ink = look.color.isDark ? stroke.darkInk : stroke.lightInk
+                    clipped.stroke(
+                        Path(stroke.path),
+                        with: .color(Color(ink).opacity(frame.bodyOpacity)),
+                        style: StrokeStyle(lineWidth: stroke.lineWidth, lineCap: stroke.lineCap, lineJoin: stroke.lineJoin)
+                    )
+                }
+                if let fill = details.innerFill {
+                    clipped.fill(Path(fill.path), with: .color(Color(fill.color).opacity(frame.bodyOpacity)))
+                }
+            }
+            if let innerStroke = styleDecorations.innerStroke {
+                let strokeColor = Color(tintedBodyColor.adjustingLightness(by: innerStroke.lightnessDelta))
                 clipped.stroke(
-                    Path(stroke.path),
-                    with: .color(Color(ink).opacity(frame.bodyOpacity)),
-                    style: StrokeStyle(lineWidth: stroke.lineWidth, lineCap: stroke.lineCap, lineJoin: stroke.lineJoin)
+                    body,
+                    with: .color(strokeColor.opacity(frame.bodyOpacity)),
+                    style: StrokeStyle(lineWidth: innerStroke.lineWidth * 2, lineCap: .round, lineJoin: .round)
                 )
             }
-            if let fill = details.innerFill {
-                clipped.fill(Path(fill.path), with: .color(Color(fill.color).opacity(frame.bodyOpacity)))
+            if !isMorphing, !styleDecorations.rivets.isEmpty {
+                let rivetColor = Color(tintedBodyColor.adjustingLightness(by: styleDecorations.rivetLightnessDelta))
+                for rivet in styleDecorations.rivets {
+                    let rect = CGRect(x: rivet.center.x - rivet.radius, y: rivet.center.y - rivet.radius, width: rivet.radius * 2, height: rivet.radius * 2)
+                    clipped.fill(Path(ellipseIn: rect), with: .color(rivetColor.opacity(frame.bodyOpacity)))
+                }
             }
         }
 
@@ -130,7 +165,7 @@ public enum FacePainter {
 
     static func drawEyes(_ look: FaceLook, frame: FaceFrame, in context: inout GraphicsContext, pointSize: CGFloat) {
         let eye = Color(look.color.eye)
-        let (anchor, range) = eyeAnchor(look.shape, morph: frame.morph)
+        let (anchor, range) = eyeAnchor(look.shape, style: look.style, morph: frame.morph)
         let gaze = range.clamp(x: frame.pose.gazeX, y: frame.pose.gazeY)
         let y = anchor.y + gaze.y
         let xs = [anchor.x - FaceBody.eyeSpread + gaze.x, anchor.x + FaceBody.eyeSpread + gaze.x]

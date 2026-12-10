@@ -18,6 +18,23 @@ public enum FaceShape: String, CaseIterable, Sendable, Codable {
     }
 }
 
+/// A Bot face's visual style layer (`ui_meta['hermes-bots'].faceStyle`), applied on top of its
+/// base `FaceShape` without altering the stored `shape` id.
+public enum FaceStyle: String, CaseIterable, Sendable, Codable {
+    case classic, soft, sharp, organic, celestial, technical
+
+    public var label: String {
+        switch self {
+        case .classic: "经典"
+        case .soft: "软萌"
+        case .sharp: "硬边"
+        case .organic: "有机"
+        case .celestial: "星夜"
+        case .technical: "工程"
+        }
+    }
+}
+
 /// A Bot's colour in sRGB, and the eye colours that go with it (§2).
 public struct FaceColor: Hashable, Sendable, Codable {
     /// 0…1.
@@ -119,6 +136,12 @@ public struct FaceColor: Hashable, Sendable, Codable {
         return FaceColor(hue: h, saturation: s * (1 - 0.08 * t), lightness: l * (1 - 0.05 * t))
     }
 
+    /// Shifts HSL lightness by `delta` (e.g. `+0.18` for L+18%, `-0.12` for L-12%), clamped to 0…1.
+    public func adjustingLightness(by delta: Double) -> FaceColor {
+        let (h, s, l) = hsl
+        return FaceColor(hue: h, saturation: s, lightness: max(0, min(1, l + delta)))
+    }
+
     /// 0.2126 R + 0.7152 G + 0.0722 B on 0–255 (Hermes `isDarkColor`).
     public var luminance: Double { (0.2126 * red + 0.7152 * green + 0.0722 * blue) * 255 }
 
@@ -169,26 +192,52 @@ extension FaceColor {
     public var catchlight: FaceInk { isDark ? .sparkleOnDark : .sparkleOnLight }
 }
 
-/// How a Bot looks (Hermes `botAppearance`): its shape and colour.
+/// How a Bot looks (Hermes `botAppearance`): its shape, colour and style.
 public struct FaceLook: Hashable, Sendable, Codable {
     public var shape: FaceShape
     public var color: FaceColor
+    public var style: FaceStyle
 
-    public init(shape: FaceShape, color: FaceColor) {
+    public init(shape: FaceShape, color: FaceColor, style: FaceStyle = .classic) {
         self.shape = shape
         self.color = color
+        self.style = style
     }
 
     /// Hermes's rules: a stored pick wins; otherwise the shape and hue come from the name. The
-    /// default profile wears the violet squircle unless the person customised it.
-    public init(profile: String, shape storedShape: String? = nil, color storedColor: String? = nil, customized: Bool = false) {
+    /// default profile wears the violet squircle unless the person customised it. Missing or
+    /// unrecognised `style` always falls back to `.classic`.
+    public init(profile: String, shape storedShape: String? = nil, color storedColor: String? = nil, style storedStyle: String? = nil, customized: Bool = false) {
         let name = profile.trimmingCharacters(in: .whitespaces)
+        let style = storedStyle.flatMap { FaceStyle(rawValue: $0) } ?? .classic
         if name.lowercased() == "default" && !customized {
-            self.init(shape: .squircle, color: .defaultViolet)
+            self.init(shape: .squircle, color: .defaultViolet, style: style)
             return
         }
         let shape = storedShape.flatMap { FaceShape(rawValue: $0) } ?? FaceShape.forName(name)
         let color = storedColor.flatMap(FaceColor.init(css:)) ?? (name.isEmpty ? .defaultViolet : .forName(name))
-        self.init(shape: shape, color: color)
+        self.init(shape: shape, color: color, style: style)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case shape, color, style
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        shape = try c.decode(FaceShape.self, forKey: .shape)
+        color = try c.decode(FaceColor.self, forKey: .color)
+        if let raw = try c.decodeIfPresent(String.self, forKey: .style) {
+            style = FaceStyle(rawValue: raw) ?? .classic
+        } else {
+            style = .classic
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(shape, forKey: .shape)
+        try c.encode(color, forKey: .color)
+        try c.encode(style, forKey: .style)
     }
 }

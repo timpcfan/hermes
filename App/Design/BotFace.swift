@@ -18,6 +18,7 @@ struct BotAppearance: Hashable, Sendable {
     var imageURL: String?
 
     var shape: FaceShape { look.shape }
+    var style: FaceStyle { look.style }
     /// The Bot's colour, for the things around its face (rings, sparkles, auras).
     var color: Color { Color(look.color) }
     /// Cream eyes: the body's luminance is under 110.
@@ -25,9 +26,9 @@ struct BotAppearance: Hashable, Sendable {
 
     /// Hermes's rules (`botAppearance`): a stored pick wins; otherwise shape and hue come from the
     /// profile name. The primary profile wears a fixed violet squircle.
-    init(profile: String, shape storedShape: String? = nil, color storedColor: String? = nil, image: String? = nil, customized: Bool = false) {
+    init(profile: String, shape storedShape: String? = nil, color storedColor: String? = nil, style storedStyle: String? = nil, image: String? = nil, customized: Bool = false) {
         id = profile
-        look = FaceLook(profile: profile, shape: storedShape, color: storedColor, customized: customized)
+        look = FaceLook(profile: profile, shape: storedShape, color: storedColor, style: storedStyle, customized: customized)
         imageURL = (image?.isEmpty ?? true) ? nil : image
     }
 
@@ -381,7 +382,7 @@ struct BotFace: View {
     #endif
 
     private var loopKey: FaceLoops.Key {
-        FaceLoops.Key(target: transition.target, shape: appearance.look.shape, size: size, stilled: !moves)
+        FaceLoops.Key(target: transition.target, shape: appearance.look.shape, style: appearance.look.style, size: size, stilled: !moves)
     }
 
     /// Increase Contrast: an outline when the body is too close to the background.

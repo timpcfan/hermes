@@ -1,5 +1,6 @@
 import Foundation
 import HermesKit
+import HermesPush
 import Network
 import Observation
 #if os(iOS)
@@ -407,6 +408,7 @@ final class BotRoster {
             profile: bot.name,
             shape: bot.meta.shape,
             color: bot.meta.color,
+            style: bot.meta.faceStyle,
             image: photos[bot.name],
             customized: bot.meta.isCustom
         )
@@ -2498,6 +2500,7 @@ final class BotRoster {
             var meta = meta
             meta["title"] = .string(title)
             meta["shape"] = .string(draft.shape.rawValue)
+            meta["faceStyle"] = .string(draft.style.rawValue)
             meta["color"] = .string(draft.colorValue)
             meta["imageKind"] = .string("shape")
             meta["custom"] = .bool(true)
@@ -2521,8 +2524,9 @@ final class BotRoster {
             meta["title"] = title.isEmpty ? nil : .string(title)
             // Only what the person changed: saving a new role mustn't repaint the face.
             if draft.changesShape { meta["shape"] = .string(draft.shape.rawValue) }
+            if draft.changesStyle { meta["faceStyle"] = .string(draft.style.rawValue) }
             if draft.changesColor { meta["color"] = .string(draft.colorValue) }
-            if draft.changesShape || draft.changesColor {
+            if draft.changesShape || draft.changesStyle || draft.changesColor {
                 meta["custom"] = .bool(true)
                 if meta["imageKind"]?.stringValue != "photo" { meta["imageKind"] = .string("shape") }
             }
@@ -2629,15 +2633,18 @@ struct BotDraft: Equatable {
     var title = ""
     var role = ""
     var shape: BotAppearance.Shape = .squircle
+    var style: FaceStyle = .classic
     var hue = 210
-    /// The look the Bot had when Edit Bot opened (nil for a new Bot). Saving writes the colour or
-    /// shape only when the person picked another one, so a colour between swatches, a hex colour
-    /// or the one Hermes derives from the name stays as it was.
+    /// The look the Bot had when Edit Bot opened (nil for a new Bot). Saving writes the colour,
+    /// shape or style only when the person picked another one, so a colour between swatches, a hex
+    /// colour or the one Hermes derives from the name stays as it was.
     private(set) var startHue: Int?
     private(set) var startShape: BotAppearance.Shape?
+    private(set) var startStyle: FaceStyle?
 
     var changesColor: Bool { hue != startHue }
     var changesShape: Bool { shape != startShape }
+    var changesStyle: Bool { style != startStyle }
 
     /// Desktop's swatches: `hsl(H 68% 58%)` in 30° steps.
     var colorValue: String { "hsl(\(hue) 68% 58%)" }
@@ -2668,9 +2675,11 @@ struct BotDraft: Equatable {
         title = bot.title
         role = bot.role ?? ""
         shape = appearance.shape
+        style = appearance.style
         hue = Self.hue(of: bot.meta.color) ?? Self.nearestSwatch(Double(BotAppearance.stringHash(bot.name) % 360))
         startHue = hue
         startShape = shape
+        startStyle = style
     }
 
     /// The hue of an `hsl(...)` value, at its nearest swatch.

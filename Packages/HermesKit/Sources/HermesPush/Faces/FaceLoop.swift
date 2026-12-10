@@ -44,10 +44,10 @@ public struct FaceLoop: Sendable, Equatable {
     /// Thinking dim strength (0…1) held across the loop.
     public var tint: Double
 
-    /// The loop for `target` on `shape`. `stilled` is Reduce Motion's pose (blinks and dots only).
-    /// Faces under 24 pt draw no catchlight, as the painter.
-    public static func make(_ target: FaceTarget, shape: FaceShape, pointSize: Double, stilled: Bool = false, rate: Double = 60) -> FaceLoop {
-        let body = FaceBody.of(shape)
+    /// The loop for `target` on `shape` and `style`. `stilled` is Reduce Motion's pose (blinks and
+    /// dots only). Faces under 24 pt draw no catchlight, as the painter.
+    public static func make(_ target: FaceTarget, shape: FaceShape, style: FaceStyle = .classic, pointSize: Double, stilled: Bool = false, rate: Double = 60) -> FaceLoop {
+        let body = FaceBody.of(shape, style: style)
         let mood = target.mood
         let eyeHeight = mood.isBusy || mood == .listening ? 2.6 : 2.3
         let duration = FaceTarget.period
