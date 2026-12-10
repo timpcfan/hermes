@@ -632,7 +632,9 @@ final class ReplyNSTextView: NSTextView, ReplyBlockOwner {
     /// (`MarkdownView`): links open only through it.
     let environment = ReplyEnvironment()
     private var spoken: SpokenSentence?
-    private var heights: [CGFloat: CGFloat] = [:]
+    private var heights = Recent<CGFloat>(limit: 4)
+    /// The width the blocks and bars were last placed at.
+    private var placedWidth: CGFloat = -1
     private var barRects: [NSRect] = []
     /// The hosted paragraphs' attachments, by paragraph.
     private var blocks: [Int: ReplyBlockAttachment] = [:]
@@ -640,8 +642,8 @@ final class ReplyNSTextView: NSTextView, ReplyBlockOwner {
     private var blockViews: [Int: NSView] = [:]
     /// Each block's view as SwiftUI measures it, away from the window.
     private var blockMeasures: [Int: NSHostingController<ReplyBlockHost>] = [:]
-    /// Each block's height, by the width it was laid out at.
-    private var blockHeights: [Int: [CGFloat: CGFloat]] = [:]
+    /// Each block's height, by the last few widths it was laid out at.
+    private var blockHeights: [Int: Recent<CGFloat>] = [:]
     /// The checklist items' boxes, by paragraph, beside their words.
     private var checkboxViews: [Int: NSView] = [:]
     private var headings: [Int: ReplyHeadingElement] = [:]
@@ -711,6 +713,7 @@ final class ReplyNSTextView: NSTextView, ReplyBlockOwner {
         blockMeasures = [:]
         blockHeights = [:]
         headings = [:]
+        barRects = []
         text.enumerateAttribute(.replyBlock, in: NSRange(location: 0, length: text.length)) { value, range, _ in
             guard let index = value as? Int, let block = reply.paragraphs[index].hosted else { return }
             let paragraph = reply.paragraphs[index]
@@ -719,11 +722,16 @@ final class ReplyNSTextView: NSTextView, ReplyBlockOwner {
             blocks[index] = attachment
             text.addAttribute(.attachment, value: attachment, range: range)
         }
-        heights = [:]
+        heights.removeAll()
+        placedWidth = -1
         textStorage?.setAttributedString(text)
         measure.load(text)
         setSelectedRange(NSRange(location: 0, length: 0))
-        placeBlocks()
+        if bounds.width > 0 {
+            placedWidth = bounds.width
+            measureBars()
+            placeBlocks()
+        }
     }
 
     /// The top of the first line: a heading keeps its space above itself, and an empty fence
@@ -756,8 +764,11 @@ final class ReplyNSTextView: NSTextView, ReplyBlockOwner {
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
-        measureBars()
-        placeBlocks()
+        if bounds.width > 0, bounds.width != placedWidth {
+            placedWidth = bounds.width
+            measureBars()
+            placeBlocks()
+        }
         if selectedRange().length > 0 { environment.values.selectionReply?.words.relocate() }
     }
 
@@ -796,7 +807,7 @@ final class ReplyNSTextView: NSTextView, ReplyBlockOwner {
         } else {
             measuring(attachment).sizeThatFits(in: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)).height
         }
-        blockHeights[index, default: [:]][width] = height
+        blockHeights[index, default: Recent(limit: 4)][width] = height
         reply.heights.recordBlock(height, at: key)
         return height
     }
@@ -815,12 +826,15 @@ final class ReplyNSTextView: NSTextView, ReplyBlockOwner {
               abs(known - height) > 0.01 else { return }
         // What other views of this reply would reuse no longer holds.
         reply.heights.blockResized()
-        blockHeights[index] = [view.frame.width: height]
-        heights = [:]
+        var kept = Recent<CGFloat>(limit: 4)
+        kept[view.frame.width] = height
+        blockHeights[index] = kept
+        heights.removeAll()
         measure.invalidate()
         layout.invalidateLayout(for: layout.documentRange)
         invalidateIntrinsicContentSize()
         needsDisplay = true
+        placedWidth = bounds.width > 0 ? bounds.width : -1
         measureBars()
         placeBlocks()
     }
@@ -993,9 +1007,17 @@ final class ReplyNSTextView: NSTextView, ReplyBlockOwner {
     private func followScale() {
         guard let scale = window?.backingScaleFactor, scale != fragments.scale else { return }
         fragments.scale = scale
+        heights.removeAll()
+        measure.invalidate()
         layout.invalidateLayout(for: layout.documentRange)
         needsDisplay = true
-        placeBlocks()
+        if bounds.width > 0 {
+            placedWidth = bounds.width
+            measureBars()
+            placeBlocks()
+        } else {
+            placedWidth = -1
+        }
     }
 
     /// The text's own menu (Copy, Speech, Services) inside a selection, with Reply first when the
@@ -1114,6 +1136,37 @@ final class ReplyNSTextView: NSTextView, ReplyBlockOwner {
             guard let state = (view as? ReplyCheckboxView)?.state else { continue }
             let isDimmed = reply.listen(index, sentence: sentence).isDimmed
             if state.isDimmed != isDimmed { state.isDimmed = isDimmed }
+        }
+    }
+
+    /// Values by key, the oldest dropped past `limit` (matching `MeasuredHeights`).
+    private struct Recent<Key: Hashable> {
+        let limit: Int
+        private var values: [Key: CGFloat] = [:]
+        private var order: [Key] = []
+
+        init(limit: Int) {
+            self.limit = max(1, limit)
+        }
+
+        subscript(key: Key) -> CGFloat? {
+            get { values[key] }
+            set {
+                guard let newValue else {
+                    values[key] = nil
+                    order.removeAll { $0 == key }
+                    return
+                }
+                if values.updateValue(newValue, forKey: key) == nil {
+                    order.append(key)
+                    if order.count > limit { values[order.removeFirst()] = nil }
+                }
+            }
+        }
+
+        mutating func removeAll() {
+            values = [:]
+            order = []
         }
     }
 }
