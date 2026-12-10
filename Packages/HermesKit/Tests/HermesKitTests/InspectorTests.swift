@@ -207,4 +207,24 @@ struct InspectorTests {
         let text = WorkspaceText(json: try json(#"{"path": "/r/a.ts", "text": "let a = 1", "language": "typescript", "mimeType": "text/typescript", "byteSize": 9, "truncated": false, "binary": false}"#), path: "/r/a.ts")
         #expect(text.language == "typescript" && text.byteSize == 9)
     }
+
+    // MARK: Code layout
+
+    @Test func highlightRangeCoversLogicalLinesWithoutSpilling() {
+        let sample = "第一行很长的中文内容\n\nlast line"
+        let starts = InspectorCodeLayout.lineStarts(in: sample)
+        #expect(starts == [0, 11, 12])
+        #expect(InspectorCodeLayout.highlightRange(forLine: 1, in: sample, lineStarts: starts) == NSRange(location: 0, length: 10))
+        #expect(InspectorCodeLayout.highlightRange(forLine: 2, in: sample, lineStarts: starts) == NSRange(location: 11, length: 1))
+        #expect(InspectorCodeLayout.highlightRange(forLine: 3, in: sample, lineStarts: starts) == NSRange(location: 12, length: 9))
+        #expect(InspectorCodeLayout.highlightRange(forLine: 0, in: sample, lineStarts: starts) == nil)
+        #expect(InspectorCodeLayout.highlightRange(forLine: 4, in: sample, lineStarts: starts) == nil)
+
+        // A trailing newline leaves the final empty line for `extraLineFragmentRect`.
+        let trailing = "abc\n"
+        let trailingStarts = InspectorCodeLayout.lineStarts(in: trailing)
+        #expect(trailingStarts == [0, 4])
+        #expect(InspectorCodeLayout.highlightRange(forLine: 1, in: trailing, lineStarts: trailingStarts) == NSRange(location: 0, length: 3))
+        #expect(InspectorCodeLayout.highlightRange(forLine: 2, in: trailing, lineStarts: trailingStarts) == nil)
+    }
 }

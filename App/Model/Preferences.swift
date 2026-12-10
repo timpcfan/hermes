@@ -22,6 +22,8 @@ enum PreferenceKey {
     static let keepChatAtBottom = "keepChatAtBottom"
     /// A turn's diffs wrap their lines instead of scrolling sideways (`docs/chat.md` §1).
     static let wrapsDiffLines = "wrapsDiffLines"
+    /// Code in the Inspector wraps its lines instead of scrolling sideways (`docs/inspector.md` §4).
+    static let wrapsCodeLines = "wrapsCodeLines"
     /// Show profile names below avatars in the Mac/iPad profile rail (defaults to true; off uses
     /// the compact avatar-only rail).
     static let railShowsNames = "railShowsNames"

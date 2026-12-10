@@ -205,3 +205,32 @@ public struct GitHubAuth: Sendable, Hashable {
     public var available: Bool
     public var authenticated: Bool
 }
+
+/// Pure layout and sizing helpers for the Inspector's code editor (`docs/inspector.md` §4).
+public enum InspectorCodeLayout {
+    /// UTF-16 start offset of each 1-based line in `string`.
+    public static func lineStarts(in string: String) -> [Int] {
+        var starts = [0]
+        for (index, unit) in string.utf16.enumerated() where unit == 10 {
+            starts.append(index + 1)
+        }
+        return starts
+    }
+
+    /// The UTF-16 range of a 1-based logical line for background highlighting.
+    ///
+    /// Excludes a trailing newline when the line has content so wrapped multi-fragment lines tint
+    /// every visual fragment without spilling onto the next line. Returns `nil` when `line` is out
+    /// of bounds or sits at the empty extra line after a trailing newline (`start == textLength`).
+    public static func highlightRange(forLine line: Int, in string: String, lineStarts: [Int]) -> NSRange? {
+        guard line >= 1, line - 1 < lineStarts.count else { return nil }
+        let nsString = string as NSString
+        let textLength = nsString.length
+        let start = lineStarts[line - 1]
+        guard start < textLength else { return nil }
+        let end = line < lineStarts.count ? lineStarts[line] : textLength
+        guard end > start else { return nil }
+        let trimmedEnd = (end > start + 1 && nsString.character(at: end - 1) == 10) ? end - 1 : end
+        return NSRange(location: start, length: trimmedEnd - start)
+    }
+}

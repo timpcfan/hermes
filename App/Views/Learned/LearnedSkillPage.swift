@@ -355,6 +355,7 @@ struct LearnedSkillEditor: View {
     var refused: (draft: String, error: String)?
     let onRefused: (String, String) -> Void
 
+    @AppStorage(PreferenceKey.wrapsCodeLines) private var wrapsLines = false
     @State private var draft = ""
     @State private var error: String?
     @Environment(\.dismiss) private var dismiss
@@ -371,6 +372,7 @@ struct LearnedSkillEditor: View {
                         .background(Theme.dangerWash)
                 }
                 CodeTextView(text: $draft, language: "markdown", isEditable: true,
+                             wrapsLines: wrapsLines,
                              changedLines: CodeTextView.changedLines(from: text ?? "", to: draft))
             }
             .navigationTitle(skill.label)

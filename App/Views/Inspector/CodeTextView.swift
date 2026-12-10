@@ -1,3 +1,4 @@
+import HermesKit
 import HermesMarkdown
 import SwiftUI
 #if os(macOS)
@@ -7,19 +8,21 @@ import UIKit
 #endif
 
 /// Code in the Inspector (`docs/inspector.md` §4): monospaced, with line numbers and Xcode
-/// colours (`syntax.*`), lines never wrapping. A File tab edits it; an artifact's Code view only
-/// reads it. Text selection and the system find bar (⌘F) work; the size follows Dynamic Type on
-/// iPhone and iPad. Lines changed since opening get a tint.
+/// colours (`syntax.*`), with optional soft word wrap (off by default). A File tab edits it; an
+/// artifact's Code view only reads it. Text selection and the system find bar (⌘F) work; the size
+/// follows Dynamic Type on iPhone and iPad. Lines changed since opening get a tint.
 struct CodeTextView: View {
     @Binding var text: String
     var language: String?
     var isEditable = false
+    /// Soft-wrap long lines to the visible width without altering the underlying text.
+    var wrapsLines = false
     /// 1-based lines to tint (changed since the file was opened).
     var changedLines: Set<Int> = []
     var onCaretLine: ((Int) -> Void)?
 
     var body: some View {
-        CodeTextRepresentable(text: $text, language: language, isEditable: isEditable, changedLines: changedLines, onCaretLine: onCaretLine)
+        CodeTextRepresentable(text: $text, language: language, isEditable: isEditable, wrapsLines: wrapsLines, changedLines: changedLines, onCaretLine: onCaretLine)
             .accessibilityLabel(Text(isEditable ? "Code editor" : "Code"))
     }
 
@@ -105,10 +108,7 @@ private enum CodeStyler {
 
     /// Where each line starts (UTF-16 offsets), for numbering line fragments.
     static func lineStarts(_ string: String) -> [Int] {
-        var starts = [0]
-        let utf16 = Array(string.utf16)
-        for (index, unit) in utf16.enumerated() where unit == 10 { starts.append(index + 1) }
-        return starts
+        InspectorCodeLayout.lineStarts(in: string)
     }
 
     /// The 1-based line a character offset is on.
@@ -128,6 +128,7 @@ private struct CodeTextRepresentable: NSViewRepresentable {
     @Binding var text: String
     var language: String?
     var isEditable: Bool
+    var wrapsLines: Bool
     var changedLines: Set<Int>
     var onCaretLine: ((Int) -> Void)?
 
@@ -136,7 +137,7 @@ private struct CodeTextRepresentable: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
-        scroll.hasHorizontalScroller = true
+        scroll.hasHorizontalScroller = !wrapsLines
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         scroll.automaticallyAdjustsContentInsets = false
@@ -152,11 +153,8 @@ private struct CodeTextRepresentable: NSViewRepresentable {
         textView.isAutomaticSpellingCorrectionEnabled = false
         textView.isContinuousSpellCheckingEnabled = false
         textView.drawsBackground = false
-        textView.isHorizontallyResizable = true
         textView.isVerticallyResizable = true
         textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        textView.textContainer?.widthTracksTextView = false
-        textView.textContainer?.containerSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textView.textContainerInset = NSSize(width: 6, height: 10)
         textView.typingAttributes = CodeStyler.baseAttributes
         textView.delegate = context.coordinator
@@ -167,9 +165,12 @@ private struct CodeTextRepresentable: NSViewRepresentable {
         scroll.rulersVisible = true
         context.coordinator.textView = textView
         context.coordinator.ruler = ruler
+        context.coordinator.wrapsLines = wrapsLines
+        applyWrapping(wrapsLines, to: textView, in: scroll)
         textView.string = text
         CodeStyler.apply(to: textView.textStorage!, language: language)
         context.coordinator.lineStarts = CodeStyler.lineStarts(text)
+        textView.lineStarts = context.coordinator.lineStarts
         ruler.lineStarts = context.coordinator.lineStarts
         return scroll
     }
@@ -179,11 +180,16 @@ private struct CodeTextRepresentable: NSViewRepresentable {
         guard let textView = context.coordinator.textView else { return }
         textView.isEditable = isEditable
         textView.isSelectable = true
+        if context.coordinator.wrapsLines != wrapsLines {
+            context.coordinator.wrapsLines = wrapsLines
+            applyWrapping(wrapsLines, to: textView, in: scroll)
+        }
         if textView.string != text {
             let selection = textView.selectedRanges
             textView.string = text
             CodeStyler.apply(to: textView.textStorage!, language: language)
             context.coordinator.lineStarts = CodeStyler.lineStarts(text)
+            textView.lineStarts = context.coordinator.lineStarts
             context.coordinator.ruler?.lineStarts = context.coordinator.lineStarts
             textView.selectedRanges = selection.filter { $0.rangeValue.upperBound <= (text as NSString).length }
         }
@@ -195,11 +201,40 @@ private struct CodeTextRepresentable: NSViewRepresentable {
         context.coordinator.ruler?.needsDisplay = true
     }
 
+    private func applyWrapping(_ wraps: Bool, to textView: CodeNSTextView, in scroll: NSScrollView) {
+        scroll.hasHorizontalScroller = !wraps
+        if wraps {
+            let contentWidth = max(1, scroll.contentSize.width)
+            textView.isHorizontallyResizable = false
+            textView.autoresizingMask = [.width]
+            textView.textContainer?.widthTracksTextView = true
+            textView.frame.size.width = contentWidth
+            textView.textContainer?.containerSize = NSSize(width: contentWidth, height: CGFloat.greatestFiniteMagnitude)
+            let origin = scroll.contentView.bounds.origin
+            if origin.x != 0 {
+                scroll.contentView.scroll(to: NSPoint(x: 0, y: origin.y))
+                scroll.reflectScrolledClipView(scroll.contentView)
+            }
+        } else {
+            textView.autoresizingMask = []
+            textView.isHorizontallyResizable = true
+            textView.textContainer?.widthTracksTextView = false
+            textView.textContainer?.containerSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        }
+        if let container = textView.textContainer {
+            textView.layoutManager?.ensureLayout(for: container)
+        }
+        textView.sizeToFit()
+        textView.needsDisplay = true
+        scroll.verticalRulerView?.needsDisplay = true
+    }
+
     @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: CodeTextRepresentable
         weak var textView: CodeNSTextView?
         weak var ruler: LineNumberRuler?
+        var wrapsLines = false
         var lineStarts: [Int] = [0]
         private var restyle: Task<Void, Never>?
 
@@ -229,25 +264,44 @@ private struct CodeTextRepresentable: NSViewRepresentable {
     }
 }
 
-/// The text view, tinting changed lines across their full width.
+/// The text view, tinting changed lines across their full width (including wrapped fragments).
 final class CodeNSTextView: NSTextView {
     var changedLines: Set<Int> = []
     var lineStarts: [Int] = [0]
+
+    override func setFrameSize(_ newSize: NSSize) {
+        let widthChanged = abs(newSize.width - frame.width) > 0.5
+        super.setFrameSize(newSize)
+        if widthChanged {
+            enclosingScrollView?.verticalRulerView?.needsDisplay = true
+        }
+    }
 
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
         guard !changedLines.isEmpty, let layoutManager, let textContainer else { return }
         NSColor(Theme.successTint).setFill()
-        for line in changedLines where line - 1 < lineStarts.count {
+        let textLength = (string as NSString).length
+        let originY = textContainerOrigin.y
+        for line in changedLines where line >= 1 && line - 1 < lineStarts.count {
             let start = lineStarts[line - 1]
-            guard start <= (string as NSString).length else { continue }
-            let glyph = layoutManager.glyphIndexForCharacter(at: start)
-            var fragment = layoutManager.lineFragmentRect(forGlyphAt: min(glyph, max(0, layoutManager.numberOfGlyphs - 1)), effectiveRange: nil)
-            if layoutManager.numberOfGlyphs == 0 || start == (string as NSString).length { fragment = layoutManager.extraLineFragmentRect }
-            _ = textContainer
-            let y = fragment.minY + textContainerOrigin.y
-            NSRect(x: rect.minX, y: y, width: rect.width, height: fragment.height).fill()
+            guard start <= textLength else { continue }
+            if layoutManager.numberOfGlyphs == 0 || start == textLength {
+                let extra = layoutManager.extraLineFragmentRect
+                if extra.height > 0 {
+                    NSRect(x: rect.minX, y: extra.minY + originY, width: rect.width, height: extra.height).fill()
+                }
+                continue
+            }
+            guard let charRange = InspectorCodeLayout.highlightRange(forLine: line, in: string, lineStarts: lineStarts) else { continue }
+            let glyphRange = layoutManager.glyphRange(forCharacterRange: charRange, actualCharacterRange: nil)
+            guard glyphRange.length > 0 else { continue }
+            layoutManager.enumerateLineFragments(forGlyphRange: glyphRange) { fragment, _, _, _, _ in
+                let y = fragment.minY + originY
+                NSRect(x: rect.minX, y: y, width: rect.width, height: fragment.height).fill()
+            }
         }
+        _ = textContainer
     }
 }
 
@@ -301,6 +355,7 @@ private struct CodeTextRepresentable: UIViewRepresentable {
     @Binding var text: String
     var language: String?
     var isEditable: Bool
+    var wrapsLines: Bool
     var changedLines: Set<Int>
     var onCaretLine: ((Int) -> Void)?
 
@@ -309,6 +364,7 @@ private struct CodeTextRepresentable: UIViewRepresentable {
     func makeUIView(context: Context) -> CodeUITextView {
         let view = CodeUITextView()
         view.delegate = context.coordinator
+        view.wrapsLines = wrapsLines
         view.text = text
         view.language = language
         view.restyle()
@@ -318,6 +374,9 @@ private struct CodeTextRepresentable: UIViewRepresentable {
     func updateUIView(_ view: CodeUITextView, context: Context) {
         context.coordinator.parent = self
         view.isEditable = isEditable
+        if view.wrapsLines != wrapsLines {
+            view.wrapsLines = wrapsLines
+        }
         if view.text != text {
             let selection = view.selectedRange
             view.text = text
@@ -364,6 +423,12 @@ private struct CodeTextRepresentable: UIViewRepresentable {
 /// left and changed lines tinted underneath.
 final class CodeUITextView: UITextView {
     var language: String?
+    var wrapsLines = false {
+        didSet {
+            guard wrapsLines != oldValue else { return }
+            applyWrapping()
+        }
+    }
     var changedLines: Set<Int> = []
     var lineStarts: [Int] = [0]
     private let gutter = GutterView()
@@ -415,6 +480,20 @@ final class CodeUITextView: UITextView {
     }
 
 
+    private func applyWrapping() {
+        showsHorizontalScrollIndicator = !wrapsLines
+        textContainer.widthTracksTextView = wrapsLines
+        if wrapsLines {
+            let width = max(1, bounds.width - textContainerInset.left - textContainerInset.right)
+            textContainer.size = CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)
+            if contentOffset.x != 0 { contentOffset.x = 0 }
+        } else {
+            textContainer.size = CGSize(width: 100_000, height: CGFloat.greatestFiniteMagnitude)
+        }
+        layoutManager.ensureLayout(for: textContainer)
+        setNeedsLayout()
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         let digits = max(2, String(lineStarts.count).count)
@@ -422,6 +501,12 @@ final class CodeUITextView: UITextView {
         if width != gutterWidth || textContainerInset.left != width + 4 {
             gutterWidth = width
             textContainerInset = UIEdgeInsets(top: 10, left: width + 4, bottom: 24, right: 12)
+        }
+        if wrapsLines {
+            let targetWidth = max(1, bounds.width - textContainerInset.left - textContainerInset.right)
+            if abs(textContainer.size.width - targetWidth) > 0.5 {
+                textContainer.size = CGSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude)
+            }
         }
         gutter.frame = CGRect(x: contentOffset.x, y: contentOffset.y, width: gutterWidth, height: bounds.height)
         underlay.frame = CGRect(x: contentOffset.x, y: contentOffset.y, width: bounds.width, height: bounds.height)
@@ -431,7 +516,7 @@ final class CodeUITextView: UITextView {
     }
 
     /// Visible line fragments: (rect in this view's visible coordinates, 1-based line).
-    func visibleLines() -> [(rect: CGRect, line: Int)] {
+    func visibleLines(includeContinuations: Bool = false) -> [(rect: CGRect, line: Int)] {
         let visible = CGRect(origin: CGPoint(x: contentOffset.x, y: contentOffset.y - textContainerInset.top), size: bounds.size)
         let glyphs = layoutManager.glyphRange(forBoundingRect: visible, in: textContainer)
         var out: [(CGRect, Int)] = []
@@ -439,8 +524,10 @@ final class CodeUITextView: UITextView {
         layoutManager.enumerateLineFragments(forGlyphRange: glyphs) { fragment, _, _, range, _ in
             let character = self.layoutManager.characterIndexForGlyph(at: range.location)
             let line = CodeStyler.line(at: character, in: self.lineStarts)
-            guard line != lastLine else { return }
-            lastLine = line
+            if !includeContinuations {
+                guard line != lastLine else { return }
+                lastLine = line
+            }
             out.append((CGRect(x: 0, y: fragment.minY + self.textContainerInset.top - self.contentOffset.y, width: self.bounds.width, height: fragment.height), line))
         }
         if layoutManager.extraLineFragmentRect.height > 0, text.hasSuffix("\n") || text.isEmpty {
@@ -493,7 +580,7 @@ final class CodeUITextView: UITextView {
         override func draw(_ rect: CGRect) {
             guard let textView, !textView.changedLines.isEmpty else { return }
             UIColor(Theme.successTint).setFill()
-            for (rect, line) in textView.visibleLines() where textView.changedLines.contains(line) {
+            for (rect, line) in textView.visibleLines(includeContinuations: true) where textView.changedLines.contains(line) {
                 UIRectFill(rect)
             }
         }

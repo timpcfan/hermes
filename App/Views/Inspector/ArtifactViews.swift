@@ -133,6 +133,7 @@ struct ArtifactTabView: View {
     let inspector: InspectorModel
     let tab: InspectorTab
 
+    @AppStorage(PreferenceKey.wrapsCodeLines) private var wrapsLines = false
     @State private var showsCode = false
     @State private var copied = false
     @State private var saving = false
@@ -162,7 +163,7 @@ struct ArtifactTabView: View {
                         .background(Theme.surface)
                 }
                 if showsCode || artifact.detection.kind == .code {
-                    CodeTextView(text: .constant(content), language: artifact.detection.kind == .svg ? "xml" : artifact.detection.language)
+                    CodeTextView(text: .constant(content), language: artifact.detection.kind == .svg ? "xml" : artifact.detection.language, wrapsLines: wrapsLines)
                 } else {
                     SandboxedArtifactView(html: Self.document(for: artifact, content: content),
                                           allowsNetwork: inspector.networkArtifacts.contains(artifact.slug))

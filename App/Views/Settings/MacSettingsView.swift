@@ -473,6 +473,7 @@ private struct ChatPane: View {
     @AppStorage(PreferenceKey.keepChatAtBottom) private var keepChatAtBottom = SendScroll.keepsAtBottomByDefault
     @AppStorage(PreferenceKey.showsBotMainChat) private var showsBotMainChat = true
     @AppStorage(PreferenceKey.railShowsNames) private var railShowsNames = true
+    @AppStorage(PreferenceKey.wrapsCodeLines) private var wrapsCodeLines = false
 
     var body: some View {
         Form {
@@ -521,6 +522,12 @@ private struct ChatPane: View {
                 Toggle(isOn: $showUsage) {
                     Text("Show usage under replies")
                     Text("Tokens, cost and how full the context is, under each reply.")
+                }
+            }
+            Section("Inspector") {
+                Toggle(isOn: $wrapsCodeLines) {
+                    Text("Wrap lines in code files")
+                    Text("Long lines wrap to fit the Inspector instead of scrolling sideways.")
                 }
             }
         }

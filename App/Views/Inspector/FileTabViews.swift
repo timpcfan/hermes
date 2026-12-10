@@ -151,6 +151,8 @@ private struct FileEditorView: View {
     let inspector: InspectorModel
     let editor: FileEditorModel
 
+    @AppStorage(PreferenceKey.wrapsCodeLines) private var wrapsLines = false
+
     var body: some View {
         VStack(spacing: 0) {
             header
@@ -194,6 +196,22 @@ private struct FileEditorView: View {
             if editor.isEdited {
                 TagLabel(title: String(localized: "Edited"), style: .warning)
             }
+            // Ink while on, matching TurnChangesTabView's wrap toggle (`wrapLinesToggle`).
+            Button {
+                wrapsLines.toggle()
+            } label: {
+                Image(systemName: "text.word.spacing")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(wrapsLines ? Theme.inkForeground : Theme.primaryText)
+                    .frame(width: 28, height: 28)
+                    .background(wrapsLines ? Theme.ink : Theme.controlFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .help("Wrap Lines")
+            .accessibilityLabel("Wrap Lines")
+            .accessibilityValue(wrapsLines ? Text("On") : Text("Off"))
+            .accessibilityAddTraits(.isToggle)
             if editor.isEditable {
                 Button {
                     Task { await editor.save() }
@@ -229,6 +247,7 @@ private struct FileEditorView: View {
                 text: Binding(get: { editor.text }, set: { editor.text = $0 }),
                 language: editor.language,
                 isEditable: editor.isEditable,
+                wrapsLines: wrapsLines,
                 changedLines: CodeTextView.changedLines(from: editor.original, to: editor.text),
                 onCaretLine: { editor.caretLine = $0 }
             )
