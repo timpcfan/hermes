@@ -1119,13 +1119,16 @@ struct ComposerView: View {
             }
             if conversation.usesGateway, conversation.slashCatalog?.skills.isEmpty == false {
                 Divider()
+                // The slash menu opens on a `/` at the start of the field, so both write one only
+                // into an empty draft: words already written are never replaced. A `/` typed
+                // there by hand opens the same menu.
                 Button("Skills…", systemImage: "book.closed") {
                     showsAllSkills = true
-                    conversation.draft = "/"
+                    if conversation.draft.isEmpty { conversation.draft = "/" }
                     focused.wrappedValue = true
                 }
                 Button("Commands…", systemImage: "slash.circle") {
-                    conversation.draft = "/"
+                    if conversation.draft.isEmpty { conversation.draft = "/" }
                     focused.wrappedValue = true
                 }
                 Divider()
