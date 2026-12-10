@@ -242,7 +242,21 @@ final class PillUITextView: UITextView {
         onLayout?()
     }
 
+    private static let composerKeyActions: Set<Selector> = [
+        #selector(returnKey),
+        #selector(newlineKey),
+        #selector(modeMenuKey),
+        #selector(commandReturnKey),
+        #selector(upKey),
+        #selector(downKey),
+        #selector(tabKey),
+        #selector(escapeKey),
+    ]
+
     override var keyCommands: [UIKeyCommand]? {
+        // Yield Return, arrows, Tab and Escape to the input method while a word is being composed:
+        // `wantsPriorityOverSystemBehavior` would otherwise intercept them before the IME sees them.
+        guard markedTextRange == nil else { return nil }
         var commands = [
             UIKeyCommand(input: "\r", modifierFlags: [], action: #selector(returnKey)),
             UIKeyCommand(input: "\r", modifierFlags: .shift, action: #selector(newlineKey)),
@@ -263,26 +277,45 @@ final class PillUITextView: UITextView {
     }
 
     @objc private func returnKey() {
+        guard markedTextRange == nil else { return }
         if onKey?(.send) != true { insertText("\n") }
     }
 
     @objc private func newlineKey() {
+        guard markedTextRange == nil else { return }
         if onKey?(.newline) != true { insertText("\n") }
     }
 
     @objc private func modeMenuKey() {
+        guard markedTextRange == nil else { return }
         if onKey?(.modeMenu) != true { insertText("\n") }
     }
 
     /// ⌘Return: Send Next while a turn runs, otherwise Send.
     @objc private func commandReturnKey() {
+        guard markedTextRange == nil else { return }
         if onKey?(.sendNext) != true { _ = onKey?(.commandSend) }
     }
 
-    @objc private func upKey() { _ = onKey?(.up) }
-    @objc private func downKey() { _ = onKey?(.down) }
-    @objc private func tabKey() { if onKey?(.tab) != true { insertText("\t") } }
-    @objc private func escapeKey() { _ = onKey?(.escape) }
+    @objc private func upKey() {
+        guard markedTextRange == nil else { return }
+        _ = onKey?(.up)
+    }
+
+    @objc private func downKey() {
+        guard markedTextRange == nil else { return }
+        _ = onKey?(.down)
+    }
+
+    @objc private func tabKey() {
+        guard markedTextRange == nil else { return }
+        if onKey?(.tab) != true { insertText("\t") }
+    }
+
+    @objc private func escapeKey() {
+        guard markedTextRange == nil else { return }
+        _ = onKey?(.escape)
+    }
 
     override func copy(_ sender: Any?) {
         guard selectedRange.length > 0, let plainText else { return super.copy(sender) }
@@ -319,6 +352,9 @@ final class PillUITextView: UITextView {
     }
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        // Reject composer key commands while an input method is composing, even if UIKit cached
+        // `keyCommands` before marked text began.
+        if markedTextRange != nil, Self.composerKeyActions.contains(action) { return false }
         // Pictures and files paste as attachments; text keeps UITextView's own answer. Only the
         // clipboard's types are read here: its contents wait for the paste itself.
         if action == #selector(paste(_:)), isEditable {
