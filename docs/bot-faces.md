@@ -5,14 +5,10 @@ the moods and their motion, the sizes it is drawn at, and the moments where a fa
 is happening. A Bot keeps the same identity (shape, colour, eye colour) here and in Hermes
 Desktop.
 
-The look is flat: one body colour, two small eyes with a catchlight, and three dots in the body
-colour while the Bot thinks or works. There is no gradient, gloss, glow or shadow on a face; the
-life is in the motion.
-
-In this app the dots show only where the face stands alone (`BotFace(dots: true)`): a group's face
-strip, Talk, the compact Dynamic Island. Wherever words say what the Bot is doing (chats, rows, the
-toolbar, the jump pill), the face shows the mood without dots, so only one thing moves
-([chat.md](chat.md) §4a).
+The look is flat: one body colour and two small eyes with a catchlight. There is no gradient,
+gloss, glow or shadow on a face; the life is in the motion. While thinking, the face looks up with
+eyes narrowed by 26%, sways more slowly, and dims its body colour slightly (saturation −8%,
+lightness −5%) without changing eye contrast.
 
 **Attribution.** The shapes, the colour rules and the eye, catchlight and dot geometry are ported
 from Hermes Desktop's Bot Mode in [Hermes Agent](https://github.com/NousResearch/hermes-agent)
@@ -37,16 +33,17 @@ avatar renderer draw the same faces as the app. The public API of the view is
 `BotFace(appearance:size:mood:…)`; `BotAppearance(profile:shape:color:image:customized:)` builds
 the appearance from a Bot's `ui_meta["hermes-bots"]`.
 
-## 1. Geometry (40 × 44 box)
+## 1. Geometry (40 × 40 box)
 
-All numbers are in a 40-wide, 44-tall box and scale with `size` (`size` is the width; the height
-is `size × 1.1`, `FacePainter.height(forWidth:)`). The body and eyes sit in the top 40 × 40; the
-dots sit in the strip below.
+All numbers are in a 40-wide, 40-tall square box and scale with `size` (`size` is both width and
+height, `FacePainter.height(forWidth:)`). The body and eyes sit centred in the 40 × 40 frame.
 
-**Hermes's outlines** (`FaceGeometry.ring`) are closed paths sampled from Hermes's formulas.
-Angle `a` runs from −π/2, the centre is (20, 20), and the radius is `r(a)`:
+**Hermes's outlines** (`FaceGeometry.ring`) are closed paths sampled from Hermes's formulas for the
+seven Desktop shapes, plus eleven app-exclusive shapes (`blob`, `pebble`, `heart`, `gem`, `shield`,
+`leaf`, `flower`, `star`, `moon`, `chip`, `gear`). Angle `a` runs from −π/2, the centre is (20, 20),
+and the radius is `r(a)`:
 
-| Shape | r(a) |
+| Shape | r(a) / path |
 |---|---|
 | circle | 16.2 |
 | squircle | 16.2 / (\|cos a\|⁵ + \|sin a\|⁵)^(1/5) |
@@ -55,23 +52,32 @@ Angle `a` runs from −π/2, the centre is (20, 20), and the radius is `r(a)`:
 | hexagon | 16.2 × cos(π/6) / cos(a − (π/3)·round(a / (π/3))) |
 | cloud | fixed path `M11 32 a7.5 7.5 0 0 1 -1 -14.9 A9.5 9.5 0 0 1 29 12.5 A7 7 0 0 1 30 32 Z`, its arcs resolved the way SVG resolves them (`FaceGeometry.cloudArcs`) |
 | drop | cubic (20,3)(20,3)(6,20)(6,27), half-ellipse centre (20,27) radii 14 × 13.5, cubic back to (20,3) |
+| blob | 16 + 1.7·sin(3a) + 0.7·cos(5a) |
+| pebble | rx = 16.4·(1.04 − 0.14·cos 2a), ry = 15.2·(1.06 + 0.08·sin 2a) |
+| heart | x = 20 + 17.6·sin³t, y = clamp(21.0 − (12.6 cos t − 3.8 cos 2t − 1.5 cos 3t − 0.5 cos 4t), 5.5, 36.2) |
+| gem | 6-gon (20,3.5)…(4.8,11.5) + internal crown/pavilion facet strokes |
+| shield | chamfered shield (6,5)(34,5)(34,22)(22,34)(18,34)(6,22) |
+| leaf | ovate leaf rotated 8° (0.14 rad) around (20,20) + split midrib stroke |
+| flower | 15.6 + 1.85·cos(6a) + 0.35·sin(3a + 0.5) |
+| star | 14.6 + 3.0·cos(5·(a + π/2)) |
+| moon | outer arc (20,20, R=17.2) minus inner arc (32.8,7.4, r=10.4) |
+| chip | rounded rect (7.5,7.5,25,25, R=3.5) + 4×3 exterior pins + Pin-1 orange dot |
+| gear | 13.6 + 3.6·(0.5 + 0.5·sin(clamp(3.6·cos 6a, −1, 1)·π/2)) + upper-right orange arc |
 
 Hermes samples 52 points. Hermes's triangle reaches about 3 units above the box, and Desktop lets
 it overflow.
 
 **Hermes's eyes** are two ellipses at x 15.4 and 24.6, y 17.2 (y 22 on the cloud), rx 2.2 × ry
-2.3, with ry 2.6 while the Bot listens, thinks or works. A gaze offset moves both eyes together.
+2.3, with ry 2.6 while the Bot listens, thinks or works (multiplied by `lid`, which rests at 0.74
+while thinking). A gaze offset moves both eyes together.
 
 **Catchlight:** a circle of r 0.65 at (eye x − 0.6, eye y − 0.7). It follows the pupils.
 
 **Closed eyes:** a round-capped stroke 2 wide across each eye. Happy is the stroke curved up (^ ^);
 sleeping is curved down (‿ ‿).
 
-**Dots:** three circles of r 1.15 at x 16.4, 20 and 23.6, y 41.2, in the body colour. Their
-opacities wave (§3).
-
 **Photo Bots** (a picture avatar) are clipped to a rounded square with a 22% radius. They have no
-eyes or dots; their only motion is a slow breath (§3).
+eyes; their only motion is a slow breath (§3).
 
 ### 1.1 How the app fits the outlines (`FaceBody`)
 
@@ -92,8 +98,10 @@ an eye line per shape, as a share of the fitted body's height from its top:
 
 | Shape | Eye line |
 |---|---|
-| circle, squircle, hexagon | 0.44 |
-| pill | 0.46 |
+| circle, squircle, hexagon, blob, pebble, gem, shield, leaf, flower, gear | 0.44 |
+| pill, heart, chip | 0.46 |
+| star | 0.48 |
+| moon | 0.58 |
 | drop, cloud | 0.60 |
 | triangle | 0.62 |
 
@@ -154,8 +162,9 @@ A frame's pose (`FacePose`) is:
 | `lean` | Degrees the whole face rotates about the bottom centre of the body |
 | `breath` | The body's height against rest (1); the width gives back half as much |
 | `gazeX`, `gazeY` | Where the eyes look, in face units from their rest, clamped to the shape's gaze range |
-| `lid` | Eyelids, 1 open to 0 shut |
-| `dots` | The three dots' opacities |
+| `lid` | Eyelids, 1 open to 0 shut (0.74 at rest while thinking) |
+| `dots` | Kept at `(0, 0, 0)` for source compatibility; no longer drawn |
+| `tint` | Thinking dim strength, 0…1 (1 while thinking, 0 otherwise; body S −8%, L −5%, eyes unchanged) |
 
 `FacePose.of(mood, at: t, seed:)` gives the pose at `t` seconds on the shared clock. The seed is
 the hash of the Bot's profile name (`BotAppearance.seed`): it sets the face's own speed (0.9–1.1×)
@@ -172,26 +181,24 @@ a face looks the same whether it's drawn or played (§3, The clock and frame rat
 
 With `T = 2π × t` (t already scaled and offset by the seed):
 
-| Mood | Lean (°) | Breath | Gaze | One blink about every | Dots |
+| Mood | Lean (°) | Breath | Gaze | One blink about every | Tint |
 |---|---|---|---|---|---|
-| idle | 1.4 sin(T/6.3) + 0.5 sin(T/2.9) | 1 + 0.016 sin(T/3.6) | a new target every 2.6 s, reached in 0.12 s: 40% of the time straight ahead, else x within ±2.3, y within ±1.2 | 4.4 s | off |
-| listening | −1.6 + 0.6 sin(T/4.7) (leaning in) | 1 + 0.012 sin(T/3.2) | toward the composer: x 0.2…1.4, y 1.1…1.7, a new target every 1.9 s | 5.2 s | off |
-| thinking | 3.2 sin(T/4.1) | 1 + 0.014 sin(T/3.0) | up and to one side: x ±1.2…2.6, y −1.6…−2.4, a new target every 1.7 s, reached in 0.38 s | 3.4 s | wave, f = 2.2 |
-| working | 1.1 sin(T/1.8) | 1 + 0.012 sin(T/2.4) | reading along a line: x from −1.9 to +1.9 over 82% of each 1.25 s, then a quick return; y 0.85…1.35 per line | 3.1 s | wave, f = 2.6 |
-| happy | as idle | as idle | idle's x × 0.3, y −0.4 | none: ^ ^ eyes | off |
-| sleeping | 0 | still | y 0.6 | lids shut: ‿ ‿ eyes | off |
+| idle | 1.4 sin(T/6.3) + 0.5 sin(T/2.9) | 1 + 0.016 sin(T/3.6) | a new target every 2.6 s, reached in 0.12 s: 40% of the time straight ahead, else x within ±2.3, y within ±1.2 | 4.4 s | 0 |
+| listening | −1.6 + 0.6 sin(T/4.7) (leaning in) | 1 + 0.012 sin(T/3.2) | toward the composer: x 0.2…1.4, y 1.1…1.7, a new target every 1.9 s | 5.2 s | 0 |
+| thinking | 2.0 sin(T/4.6) | 1 + 0.011 sin(T/3.2) | up and to one side: x ±1.0…2.0, y −2.3…−2.8, a new target every 2.1 s, reached in 0.30 s | 3.8 s (× 0.74) | 1 |
+| working | 1.1 sin(T/1.8) | 1 + 0.012 sin(T/2.4) | reading along a line: x from −1.9 to +1.9 over 82% of each 1.25 s, then a quick return; y 0.85…1.35 per line | 3.1 s | 0 |
+| happy | as idle | as idle | idle's x × 0.3, y −0.4 | none: ^ ^ eyes | 0 |
+| sleeping | 0 | still | y 0.6 | lids shut: ‿ ‿ eyes | 0 |
 
 - **Glances** switch at an uneven moment of each stretch (between 15% and 75% of it) and ease out,
   so they never keep time.
 - **Blinks** land at an uneven moment of each interval (between 20% and 80%); 18% of them are
   double blinks, 0.26 s apart. The lids shut in 70 ms (ease-in), stay shut 50 ms and are open again
   by 240 ms (ease-out) (`FacePose.lidCurve`).
-- **Dots:** dot k (0, 1, 2) has opacity 0.2 + 0.8 · max(0, sin(f·t − 0.7k)), on the unscaled
-  clock. Hermes uses f = 2.4 for think and 2.6 for work.
 - **Eyes:** open eyes are 2.3 tall, 2.6 while listening, thinking or working, times `lid`. Below
   0.35 they are drawn as the closed stroke.
 - **Sleeping** (Bot Mode offline, the chat put to rest by the gateway, the Bot hidden): ‿ ‿ eyes,
-  the body and dots at 45% opacity, and no motion at all (the face's clock stops).
+  the body at 45% opacity, and no motion at all (the face's clock stops).
 - **Looking at something:** a view can pass `look`, a direction with each axis −1…1. It replaces
   the mood's gaze with up to 3.2 units each way (`FaceTarget.maxGaze`), except while sleeping.
 - **Switching mood or look** blends from the pose on screen over 0.4 s with ease-out
@@ -201,8 +208,8 @@ With `T = 2π × t` (t already scaled and offset by the seed):
 
 These live in `BotFace` and `FaceFrame`:
 
-- **Happy hop:** when the mood turns happy (or on a boop), the face rises 2.64 units (6% of its
-  height) in 0.12 s, then springs back (response 0.35, damping 0.6). The ^ ^ eyes hold for 1.2 s.
+- **Happy hop:** when the mood turns happy (or on a boop), the face rises 2.4 units (6% of its
+  40-unit height) in 0.12 s, then springs back (response 0.35, damping 0.6). The ^ ^ eyes hold for 1.2 s.
 - **Boop squash:** squash 1.12 × 0.86 in 0.09 s, stretch 0.92 × 1.1 by 0.22 s, then settle with a
   small overshoot by 0.6 s, scaled about the bottom of the body (§5.4).
 - **Voice squash:** while a Bot speaks in Talk, sy = 0.94 + 0.16 × level and sx = 2 − sy
@@ -246,9 +253,9 @@ These live in `BotFace` and `FaceFrame`:
 - A paused face shows the pose it is heading for with its eyes open, never a frame caught
   mid-blink or mid-change.
 - **Reduce Motion:** no lean, breath, glances, looks, hop, squash, sparkles or morph (a new shape
-  or colour shows at once). The blink and the dots stay. A boop gives happy eyes and the haptic
+  or colour shows at once). The blink and thinking dim stay. A boop gives happy eyes and the haptic
   only. Mood changes still blend over 0.4 s, which with Reduce Motion only moves the eyelids and
-  dots.
+  tint.
 
 ## 4. Sizes
 
@@ -272,9 +279,8 @@ These live in `BotFace` and `FaceFrame`:
 | Mention pills | 18 (15 in small pills), scaled with Dynamic Type |
 | Search results, passed rows in group chats | 16 |
 
-Below 24 pt the catchlights are hidden and the dots are drawn at 1.4× their radius, so they still
-read. Faces under 24 pt also hold still apart from their one-off blinks, and show busy moods with
-the dots frozen mid-wave.
+Below 24 pt the catchlights are hidden so they don't blur. Faces under 24 pt also hold still apart
+from their one-off blinks.
 
 ## 5. Moments in the app
 

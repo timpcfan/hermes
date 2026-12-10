@@ -140,14 +140,14 @@ struct BotSheet: View {
                 }
 
                 Section("Look") {
-                    // All seven shapes in one row, each a live face in the picked colour; the
+                    // All 18 shapes in a 6-column grid, each a live face in the picked colour; the
                     // highlight slides to the one picked.
-                    HStack(spacing: 0) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.isCompact ? 4 : 6), count: 6), spacing: 6) {
                         ForEach(BotAppearance.Shape.allCases, id: \.self) { shape in
                             Button {
                                 withAnimation(Theme.snappy) { draft.shape = shape }
                             } label: {
-                                // Each its own timing, so the row doesn't blink in unison.
+                                // Each its own timing, so the grid doesn't blink in unison.
                                 BotFace(appearance: BotAppearance(profile: "\(faceID)·\(shape.rawValue)", shape: shape.rawValue, color: draft.colorValue, customized: true), size: Self.isCompact ? 26 : 36)
                                     .padding(.vertical, 7)
                                     .frame(maxWidth: .infinity)

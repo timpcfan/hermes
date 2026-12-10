@@ -209,8 +209,8 @@ struct TurnActivityView: View {
 }
 
 /// The app icon: the white wing on black.
-/// A Bot's face in the Island and on the Lock Screen (`docs/bot-faces.md` §5.6): working with
-/// its dots while the turn runs, idle when it's done. Activities don't animate, so it's one frame.
+/// A Bot's face in the Island and on the Lock Screen (`docs/bot-faces.md` §5.6): working while
+/// the turn runs, idle when it's done. Activities don't animate, so it's one frame.
 struct IslandFace: View {
     let look: FaceLook
     let state: TurnActivityState
@@ -218,8 +218,7 @@ struct IslandFace: View {
 
     var body: some View {
         StillFace(look: look, mood: state.phase == .done ? .idle : .working, size: size, time: 0.6)
-            // Small faces: the body's box, the dots tucked under it.
-            .frame(width: size, height: size * 1.1)
+            .frame(width: size, height: FacePainter.height(forWidth: size))
     }
 }
 
