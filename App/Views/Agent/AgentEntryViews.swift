@@ -33,7 +33,6 @@ extension View {
 }
 
 /// Modal sheet to hide or restore profiles in the Rail / Strip on this device (`VERDICT.md` #23).
-/// Reuses `ProfilesSettingsSection` directly without duplicating its persistence logic.
 struct AgentManageProfilesSheet: View {
     let workspace: BotWorkspace
     @Environment(\.dismiss) private var dismiss
@@ -41,7 +40,7 @@ struct AgentManageProfilesSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                ProfilesSettingsSection(workspace: workspace, showsHeader: false)
+                ProfilesVisibilitySection(workspace: workspace)
             }
             .formStyle(.grouped)
             .navigationTitle("Manage Profiles")
@@ -60,6 +59,47 @@ struct AgentManageProfilesSheet: View {
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         #endif
+    }
+}
+
+/// Which profiles the rail and the iPhone's strip show on this device (`docs/inbox.md` §9,
+/// moved from Settings → Chat into View Agent / Rail `Manage Profiles…` per `VERDICT.md` #23).
+private struct ProfilesVisibilitySection: View {
+    let workspace: BotWorkspace
+
+    var body: some View {
+        Section {
+            // Spelled out from `orderedProfiles` (hidden ones included): this is where a profile
+            // comes back after Hide from Rail / Hide from Strip.
+            ForEach(workspace.orderedProfiles, id: \.self) { profile in
+                Toggle(isOn: binding(for: profile)) {
+                    HStack(spacing: 10) {
+                        ChatProfileAvatar(profile: profile, workspace: workspace, size: 26)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(profile)
+                            if workspace.isHomeProfile(named: profile) {
+                                Text("This gateway's own")
+                                    .font(.caption)
+                                    .foregroundStyle(Theme.secondaryText)
+                            }
+                        }
+                    }
+                }
+                // The rail always keeps one profile: the last one showing can't be turned off.
+                .disabled(!workspace.isProfileHidden(profile) && !workspace.canHideProfile(profile))
+            }
+        } footer: {
+            Text("A profile turned off here leaves the rail, the iPhone's strip and New Chat on this device only. Its chats stay on \(workspace.bot.name).")
+        }
+    }
+
+    private func binding(for profile: String) -> Binding<Bool> {
+        Binding(
+            get: { !workspace.isProfileHidden(profile) },
+            set: { shows in
+                if shows { workspace.showProfile(profile) } else { workspace.hideProfile(profile) }
+            }
+        )
     }
 }
 
