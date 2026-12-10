@@ -122,10 +122,10 @@ struct GetStartedCard: View {
 
     private func title(_ item: Item) -> String {
         switch item {
-        case .connect: String(localized: "Connect to your gateway")
+        case .connect: String(localized: "Connect to your server")
         case .aboutYou: String(localized: "Tell Hermes about you")
         case .runCommand: String(localized: "Let Hermes run a command")
-        case .meetBots: hasBotMode ? String(localized: "Meet your Bots") : String(localized: "Link Bot Mode")
+        case .meetBots: hasBotMode ? String(localized: "Meet your Bots") : String(localized: "Update your server")
         case .checkpoints: String(localized: "Turn on undo for files")
         case .cards: AppPlugin.widgets.words.checklist(workspace.bot.name).title
         }
@@ -136,10 +136,7 @@ struct GetStartedCard: View {
         case .connect:
             var version: String?
             if case .online(let number?) = workspace.connection { version = "Hermes \(number)" }
-            var parts = [workspace.bot.name, version].compactMap { $0 }
-            if workspace.bot.connectionKind == .legacyOnly {
-                parts.append(String(localized: "Compatibility mode"))
-            }
+            let parts = [workspace.bot.name, version].compactMap { $0 }
             return parts.joined(separator: " · ")
         case .aboutYou:
             return progress.isDone(.aboutYou) ? String(localized: "Saved to Memory") : String(localized: "So it can get to the point")
@@ -147,7 +144,7 @@ struct GetStartedCard: View {
             return String(localized: "It asks first, you approve: “\(Self.diskQuestion)”")
         case .meetBots:
             if !hasBotMode { return String(localized: "Bots, group chats and search by what was said") }
-            return botCount == 1 ? String(localized: "1 Bot is ready in Bot Mode") : String(localized: "\(botCount) Bots are ready in Bot Mode")
+            return botCount == 1 ? String(localized: "1 Bot is ready on this server") : String(localized: "\(botCount) Bots are ready on this server")
         case .checkpoints:
             return String(localized: "Checkpoints let you take back a turn")
         case .cards:

@@ -973,20 +973,6 @@ final class AppModel {
         var agentName: String?
     }
 
-    /// Checks an address and key before saving them, in the order a person would debug:
-    /// is anything there, is it Hermes, does the key work, is it new enough.
-    /// It goes on a connection of its own, so a proxy in front asks for the certificate being
-    /// tried even while the live connection to the same gateway is up.
-    nonisolated static func probe(baseURL: URL, apiKey: String) async throws -> ProbeResult {
-        let session = HermesClient.checkingSession()
-        defer { session.finishTasksAndInvalidate() }
-        let client = HermesClient(baseURL: baseURL, apiKey: apiKey, session: session)
-        let health = try await client.health()
-        let capabilities = try await client.capabilities()
-        guard capabilities.supportsNativeClient else { throw HermesError.unsupportedServer }
-        return ProbeResult(version: health.version, agentName: capabilities.model)
-    }
-
     struct BackendProbe: Sendable {
         var credential: BackendCredential?
         var version: String?

@@ -115,7 +115,11 @@ enum WelcomeDemo {
     /// A gateway that is never connected: the map's model needs one to hang off.
     private static let workspace: BotWorkspace = {
         let folder = FileManager.default.temporaryDirectory.appending(path: "welcome-demo", directoryHint: .isDirectory)
-        let bot = BotConfiguration(name: "Studio Mac", baseURL: URL(string: "http://127.0.0.1:8642")!, accent: "gold")
+        let bot = BotConfiguration(
+            name: "Studio Mac",
+            accent: "gold",
+            backend: BackendLink(url: URL(string: "http://127.0.0.1:9119")!, signIn: .automatic)
+        )
         let store = BotStore(fileURL: folder.appending(path: "bots.json"), keychain: KeychainStore(service: "co.caffeinatedcode.hermes.welcome-demo"))
         return BotWorkspace(bot: bot, apiKey: nil, store: store)
     }()

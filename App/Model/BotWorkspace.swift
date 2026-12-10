@@ -1942,8 +1942,11 @@ final class BotWorkspace: Identifiable {
             // Unreadable as the app started (a locked Keychain), and readable now.
             client = HermesClient(baseURL: baseURL, apiKey: key)
         }
-        // Backend-first: when a backend is configured, `roster` drives `connection` and initial
-        // data loading without touching the legacy API server (8642).
+        if bot.isAwaitingBackendMigration {
+            connection = .idle
+            return
+        }
+        // Backend-first: `roster` drives `connection` and initial data loading.
         if bot.backend != nil, let roster {
             if !quietly, roster.state.isFailed || roster.isSignInRequired {
                 roster.retryNow()
@@ -3174,9 +3177,8 @@ final class BotWorkspace: Identifiable {
     @ObservationIgnored private var networkRoute: RouteWatcher?
 
     func keepConnected() {
-        // Backend-first connections rely on `BotRoster`'s WebSocket heartbeat and RouteWatcher
-        // rather than polling the legacy API server (8642).
-        if bot.backend != nil {
+        // Backend connections rely on `BotRoster`'s WebSocket heartbeat and RouteWatcher.
+        if bot.backend != nil || bot.isAwaitingBackendMigration {
             roster?.connectIfNeeded(quietly: true)
             return
         }

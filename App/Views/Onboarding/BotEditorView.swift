@@ -47,28 +47,21 @@ struct BotEditorView: View {
     /// so a new address drops it.
     @State private var sessionAddress: URL?
     @State private var profile = ""
+    @State private var showsAdvanced = false
     @State private var userPickedSignIn = false
     @State private var isPopulating = false
-
-    // Advanced · Compatibility fallback (default collapsed).
-    @State private var showsCompatibility = false
-    @State private var address = ""
-    @State private var apiKey = ""
-    @State private var revealsKey = false
-    @State private var hasSavedLegacyKey = false
-    @State private var legacyKeyRemoved = false
 
     @State private var phase = Phase.idle
     @State private var confirmingDelete = false
     @State private var showsSetupHelp = false
     /// The connection check in flight; Cancel stops it before anything is saved.
     @State private var submitTask: Task<Void, Never>?
-    /// The fields hold the saved gateway already. Coming back from the Access page appears the
+    /// The fields hold the saved server already. Coming back from the Access page appears the
     /// form again, and filling it again would drop what was changed there, a new sign-in included.
     @State private var populated = false
     @FocusState private var focusedField: Field?
 
-    enum Field { case name, backend, backendUsername, backendSecret, profile, address, key }
+    enum Field { case name, backend, backendUsername, backendSecret, profile }
 
     enum Phase: Equatable {
         case idle
@@ -83,10 +76,6 @@ struct BotEditorView: View {
 
     private var backendURL: URL? {
         BackendLink.normalizedURL(from: backendAddress)
-    }
-
-    private var normalizedLegacyURL: URL? {
-        BotConfiguration.normalizedURL(from: address)
     }
 
     private var trimmedProfile: String? {
@@ -109,30 +98,19 @@ struct BotEditorView: View {
     }
 
     private var primaryURL: URL? {
-        backendURL ?? normalizedLegacyURL
+        backendURL
     }
 
     private var canSubmit: Bool {
         guard phase != .checking else { return false }
-        let trimmedBackend = backendAddress.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedBackend.isEmpty, backendURL == nil { return false }
-
-        let trimmedLegacyAddress = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedLegacyKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedLegacyAddress.isEmpty, normalizedLegacyURL == nil { return false }
-        if trimmedLegacyAddress.isEmpty, !trimmedLegacyKey.isEmpty { return false }
-
-        if normalizedLegacyURL != nil {
-            let needsKey = editingBot?.baseURL == nil || !hasSavedLegacyKey
-            if needsKey, trimmedLegacyKey.isEmpty { return false }
-        }
+        guard backendURL != nil else { return false }
 
         if access.method == .serviceToken,
            access.clientID.trimmingCharacters(in: .whitespaces).isEmpty || (access.typedSecret == nil && !access.hasSavedSecret) {
             return false
         }
 
-        return backendURL != nil || normalizedLegacyURL != nil
+        return true
     }
 
     private var isBackendInsecure: Bool {
@@ -145,21 +123,10 @@ struct BotEditorView: View {
         primaryURL?.host() ?? ""
     }
 
-    /// The gateway's name, as the status card says it.
+    /// The server's name, as the status card says it.
     private var accessName: String {
         let typed = name.trimmingCharacters(in: .whitespaces)
         return typed.isEmpty ? editingBot?.name ?? "Hermes" : typed
-    }
-
-    private var isLegacyInsecure: Bool {
-        guard let url = normalizedLegacyURL else { return false }
-        return url.scheme == "http" && !BotConfiguration.looksLocal(url.host() ?? "")
-    }
-
-    private var legacyFallbackChanged: Bool {
-        guard let bot = editingBot else { return normalizedLegacyURL != nil }
-        let typedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        return normalizedLegacyURL != bot.baseURL || !typedKey.isEmpty
     }
 
     var body: some View {
@@ -178,14 +145,29 @@ struct BotEditorView: View {
                 HStack(spacing: 14) {
                     BotAvatar(bot: BotConfiguration(name: name, accent: accent.rawValue), size: 52)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(editingBot == nil ? "Connect a Hermes backend" : "Edit gateway")
+                        Text(editingBot == nil ? "Connect a Hermes server" : "Edit server")
                             .font(.headline)
-                        Text("Your Hermes backend, from `hermes serve` or Hermes Desktop.")
+                        Text("Connect to a Hermes backend (`hermes serve` or Hermes Desktop).")
                             .font(.footnote)
                             .foregroundStyle(Theme.secondaryText)
                     }
                 }
                 .padding(.vertical, 4)
+            }
+
+            if let bot = editingBot, let migration = bot.needsBackendMigration, bot.backend == nil {
+                Section {
+                    Label {
+                        Text(migration.bannerMessage(serverName: bot.name))
+                            .font(.footnote)
+                            .foregroundStyle(Theme.primaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(Theme.warning)
+                    }
+                }
+                .listRowBackground(Theme.warningTint)
             }
 
             #if os(iOS)
@@ -197,7 +179,7 @@ struct BotEditorView: View {
                         Label("Scan Pairing Code", systemImage: "qrcode.viewfinder")
                     }
                 } footer: {
-                    Text("On a Mac running Hermes, choose Pair a Device from the gateway menu.")
+                    Text("On a Mac running Hermes, choose Pair a Device from the server menu.")
                 }
             }
             #endif
@@ -240,21 +222,35 @@ struct BotEditorView: View {
                 .padding(.vertical, 6)
             }
 
-            compatibilitySection
+            Section {
+                DisclosureGroup("Advanced", isExpanded: $showsAdvanced) {
+                    TextField("Profile", text: $profile, prompt: Text("Optional (primary)"))
+                        .focused($focusedField, equals: .profile)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                        .onSubmit(submit)
+                }
+            } footer: {
+                if showsAdvanced {
+                    Text("Leave empty to use the server's primary profile.")
+                }
+            }
 
             Section {
-                DisclosureGroup("Setting up the Hermes backend", isExpanded: $showsSetupHelp) {
+                DisclosureGroup("Setting up Hermes", isExpanded: $showsSetupHelp) {
                     SetupInstructions()
                 }
             }
 
             if let bot = editingBot {
                 Section {
-                    Button("Remove Gateway", role: .destructive) {
+                    Button("Remove Server", role: .destructive) {
                         confirmingDelete = true
                     }
                 } footer: {
-                    Text("Removes it from this device. Conversations stay on the gateway.")
+                    Text("Removes it from this device. Conversations stay on the server.")
                 }
                 .confirmationDialog("Remove \(bot.name)?", isPresented: $confirmingDelete, titleVisibility: .visible) {
                     Button("Remove", role: .destructive) {
@@ -274,7 +270,7 @@ struct BotEditorView: View {
             // The sign-in belongs to the address it was made for: a new one signs in again.
             if access.session != nil, url != sessionAddress { access.session = nil }
         }
-        .navigationTitle(editingBot == nil ? "Add Gateway" : "Edit Gateway")
+        .navigationTitle(editingBot == nil ? "Add Server" : "Edit Server")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -307,8 +303,6 @@ struct BotEditorView: View {
         .onChange(of: backendUsername) { clearFailure() }
         .onChange(of: backendPassword) { clearFailure() }
         .onChange(of: profile) { clearFailure() }
-        .onChange(of: address) { clearFailure() }
-        .onChange(of: apiKey) { clearFailure() }
         .interactiveDismissDisabled(phase == .checking)
     }
 
@@ -318,7 +312,7 @@ struct BotEditorView: View {
                 BotModeWarningCard(problem: problem, inset: true, check: { await checkBackend(debounce: false) })
                     .listRowSeparator(.hidden)
             }
-            TextField("Backend URL", text: $backendAddress, prompt: Text("127.0.0.1:9119 or https://…"))
+            TextField("Server URL", text: $backendAddress, prompt: Text("127.0.0.1:9119 or https://…"))
                 .focused($focusedField, equals: .backend)
                 .textContentType(.URL)
                 .autocorrectionDisabled()
@@ -343,13 +337,6 @@ struct BotEditorView: View {
                 signInChoice
                 signInFields
             }
-            TextField("Profile", text: $profile, prompt: Text("Optional (primary)"))
-                .focused($focusedField, equals: .profile)
-                .autocorrectionDisabled()
-                #if os(iOS)
-                .textInputAutocapitalization(.never)
-                #endif
-                .onSubmit(submit)
         } header: {
             Text("Connection")
         } footer: {
@@ -554,84 +541,8 @@ struct BotEditorView: View {
         }
     }
 
-    private var compatibilitySection: some View {
-        Section {
-            DisclosureGroup("Advanced · Compatibility fallback", isExpanded: $showsCompatibility) {
-                if editingBot?.baseURL != nil {
-                    Label("Compatibility fallback active", systemImage: "info.circle")
-                        .font(.footnote)
-                        .foregroundStyle(Theme.secondaryText)
-                }
-                TextField("API server URL", text: $address, prompt: Text("mac-mini.local:8642 or https://…"))
-                    .focused($focusedField, equals: .address)
-                    .textContentType(.URL)
-                    .autocorrectionDisabled()
-                    #if os(iOS)
-                    .keyboardType(.URL)
-                    .textInputAutocapitalization(.never)
-                    #endif
-                    .onSubmit { focusedField = .key }
-                HStack {
-                    Group {
-                        if revealsKey {
-                            TextField("API key", text: $apiKey, prompt: Text(legacyKeyPrompt))
-                        } else {
-                            SecureField("API key", text: $apiKey, prompt: Text(legacyKeyPrompt))
-                        }
-                    }
-                    .focused($focusedField, equals: .key)
-                    .textContentType(.password)
-                    .autocorrectionDisabled()
-                    #if os(iOS)
-                    .textInputAutocapitalization(.never)
-                    #endif
-                    .onSubmit(submit)
-                    Button {
-                        revealsKey.toggle()
-                    } label: {
-                        Image(systemName: revealsKey ? "eye.slash" : "eye")
-                            .foregroundStyle(Theme.secondaryText)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(revealsKey ? "Hide key" : "Show key")
-                }
-                if let url = normalizedLegacyURL, !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Text("Fallback: \(url.absoluteString)")
-                        .font(.footnote)
-                        .foregroundStyle(Theme.secondaryText)
-                }
-                if isLegacyInsecure {
-                    Label("Plain HTTP over the internet sends your API key unencrypted. Use HTTPS or a private network.", systemImage: "exclamationmark.shield")
-                        .font(.footnote)
-                        .foregroundStyle(Theme.warning)
-                }
-                if let bot = editingBot, bot.baseURL != nil {
-                    Button("Remove Saved API Key", role: .destructive) {
-                        removeSavedLegacyAPIKey(for: bot)
-                    }
-                    .disabled(!hasSavedLegacyKey)
-                    if legacyKeyRemoved {
-                        Text("Saved API key removed.")
-                            .font(.footnote)
-                            .foregroundStyle(Theme.secondaryText)
-                    }
-                }
-            }
-        } footer: {
-            if editingBot?.baseURL != nil, !showsCompatibility {
-                Text("Compatibility fallback active. Expand to view the legacy API server URL or remove the saved API key.")
-            } else {
-                Text("Optional fallback to the legacy API server (`hermes gateway`, port 8642) for older Hermes versions.")
-            }
-        }
-    }
-
     private var keepsBackendCredentialPrompt: String {
         editingBot?.backend != nil && editingBot?.backend?.signIn == signIn ? String(localized: "Unchanged") : ""
-    }
-
-    private var legacyKeyPrompt: String {
-        hasSavedLegacyKey ? String(localized: "Unchanged") : "API_SERVER_KEY"
     }
 
     /// `http://127.0.0.1:9119` → `127.0.0.1:9119`; HTTPS addresses stay as they are.
@@ -747,14 +658,16 @@ struct BotEditorView: View {
         name = bot.name
         accent = BotAccent(rawValue: bot.accent) ?? .gold
         profile = bot.profileName ?? ""
+        showsAdvanced = !profile.isEmpty
         if let link = bot.backend {
             backendAddress = Self.shortAddress(link.url)
             signIn = link.signIn
             backendUsername = link.username ?? ""
-        }
-        if let legacyURL = bot.baseURL {
-            address = legacyURL.absoluteString
-            hasSavedLegacyKey = app.apiKey(for: bot)?.isEmpty == false
+        } else if let suggested = bot.needsBackendMigration?.suggestedBackendURL {
+            // Prefill the suggested backend URL (same host, port 9119 on HTTP) for migrated records.
+            backendAddress = Self.shortAddress(suggested)
+            signIn = BackendLink(url: suggested, signIn: .automatic).isLoopback ? .automatic : .password
+            focusedField = .backend
         }
         access = GatewayAccessDraft(
             bot.access, hasSavedSecret: app.accessSecret(for: bot) != nil, identity: app.clientIdentity(for: bot),
@@ -763,22 +676,10 @@ struct BotEditorView: View {
         sessionAddress = bot.primaryURL
     }
 
-    private func removeSavedLegacyAPIKey(for bot: BotConfiguration) {
-        clearFailure()
-        do {
-            try app.clearLegacyAPIKey(for: bot.id)
-            apiKey = ""
-            hasSavedLegacyKey = false
-            legacyKeyRemoved = true
-        } catch {
-            phase = .failed(error.localizedDescription, suggestion: nil)
-        }
-    }
-
     /// What a check sends past the access gateway: the settings on screen, with the saved secret
     /// unless a new one was typed; and the addresses they go to.
     private func accessTrial(addresses: [URL]? = nil) -> (credentials: GatewayAccessRegistry.Credentials?, addresses: [URL]) {
-        let targets = addresses ?? [backendURL, normalizedLegacyURL].compactMap(\.self)
+        let targets = addresses ?? [backendURL].compactMap(\.self)
         return (access.credentials(savedSecret: savedAccessSecret), targets)
     }
 
@@ -798,22 +699,16 @@ struct BotEditorView: View {
 
     /// Check Again on the Access status card: checks the settings on screen, saving nothing.
     private func checkAccess() async {
-        let trial = accessTrial()
-        guard !trial.addresses.isEmpty else { return }
+        guard let url = backendURL else { return }
+        let trial = accessTrial(addresses: [url])
         do {
             try await GatewayAccessRegistry.shared.trying(trial.credentials, at: trial.addresses) {
-                if let url = backendURL {
-                    let existing = keepsBackendCredential ? editingBot.flatMap { app.backendCredential(for: $0) } : nil
-                    _ = try await AppModel.probeBackend(
-                        url: url, signIn: signIn,
-                        token: backendToken.trimmingCharacters(in: .whitespacesAndNewlines),
-                        username: backendUsername, password: backendPassword, existing: existing
-                    )
-                } else if let url = normalizedLegacyURL {
-                    let typedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let key = typedKey.isEmpty ? (editingBot.flatMap { app.apiKey(for: $0) } ?? "") : typedKey
-                    _ = try await AppModel.probe(baseURL: url, apiKey: key)
-                }
+                let existing = keepsBackendCredential ? editingBot.flatMap { app.backendCredential(for: $0) } : nil
+                _ = try await AppModel.probeBackend(
+                    url: url, signIn: signIn,
+                    token: backendToken.trimmingCharacters(in: .whitespacesAndNewlines),
+                    username: backendUsername, password: backendPassword, existing: existing
+                )
             }
             noteAccess(nil)
             if case .failed = phase { phase = .idle }
@@ -832,22 +727,17 @@ struct BotEditorView: View {
     }
 
     private func submit() {
-        guard canSubmit else { return }
+        guard canSubmit, let targetBackendURL = backendURL else { return }
         focusedField = nil // reveal the result, which sits under the fields
-        let targetBackendURL = backendURL
-        let targetLegacyURL = normalizedLegacyURL
         let targetSignIn = signIn
         let targetToken = backendToken.trimmingCharacters(in: .whitespacesAndNewlines)
         let targetUsername = backendUsername
         let targetPassword = backendPassword
         let targetProfile = trimmedProfile
-        let typedLegacyKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         let shouldKeepBackendCredential = keepsBackendCredential
-        let shouldProbeLegacy = targetLegacyURL != nil && (targetBackendURL == nil || legacyFallbackChanged)
         let editing = editingBot
         let existingBackendCredential = shouldKeepBackendCredential ? editing.flatMap { app.backendCredential(for: $0) } : nil
-        let effectiveLegacyKey = typedLegacyKey.isEmpty ? (editing.flatMap { app.apiKey(for: $0) } ?? "") : typedLegacyKey
-        let trial = accessTrial(addresses: [targetBackendURL, targetLegacyURL].compactMap(\.self))
+        let trial = accessTrial(addresses: [targetBackendURL])
         if access.method == .serviceToken, trial.credentials == nil {
             let problem = access.problem(savedSecret: savedAccessSecret)
             phase = .failed(problem ?? String(localized: "Check the service token in Access."), suggestion: nil)
@@ -858,52 +748,35 @@ struct BotEditorView: View {
         submitTask = Task {
             do {
                 let registry = GatewayAccessRegistry.shared
-                var link: BackendLink?
-                var credential: BackendCredential?
-                var detailParts: [String] = []
-                var detectedName: String?
-
-                if let targetBackendURL {
-                    let probe = try await registry.trying(trial.credentials, at: trial.addresses) {
-                        try await AppModel.probeBackend(
-                            url: targetBackendURL,
-                            signIn: targetSignIn,
-                            token: targetToken,
-                            username: targetUsername,
-                            password: targetPassword,
-                            existing: existingBackendCredential
-                        )
-                    }
-                    noteAccess(nil)
-                    link = BackendLink(
+                let probe = try await registry.trying(trial.credentials, at: trial.addresses) {
+                    try await AppModel.probeBackend(
                         url: targetBackendURL,
                         signIn: targetSignIn,
-                        username: targetSignIn == .password ? targetUsername : nil
+                        token: targetToken,
+                        username: targetUsername,
+                        password: targetPassword,
+                        existing: existingBackendCredential
                     )
-                    credential = shouldKeepBackendCredential ? nil : probe.credential
-                    detailParts.append(probe.version.map { "Connected to Hermes \($0)" } ?? "Connected")
-                    detailParts.append(probe.botCount == 1 ? "1 Bot" : "\(probe.botCount) Bots")
                 }
-
-                if shouldProbeLegacy, let targetLegacyURL {
-                    let result = try await registry.trying(trial.credentials, at: trial.addresses) {
-                        try await AppModel.probe(baseURL: targetLegacyURL, apiKey: effectiveLegacyKey)
-                    }
-                    noteAccess(nil)
-                    detectedName = result.agentName
-                    if detailParts.isEmpty {
-                        detailParts.append(result.version.map { "Connected to Hermes \($0)" } ?? "Connected")
-                    }
-                }
+                noteAccess(nil)
+                let link = BackendLink(
+                    url: targetBackendURL,
+                    signIn: targetSignIn,
+                    username: targetSignIn == .password ? targetUsername : nil
+                )
+                let credential = shouldKeepBackendCredential ? nil : probe.credential
+                let detail = [
+                    probe.version.map { "Connected to Hermes \($0)" } ?? "Connected",
+                    probe.botCount == 1 ? "1 Bot" : "\(probe.botCount) Bots",
+                ].joined(separator: " · ")
 
                 // Cancelled while checking: the person backed out, so nothing is saved.
                 guard !Task.isCancelled else { return }
 
                 let trimmedName = name.trimmingCharacters(in: .whitespaces)
                 let finalName = trimmedName.isEmpty
-                    ? (detectedName.map(Self.prettyName) ?? targetProfile.map(Self.prettyName) ?? "Hermes")
+                    ? (targetProfile.map(Self.prettyName) ?? "Hermes")
                     : trimmedName
-                let detail = detailParts.joined(separator: " · ")
                 phase = .connected(detail)
 
                 var added: BotConfiguration?
@@ -913,13 +786,13 @@ struct BotEditorView: View {
                     bot.backend = link
                     bot.access = access.access
                     bot.profile = targetProfile
-                    bot.baseURL = targetLegacyURL
-                    bot.legacy = targetLegacyURL != nil
-                    let clearsLegacyKey = targetLegacyURL == nil
+                    bot.baseURL = nil
+                    bot.legacy = false
+                    bot.needsBackendMigration = nil
                     try app.updateBot(
                         bot,
-                        apiKey: typedLegacyKey.isEmpty ? nil : typedLegacyKey,
-                        clearLegacyAPIKey: clearsLegacyKey,
+                        apiKey: nil,
+                        clearLegacyAPIKey: true,
                         backendCredential: credential,
                         accessSecret: access.typedSecret,
                         certificate: access.identity,
@@ -929,8 +802,6 @@ struct BotEditorView: View {
                 } else {
                     added = try app.addBot(
                         name: finalName,
-                        baseURL: targetLegacyURL,
-                        apiKey: targetLegacyURL == nil ? nil : effectiveLegacyKey,
                         accent: accent,
                         backend: link,
                         backendCredential: credential,
@@ -939,7 +810,7 @@ struct BotEditorView: View {
                         certificate: access.identity,
                         accessSession: access.savedSession,
                         profile: targetProfile,
-                        legacy: targetLegacyURL != nil
+                        legacy: false
                     )
                 }
                 try? await Task.sleep(for: .milliseconds(450))

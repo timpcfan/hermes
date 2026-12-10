@@ -6,8 +6,7 @@ import SwiftUI
 // The Mac's welcome window (`macWelcome`): the tour at the left; at the right, Hermes Agent on
 // this Mac if it's running, with Connect. Spec: docs/onboarding.md §6.
 
-/// Hermes Agent on this Mac: prefers the local `hermes serve` backend (`GET /api/status` on 9119),
-/// falling back to the legacy API server (`GET /v1/health` on 8642) only when no backend answers.
+/// Hermes Agent on this Mac: probes the local `hermes serve` backend (`GET /api/status` on 9119).
 @MainActor
 @Observable
 final class LocalGateway {
@@ -15,8 +14,6 @@ final class LocalGateway {
         case looking
         /// Local `hermes serve` backend is answering `/api/status`.
         case runningBackend(version: String?, authRequired: Bool)
-        /// Only the legacy API server (`hermes gateway`, 8642) is answering `/v1/health`.
-        case runningLegacy(version: String?)
         case notRunning
     }
 
@@ -31,11 +28,8 @@ final class LocalGateway {
     private(set) var isConnecting = false
     var message: String?
 
-    /// `-HERMES_LOCAL_GATEWAY`, `-HERMES_LOCAL_BACKEND`, `-HERMES_LOCAL_HOME` point these at a
-    /// mock server and a test folder (debug builds; never the real ~/.hermes in tests).
-    let apiURL: URL
+    /// `-HERMES_LOCAL_BACKEND` points this at a mock server in debug builds.
     let backendURL: URL
-    let home: URL
 
     init() {
         let defaults = UserDefaults.standard
@@ -48,10 +42,7 @@ final class LocalGateway {
         }
         // The address, not `localhost`: that name may reach a listener on IPv6's ::1 first, which
         // anything can take when Hermes listens on IPv4 only.
-        apiURL = override("HERMES_LOCAL_GATEWAY").flatMap(URL.init(string:)) ?? URL(string: "http://127.0.0.1:8642")!
         backendURL = override("HERMES_LOCAL_BACKEND").flatMap(URL.init(string:)) ?? URL(string: "http://127.0.0.1:\(BackendLink.defaultPort)")!
-        home = override("HERMES_LOCAL_HOME").map { URL(fileURLWithPath: $0) }
-            ?? FileManager.default.homeDirectoryForCurrentUser.appending(path: ".hermes", directoryHint: .isDirectory)
     }
 
     /// "127.0.0.1:9119".
@@ -59,16 +50,8 @@ final class LocalGateway {
         [backendURL.host(), backendURL.port.map(String.init)].compactMap { $0 }.joined(separator: ":")
     }
 
-    /// "127.0.0.1:8642".
-    var apiAddress: String {
-        [apiURL.host(), apiURL.port.map(String.init)].compactMap { $0 }.joined(separator: ":")
-    }
-
-    /// Address of the detected local server: backend first, legacy API server only as fallback.
-    var address: String {
-        if case .runningLegacy = state { return apiAddress }
-        return backendAddress
-    }
+    /// Address of the detected local backend.
+    var address: String { backendAddress }
 
     var defaultName: String {
         Host.current().localizedName ?? String(localized: "This Mac")
@@ -78,13 +61,12 @@ final class LocalGateway {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 2.5
         configuration.timeoutIntervalForResource = 4
-        // Unauthenticated, but these ask this Mac's own Hermes: an answer that redirects
+        // Unauthenticated, but this asks this Mac's own Hermes: an answer that redirects
         // elsewhere isn't followed.
         return URLSession(configuration: configuration, delegate: SameOriginRedirects.shared, delegateQueue: nil)
     }()
 
-    /// Probes the local Hermes backend (`127.0.0.1:9119/api/status`) first; checks the legacy
-    /// API server (`127.0.0.1:8642/v1/health`) only when no local backend answers.
+    /// Probes the local Hermes backend (`127.0.0.1:9119/api/status`).
     func look() async {
         state = .looking
         if let (data, response) = try? await Self.session.data(from: backendURL.appending(path: "api/status")),
@@ -96,22 +78,13 @@ final class LocalGateway {
             state = .runningBackend(version: version, authRequired: authRequired)
             return
         }
-        if let (data, response) = try? await Self.session.data(from: apiURL.appending(path: "v1/health")),
-           (response as? HTTPURLResponse)?.statusCode == 200 {
-            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-            let version = json?["version"] as? String
-            state = .runningLegacy(version: version)
-            return
-        }
         state = .notRunning
     }
 
     /// Connects in one click:
-    /// - Ungated local backend: probes with `.automatic` and creates a pure-backend record (no
-    ///   `~/.hermes/.env` API key or `gateway.pid` required).
+    /// - Ungated local backend: probes with `.automatic` and creates a backend record.
     /// - Gated local backend: returns `.needsSignIn` without creating a record so the caller opens
     ///   `BotEditorView` prefilled with the local backend address.
-    /// - Legacy-only API server: verifies `LocalListener` and reads `API_SERVER_KEY` from `.env`.
     @discardableResult
     func connect(app: AppModel) async -> ConnectOutcome {
         switch state {
@@ -138,49 +111,9 @@ final class LocalGateway {
                 return .failed
             }
 
-        case .runningLegacy:
-            isConnecting = true
-            defer { isConnecting = false }
-            guard let pid = LocalListener.recordedPID(inHome: home), LocalListener.listens(pid: pid, port: apiURL.port ?? 80) else {
-                message = String(localized: "Something other than Hermes Agent is answering on \(apiAddress). Quit it or restart Hermes Agent, then try again.")
-                return .failed
-            }
-            guard let key = Self.apiKey(in: home.appending(path: ".env")) else {
-                message = String(localized: "Hermes Agent on this Mac has no API key yet. Set API_SERVER_KEY in ~/.hermes/.env, restart it, then try again.")
-                return .failed
-            }
-            do {
-                _ = try await AppModel.probe(baseURL: apiURL, apiKey: key)
-                try app.addBot(name: defaultName, baseURL: apiURL, apiKey: key, accent: .gold, legacy: true)
-                return .connected
-            } catch {
-                message = (error as? HermesError)?.errorDescription ?? error.localizedDescription
-                return .failed
-            }
-
         case .looking, .notRunning:
             return .failed
         }
-    }
-
-    /// `API_SERVER_KEY` from a dotenv file: `KEY=value`, `export KEY=value`, quoted or not.
-    nonisolated static func apiKey(in file: URL) -> String? {
-        guard let text = try? String(contentsOf: file, encoding: .utf8) else { return nil }
-        for raw in text.split(whereSeparator: \.isNewline) {
-            var line = raw.trimmingCharacters(in: .whitespaces)
-            if line.hasPrefix("#") { continue }
-            if line.hasPrefix("export ") { line = String(line.dropFirst(7)).trimmingCharacters(in: .whitespaces) }
-            guard let equals = line.firstIndex(of: "="),
-                  line[..<equals].trimmingCharacters(in: .whitespaces) == "API_SERVER_KEY" else { continue }
-            var value = line[line.index(after: equals)...].trimmingCharacters(in: .whitespaces)
-            if let quote = value.first, quote == "\"" || quote == "'", value.count >= 2, value.last == quote {
-                value = String(value.dropFirst().dropLast())
-            } else if let comment = value.range(of: " #") {
-                value = String(value[..<comment.lowerBound]).trimmingCharacters(in: .whitespaces)
-            }
-            return value.isEmpty ? nil : value
-        }
-        return nil
     }
 }
 
@@ -276,7 +209,7 @@ struct MacWelcomeView: View {
             localCard
                 .padding(.top, 18)
             HStack(spacing: 12) {
-                Button("Connect to Another Gateway…") { router?.sheet = .addGateway }
+                Button("Connect to Another Server…") { router?.sheet = .addGateway }
                     .buttonBorderShape(.capsule)
                 // The monitor link is the app's own: it opens with no gateway at all.
                 Button(statsString("View Stats")) { router?.sheet = .monitoring }
@@ -348,35 +281,6 @@ struct MacWelcomeView: View {
                 .controlSize(.large)
                 .keyboardShortcut(.defaultAction)
                 .disabled(local.isConnecting)
-            case .runningLegacy(let version):
-                HStack(alignment: .top, spacing: 10) {
-                    Circle()
-                        .fill(Theme.success)
-                        .frame(width: 8, height: 8)
-                        .padding(4)
-                        .background(Theme.success.opacity(0.18), in: Circle())
-                        .padding(.top, 2)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Hermes Agent is running on this Mac")
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(Theme.primaryText)
-                        Text(runningLegacyDetail(version: version))
-                            .font(.system(size: 12))
-                            .foregroundStyle(Theme.secondaryText)
-                    }
-                }
-                Button {
-                    Task { await local.connect(app: app) }
-                } label: {
-                    Text("Connect")
-                        .font(.system(size: 13, weight: .semibold))
-                        .frame(maxWidth: .infinity, minHeight: 22)
-                }
-                .inkDefaultButton()
-                .buttonBorderShape(.capsule)
-                .controlSize(.large)
-                .keyboardShortcut(.defaultAction)
-                .disabled(local.isConnecting)
             case .notRunning:
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Hermes Agent isn't running on this Mac")
@@ -405,13 +309,6 @@ struct MacWelcomeView: View {
     /// "Hermes 0.21.6 · 127.0.0.1:9119" (or "… · Sign-in required").
     private func runningBackendDetail(version: String?, authRequired: Bool) -> String {
         [version.map { "Hermes \($0)" }, local.backendAddress, authRequired ? String(localized: "Sign-in required") : nil]
-            .compactMap { $0 }
-            .joined(separator: " · ")
-    }
-
-    /// "Hermes 0.21.6 · 127.0.0.1:8642 · Compatibility mode".
-    private func runningLegacyDetail(version: String?) -> String {
-        [version.map { "Hermes \($0)" }, local.apiAddress, String(localized: "Compatibility mode")]
             .compactMap { $0 }
             .joined(separator: " · ")
     }

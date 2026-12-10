@@ -1135,7 +1135,9 @@ struct ConnectionBanner: View {
     @State private var showsBackendAccessGuidance = false
 
     var body: some View {
-        if case .failed(let error) = workspace.connection, let refusal = error.accessRefusal {
+        if let migration = workspace.bot.needsBackendMigration, workspace.bot.backend == nil {
+            backendMigrationBanner(migration)
+        } else if case .failed(let error) = workspace.connection, let refusal = error.accessRefusal {
             accessBanner(refusal)
         } else if case .failed(let error) = workspace.connection {
             HStack(spacing: 10) {
@@ -1153,7 +1155,7 @@ struct ConnectionBanner: View {
                 }
                 Spacer(minLength: 8)
                 if error == .missingAPIKey || error == .unauthorized || Self.needsSignIn(error) {
-                    Button(Self.needsSignIn(error) ? "Sign In…" : "Edit Gateway") {
+                    Button(Self.needsSignIn(error) ? "Sign In…" : "Edit Server") {
                         router?.sheet = .editGateway(workspace.bot)
                     }
                     .cardButton()
@@ -1177,6 +1179,34 @@ struct ConnectionBanner: View {
             .padding(.top, 4)
             .frame(maxWidth: Theme.readableWidth + 40)
         }
+    }
+
+    /// Orange migration banner for a preserved legacy-only record awaiting a Hermes backend address.
+    private func backendMigrationBanner(_ migration: BotConfiguration.BackendMigration) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(Theme.warning)
+                .accessibilityHidden(true)
+            Text(migration.bannerMessage(serverName: workspace.bot.name))
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(Theme.primaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Button("Update Server…") {
+                router?.sheet = .editGateway(workspace.bot)
+            }
+            .inkFilledButton()
+            .controlSize(.small)
+        }
+        .padding(12)
+        .background(Theme.warningTint, in: .rect(cornerRadius: 16))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16)
+                .strokeBorder(Theme.warning.opacity(0.35), lineWidth: 1)
+        )
+        .padding(.horizontal, 12)
+        .padding(.top, 4)
+        .frame(maxWidth: Theme.readableWidth + 40)
     }
 
     /// An access gateway or proxy turned the app away before Hermes saw it (`accessTokenBanner`,

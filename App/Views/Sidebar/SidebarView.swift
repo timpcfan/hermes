@@ -997,15 +997,17 @@ struct GatewayMenuContent: View {
         }
     }
 
-    /// "Connected · Bot Mode" for this window's gateway; the address for the others.
+    /// Connection state for this window's server; the address for the others.
     private func subtitle(for bot: BotConfiguration) -> String {
         guard bot.id == workspace.id else { return bot.displayAddress }
-        let state: String = switch workspace.connection {
+        if bot.isAwaitingBackendMigration {
+            return String(localized: "Update server address")
+        }
+        return switch workspace.connection {
         case .online: String(localized: "Connected")
         case .connecting, .idle: String(localized: "Connecting…")
         case .failed: String(localized: "Offline")
         }
-        return bot.backend == nil ? state : String(localized: "\(state) · Bot Mode")
     }
 }
 
@@ -1320,6 +1322,15 @@ struct ConnectionStatus {
     let detail: String?
 
     init(_ workspace: BotWorkspace) {
+        if workspace.bot.isAwaitingBackendMigration {
+            self.init(
+                color: Theme.warning,
+                line: String(localized: "Update server address"),
+                title: String(localized: "Update needed"),
+                detail: String(localized: "Backend address needed")
+            )
+            return
+        }
         if workspace.sidebarMode == .bots, let roster = workspace.roster {
             self.init(roster: roster, botName: workspace.bot.name, hasLegacyChats: workspace.hasLegacyAPIKey)
         } else {
