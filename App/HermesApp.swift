@@ -150,6 +150,20 @@ struct HermesApp: App {
         .defaultSize(width: 760, height: 680)
         .windowToolbarStyle(.unified(showsTitle: true))
 
+        // The whole Inspector in its own window, bound 1:1 to a main window (`docs/inspector.md` §1).
+        WindowGroup("Inspector", for: InspectorPanelWindowRef.self) { $ref in
+            if let ref {
+                InspectorPanelWindow(ref: ref)
+                    .environment(model)
+                    .pausesMotionWhenAway()
+            }
+        }
+        .defaultSize(
+            width: CGFloat(InspectorWindowRouting.defaultWindowWidth),
+            height: CGFloat(InspectorWindowRouting.defaultWindowHeight)
+        )
+        .windowToolbarStyle(.unified(showsTitle: true))
+
         // A call (`macTalk`, `docs/voice.md` §4.5): its own small window, over every app.
         Window("Talk", id: TalkCenter.windowID) {
             TalkWindowContent()

@@ -281,4 +281,41 @@ struct InspectorTests {
         #expect(InspectorCodeLayout.tabChipMaxTitleWidth(tabCount: 2) == 160)
         #expect(InspectorCodeLayout.tabChipMaxTitleWidth(tabCount: 5) == 160)
     }
+
+    @Test func presentationModeAndWindowRouting() {
+        #expect(InspectorPresentationMode.allCases == [.panel, .window])
+        #expect(InspectorPresentationMode.defaultMode == .panel)
+        #expect(InspectorPresentationMode.panel.rawValue == "panel")
+        #expect(InspectorPresentationMode.window.rawValue == "window")
+
+        // Default docked panel mode preserves existing panel routes and sidebar crowding.
+        #expect(InspectorWindowRouting.route(.toggle, mode: .panel) == .togglePanel)
+        #expect(InspectorWindowRouting.route(.toolbarTap, mode: .panel) == .togglePanel)
+        #expect(InspectorWindowRouting.route(.openAddress, mode: .panel) == .presentPanel)
+        #expect(InspectorWindowRouting.route(.showTerminal, mode: .panel) == .presentPanel)
+        #expect(InspectorWindowRouting.route(.selectTab, mode: .panel) == .presentPanel)
+        #expect(InspectorWindowRouting.route(.hermesAutoOpen, mode: .panel) == .presentPanel)
+        #expect(InspectorWindowRouting.docksInspectorInMainWindow(usesPanel: true, mode: .panel))
+        #expect(InspectorWindowRouting.mainWindowReportsInspectorOpen(usesPanel: true, isPresented: true, mode: .panel))
+
+        // Separate window mode routes to the independent window and never collapses the sidebar.
+        #expect(InspectorWindowRouting.route(.toggle, mode: .window) == .openOrCloseWindow)
+        #expect(InspectorWindowRouting.route(.toolbarTap, mode: .window) == .openAndFrontWindow(stealFocus: true))
+        #expect(InspectorWindowRouting.route(.openAddress, mode: .window) == .openAndFrontWindow(stealFocus: true))
+        #expect(InspectorWindowRouting.route(.showTerminal, mode: .window) == .openAndFrontWindow(stealFocus: true))
+        #expect(InspectorWindowRouting.route(.selectTab, mode: .window) == .openAndFrontWindow(stealFocus: true))
+        #expect(InspectorWindowRouting.route(.hermesAutoOpen, mode: .window) == .openAndFrontWindow(stealFocus: false))
+        #expect(!InspectorWindowRouting.docksInspectorInMainWindow(usesPanel: true, mode: .window))
+        #expect(!InspectorWindowRouting.mainWindowReportsInspectorOpen(usesPanel: true, isPresented: true, mode: .window))
+
+        // Popup window placement: visible only while open and not minimized.
+        #expect(InspectorWindowRouting.popupWindowIsVisible(isOpen: true, isMinimized: false))
+        #expect(!InspectorWindowRouting.popupWindowIsVisible(isOpen: true, isMinimized: true))
+        #expect(!InspectorWindowRouting.popupWindowIsVisible(isOpen: false, isMinimized: false))
+        #expect(InspectorWindowRouting.defaultWindowWidth == 860)
+        #expect(InspectorWindowRouting.defaultWindowHeight == 700)
+        #expect(InspectorWindowRouting.minWindowWidth >= 480)
+        // Default 860 pt popup exceeds the 760 pt auto file-tree threshold for two-column reading.
+        #expect(InspectorCodeLayout.showsFileTree(panelWidth: InspectorWindowRouting.defaultWindowWidth, manualOverride: nil))
+    }
 }

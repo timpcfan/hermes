@@ -152,6 +152,15 @@ final class InspectorModel {
     var showsAddressPrompt = false
     /// Where this Inspector shows now; Hermes's requests are declined (4404) when it can't be seen.
     var placement = Placement.hidden
+    /// Raised whenever a user action or Hermes tool asks to show this Inspector, so a separate Mac
+    /// window can open or come forward even when `isPresented` was already true.
+    struct PresentationRequest: Equatable {
+        var id = UUID()
+        var stealFocus: Bool
+    }
+    var presentRequest: PresentationRequest?
+    /// Bumped when `Hide Inspector` or `toggle()` asks to hide the Inspector.
+    var hideRequestCount = 0
     /// Tabs dragged out into their own window (Mac).
     private(set) var detachedTabs: Set<String> = []
     /// Tabs Hermes opened: the ink dot while it works.
@@ -283,9 +292,16 @@ final class InspectorModel {
         detachedTabs.remove(tab.id)
         showsOpenGrid = false
         select(tab.id)
-        if present { withAnimation(Theme.snappy) { isPresented = true } }
+        if present { requestPresent(stealFocus: !byHermes) }
         save()
         return tab
+    }
+
+    /// Presents this Inspector, recording whether the caller is the person (`stealFocus: true`) or
+    /// Hermes (`stealFocus: false`) so separate-window mode can avoid interrupting chat typing.
+    func requestPresent(stealFocus: Bool = true) {
+        withAnimation(Theme.snappy) { isPresented = true }
+        presentRequest = PresentationRequest(stealFocus: stealFocus)
     }
 
     func select(_ id: String) {
@@ -345,9 +361,10 @@ final class InspectorModel {
     func toggle() {
         if isPresented {
             withAnimation(Theme.snappy) { isPresented = false }
+            hideRequestCount += 1
         } else {
             if tabs.isEmpty { showsOpenGrid = true }
-            withAnimation(Theme.snappy) { isPresented = true }
+            requestPresent(stealFocus: true)
         }
     }
 
@@ -546,30 +563,30 @@ final class InspectorModel {
         await screenController().refreshStatus()
     }
 
-    /// Opens a kind from the + menu.
-    func open(_ kind: InspectorTab.Kind) {
+    /// Opens a kind from the + menu or Hermes's `pane.reveal`.
+    func open(_ kind: InspectorTab.Kind, byHermes: Bool = false) {
         switch kind {
         case .files:
             guard let folder = workingFolder else { return }
-            open(.files, key: folder, title: ProjectPath.lastComponent(folder))
+            open(.files, key: folder, title: ProjectPath.lastComponent(folder), byHermes: byHermes)
         case .changes:
             guard let folder = workingFolder else { return }
-            open(.changes, key: folder, title: String(localized: "Changes"))
+            open(.changes, key: folder, title: String(localized: "Changes"), byHermes: byHermes)
         case .terminal:
-            openTerminal()
+            openTerminal(byHermes: byHermes)
         case .screen:
-            open(.screen, key: "bot", title: String(localized: "Screen"))
+            open(.screen, key: "bot", title: String(localized: "Screen"), byHermes: byHermes)
         case .plan:
-            open(.plan, key: "plan", title: String(localized: "Plan"))
+            open(.plan, key: "plan", title: String(localized: "Plan"), byHermes: byHermes)
         case .team:
             guard let team = conversation?.helpers.teams.last else { return }
             openTeam(team.id)
         case .sources:
-            open(.sources, key: "sources", title: String(localized: "Sources"))
+            open(.sources, key: "sources", title: String(localized: "Sources"), byHermes: byHermes)
         case .preview:
             showsAddressPrompt = true
         case .browser:
-            showBrowser(byHermes: false)
+            showBrowser(byHermes: byHermes)
         case .turnChanges:
             guard let key = conversation?.latestChangesKey else { return }
             showChanges(turn: key)
@@ -673,9 +690,9 @@ final class InspectorModel {
         }
     }
 
-    func openChanges(scope: ReviewScope = .lastTurn, file: String? = nil) {
+    func openChanges(scope: ReviewScope = .lastTurn, file: String? = nil, byHermes: Bool = false) {
         guard let folder = workingFolder else { return }
-        let tab = open(.changes, key: folder, title: String(localized: "Changes"))
+        let tab = open(.changes, key: folder, title: String(localized: "Changes"), byHermes: byHermes)
         let model = changes(for: tab)
         model.scope = scope
         if let file { model.selectedFile = file }
@@ -687,7 +704,7 @@ final class InspectorModel {
         if let existing = (pins.tabs + ownTabs).first(where: { $0.kind == .preview && target.matches($0.key) }) {
             detachedTabs.remove(existing.id)
             select(existing.id)
-            withAnimation(Theme.snappy) { isPresented = true }
+            requestPresent(stealFocus: true)
         } else {
             open(.preview, key: url, title: label ?? target.displayURL)
         }
@@ -700,7 +717,7 @@ final class InspectorModel {
         let target = PreviewTarget(trimmed)
         if let existing = tabs.first(where: { $0.kind == .preview && PreviewTarget($0.key).matches(trimmed) }) {
             select(existing.id)
-            withAnimation(Theme.snappy) { isPresented = true }
+            requestPresent(stealFocus: true)
             return
         }
         open(.preview, key: trimmed, title: target.displayURL)
@@ -795,10 +812,10 @@ final class InspectorModel {
     /// `pane.reveal {pane}`: Hermes asks to show a part of the panel.
     func paneReveal(_ pane: String) {
         switch pane {
-        case "files": open(.files)
-        case "terminal": open(.terminal)
-        case "review": openChanges(scope: .lastTurn)
-        case "screen": open(.screen)
+        case "files": open(.files, byHermes: true)
+        case "terminal": open(.terminal, byHermes: true)
+        case "review": openChanges(scope: .lastTurn, byHermes: true)
+        case "screen": open(.screen, byHermes: true)
         default: break
         }
     }
@@ -807,7 +824,7 @@ final class InspectorModel {
     /// the chat, unless the sheet is already up.
     private func present(byHermes: Bool) {
         #if os(macOS)
-        withAnimation(Theme.snappy) { isPresented = true }
+        requestPresent(stealFocus: !byHermes)
         #else
         if prefersPanel { withAnimation(Theme.snappy) { isPresented = true } }
         #endif

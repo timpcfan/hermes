@@ -11,6 +11,12 @@ struct InspectorPresentation: ViewModifier {
     let usesPanel: Bool
 
     @Environment(WindowRouter.self) private var router: WindowRouter?
+    #if os(macOS)
+    @Environment(AppModel.self) private var app
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismissWindow) private var dismissWindow
+    @AppStorage(PreferenceKey.inspectorPresentationMode) private var inspectorMode = InspectorPresentationMode.defaultMode
+    #endif
     /// The window's width, for the panel's 60% limit. Never the chat's own: the panel's column
     /// would then size itself from its own width, around and around.
     @Environment(\.windowWidth) private var windowWidth
@@ -23,6 +29,14 @@ struct InspectorPresentation: ViewModifier {
 
     private var inspector: InspectorModel { conversation.inspector }
 
+    private var docksInMainWindow: Bool {
+        #if os(macOS)
+        InspectorWindowRouting.docksInspectorInMainWindow(usesPanel: usesPanel, mode: inspectorMode)
+        #else
+        usesPanel
+        #endif
+    }
+
     private var maxPanelWidth: CGFloat {
         max(380, windowWidth > 0 ? windowWidth * 0.6 : 720)
     }
@@ -31,7 +45,7 @@ struct InspectorPresentation: ViewModifier {
     /// chat, under the toolbar (`docs/inspector.md` §1, `macNarrowInspector600`).
     private var opensOverChat: Bool {
         #if os(macOS)
-        usesPanel && (router?.layout.inspectorOverlays ?? false)
+        docksInMainWindow && (router?.layout.inspectorOverlays ?? false)
         #else
         false
         #endif
@@ -40,27 +54,39 @@ struct InspectorPresentation: ViewModifier {
     func body(content: Content) -> some View {
         let inspector = inspector
         let isOverChat = overChat
+        let docked = docksInMainWindow
         content
             #if os(macOS)
-            .environment(\.panelOverChat, isOverChat && inspector.isPresented)
+            .environment(\.panelOverChat, docked && isOverChat && inspector.isPresented)
             .overlay {
-                if isOverChat, inspector.isPresented {
+                if docked, isOverChat, inspector.isPresented {
                     InspectorOverChat(inspector: inspector, conversation: conversation, workspace: workspace)
                         .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
                 }
             }
-            .animation(reduceMotion ? nil : Theme.snappy, value: isOverChat && inspector.isPresented)
+            .animation(reduceMotion ? nil : Theme.snappy, value: docked && isOverChat && inspector.isPresented)
             // One panel covers the chat at a time: the sidebar coming over it puts this one away
             // (`WindowLayout.inspectorChanged` does the reverse).
             .onChange(of: router?.layout.showsSidebarOver ?? false) { _, shows in
-                if shows, overChat { inspector.isPresented = false }
+                if shows, docked, overChat { inspector.isPresented = false }
+            }
+            .onChange(of: inspectorMode) { oldMode, newMode in
+                handleModeSwitch(from: oldMode, to: newMode)
+            }
+            .onChange(of: inspector.presentRequest) { _, request in
+                guard inspectorMode == .window, let request else { return }
+                presentSeparateWindow(stealFocus: request.stealFocus)
+            }
+            .onChange(of: inspector.hideRequestCount) { _, _ in
+                guard inspectorMode == .window else { return }
+                closeSeparateWindow()
             }
             #endif
             .inspector(isPresented: Binding(
-                get: { usesPanel && !isOverChat && inspector.isPresented },
+                get: { docked && !isOverChat && inspector.isPresented },
                 // The column going because the window narrowed isn't the person closing it: the
                 // panel moves over the chat. The width is read now, not when the body ran.
-                set: { if !$0, usesPanel, !opensOverChat { inspector.isPresented = false } }
+                set: { if !$0, docked, !opensOverChat { inspector.isPresented = false } }
             )) {
                 InspectorPanel(inspector: inspector, conversation: conversation, workspace: workspace, style: .panel)
                     .modifier(PanelChrome())
@@ -91,7 +117,13 @@ struct InspectorPresentation: ViewModifier {
                 syncPlacement()
             }
             .onDisappear {
+                #if os(macOS)
+                if inspectorMode == .panel || !isPopupWindowOpen {
+                    inspector.placement = .hidden
+                }
+                #else
                 inspector.placement = .hidden
+                #endif
                 router?.inspectorIsOpen = false
             }
             // The Team opens as a tab (`docs/helpers.md`: the Team inspector became the Team tab).
@@ -104,9 +136,67 @@ struct InspectorPresentation: ViewModifier {
             }
     }
 
+    #if os(macOS)
+    private var isPopupWindowOpen: Bool {
+        guard let windowID = router?.windowID else { return false }
+        return app.isInspectorWindowOpen(for: windowID)
+    }
+
+    private func presentSeparateWindow(stealFocus: Bool) {
+        guard let windowID = router?.windowID else { return }
+        if app.frontInspectorWindow(for: windowID, stealFocus: stealFocus) {
+            return
+        }
+        if !stealFocus {
+            app.preserveFocusBeforeInspectorOpen(for: windowID)
+        }
+        openWindow(value: InspectorPanelWindowRef(mainWindowID: windowID))
+    }
+
+    private func closeSeparateWindow() {
+        guard let windowID = router?.windowID else { return }
+        dismissWindow(value: InspectorPanelWindowRef(mainWindowID: windowID))
+        app.closeInspectorWindow(for: windowID)
+    }
+
+    /// Hot-switches between docked panel and separate window without restarting or losing tabs.
+    private func handleModeSwitch(from oldMode: InspectorPresentationMode, to newMode: InspectorPresentationMode) {
+        guard oldMode != newMode else { return }
+        switch newMode {
+        case .window:
+            let wasOpen = inspector.isPresented
+            router?.inspectorIsOpen = false
+            if wasOpen {
+                presentSeparateWindow(stealFocus: true)
+            } else {
+                inspector.placement = .hidden
+            }
+        case .panel:
+            let wasOpen = isPopupWindowOpen
+            closeSeparateWindow()
+            if wasOpen {
+                inspector.isPresented = true
+            }
+            syncPlacement()
+        }
+    }
+    #endif
+
     private func syncPlacement() {
+        #if os(macOS)
+        router?.inspectorIsOpen = InspectorWindowRouting.mainWindowReportsInspectorOpen(
+            usesPanel: usesPanel, isPresented: inspector.isPresented, mode: inspectorMode
+        )
+        if inspectorMode == .panel {
+            inspector.placement = inspector.isPresented ? .visible : .hidden
+        } else if !isPopupWindowOpen {
+            // While the separate window is open, `InspectorPanelWindow` owns `placement`.
+            inspector.placement = .hidden
+        }
+        #else
         inspector.placement = inspector.isPresented ? .visible : .hidden
         router?.inspectorIsOpen = usesPanel && inspector.isPresented
+        #endif
     }
 }
 

@@ -26,6 +26,19 @@ final class AppModel {
     /// A problem reading or writing local configuration.
     var storageError: String?
 
+    #if os(macOS)
+    /// Main windows that currently have their separate Inspector window open (`docs/inspector.md` §1).
+    private(set) var openInspectorWindows: Set<UUID> = []
+    /// Main windows whose separate Inspector window is currently minimized.
+    private(set) var minimizedInspectorWindows: Set<UUID> = []
+    @ObservationIgnored private var inspectorNSWindows: [UUID: WeakNSWindow] = [:]
+    @ObservationIgnored private var pendingPreserveFocusWindows: [UUID: WeakNSWindow] = [:]
+
+    private struct WeakNSWindow {
+        weak var value: NSWindow?
+    }
+    #endif
+
     #if os(iOS)
     /// Shares the share extension left in the App Group's inbox (`docs/share.md` §4).
     @ObservationIgnored lazy var share = ShareArrival(app: self)
@@ -150,6 +163,89 @@ final class AppModel {
         gatewayID(in: window).flatMap { workspaces[$0] }
     }
 
+    /// The most recently active main window, for menu shortcuts invoked while another window is key.
+    var mostRecentMainWindowID: UUID? { windows.mostRecentWindow }
+
+    func hasMainWindow(_ window: UUID) -> Bool {
+        windows.gateway(in: window) != nil
+    }
+
+    #if os(macOS)
+    func isInspectorWindowOpen(for mainWindowID: UUID) -> Bool {
+        openInspectorWindows.contains(mainWindowID)
+    }
+
+    func setInspectorWindowMinimized(_ minimized: Bool, for mainWindowID: UUID) {
+        if minimized {
+            minimizedInspectorWindows.insert(mainWindowID)
+        } else {
+            minimizedInspectorWindows.remove(mainWindowID)
+        }
+    }
+
+    func registerInspectorWindow(_ nsWindow: NSWindow, for mainWindowID: UUID) {
+        inspectorNSWindows[mainWindowID] = WeakNSWindow(value: nsWindow)
+        openInspectorWindows.insert(mainWindowID)
+        if nsWindow.isMiniaturized {
+            minimizedInspectorWindows.insert(mainWindowID)
+        } else {
+            minimizedInspectorWindows.remove(mainWindowID)
+        }
+        if let pending = pendingPreserveFocusWindows.removeValue(forKey: mainWindowID),
+           let mainWindow = pending.value, mainWindow !== nsWindow {
+            // Hermes opened the Inspector window: keep it visible in front without stealing the
+            // person's typing focus from the main window's composer.
+            nsWindow.orderFront(nil)
+            Task { @MainActor in
+                mainWindow.makeKey()
+            }
+        }
+    }
+
+    func unregisterInspectorWindow(for mainWindowID: UUID, matching nsWindow: NSWindow? = nil) {
+        if let nsWindow, let current = inspectorNSWindows[mainWindowID]?.value, current !== nsWindow {
+            return
+        }
+        inspectorNSWindows[mainWindowID] = nil
+        pendingPreserveFocusWindows[mainWindowID] = nil
+        openInspectorWindows.remove(mainWindowID)
+        minimizedInspectorWindows.remove(mainWindowID)
+    }
+
+    /// Remembers the current key window before opening a separate Inspector window for Hermes, so
+    /// focus returns to the chat composer once the new window mounts.
+    func preserveFocusBeforeInspectorOpen(for mainWindowID: UUID) {
+        guard let key = NSApp.keyWindow, key !== inspectorNSWindows[mainWindowID]?.value else { return }
+        pendingPreserveFocusWindows[mainWindowID] = WeakNSWindow(value: key)
+    }
+
+    /// Brings an already-open Inspector window to the front (deminiaturizing if needed).
+    /// Returns `true` if a live window existed and was fronted, `false` if SwiftUI must open one.
+    @discardableResult
+    func frontInspectorWindow(for mainWindowID: UUID, stealFocus: Bool) -> Bool {
+        guard let window = inspectorNSWindows[mainWindowID]?.value else {
+            openInspectorWindows.remove(mainWindowID)
+            minimizedInspectorWindows.remove(mainWindowID)
+            return false
+        }
+        if window.isMiniaturized {
+            window.deminiaturize(nil)
+        }
+        if stealFocus {
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            window.orderFront(nil)
+        }
+        return true
+    }
+
+    func closeInspectorWindow(for mainWindowID: UUID) {
+        let window = inspectorNSWindows[mainWindowID]?.value
+        unregisterInspectorWindow(for: mainWindowID)
+        window?.close()
+    }
+    #endif
+
     /// The gateway a window comes back on: the one it showed, or the last-used one when that's gone.
     func restoredGateway(_ stored: String?) -> UUID? {
         WindowGateways.restored(stored.flatMap(UUID.init(uuidString:)), among: workspaces.keys, lastUsed: selectedBotID)
@@ -166,6 +262,9 @@ final class AppModel {
     }
 
     func windowClosed(_ window: UUID) {
+        #if os(macOS)
+        closeInspectorWindow(for: window)
+        #endif
         updateWindows { $0.close(window) }
         monitoringReading.setCovered(false, window: window)
         monitoringRouters[window] = nil

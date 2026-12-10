@@ -27,6 +27,8 @@ enum PreferenceKey {
     static let wrapsCodeLines = "wrapsCodeLines"
     /// Font size preset for code files in the Inspector (`docs/inspector.md` §4).
     static let inspectorCodeSize = "inspectorCodeSize"
+    /// Where the Mac Inspector opens: beside the chat (default) or in a separate window (`docs/inspector.md` §1).
+    static let inspectorPresentationMode = "inspectorPresentationMode"
     /// Show profile names below avatars in the Mac/iPad profile rail (defaults to true; off uses
     /// the compact avatar-only rail).
     static let railShowsNames = "railShowsNames"
@@ -54,6 +56,15 @@ extension InspectorCodeSize {
         case .compact: "Compact (12 pt)"
         case .standard: "Standard (12.5 pt)"
         case .comfortable: "Comfortable (14 pt)"
+        }
+    }
+}
+
+extension InspectorPresentationMode {
+    var title: LocalizedStringKey {
+        switch self {
+        case .panel: "Beside chat"
+        case .window: "Separate window"
         }
     }
 }

@@ -475,6 +475,7 @@ private struct ChatPane: View {
     @AppStorage(PreferenceKey.railShowsNames) private var railShowsNames = true
     @AppStorage(PreferenceKey.wrapsCodeLines) private var wrapsCodeLines = false
     @AppStorage(PreferenceKey.inspectorCodeSize) private var inspectorCodeSize = InspectorCodeSize.standard
+    @AppStorage(PreferenceKey.inspectorPresentationMode) private var inspectorPresentationMode = InspectorPresentationMode.defaultMode
 
     var body: some View {
         Form {
@@ -537,6 +538,14 @@ private struct ChatPane: View {
                 } label: {
                     Text("Code text size")
                     Text("Font size for code and text files in the Inspector.")
+                }
+                Picker(selection: $inspectorPresentationMode) {
+                    ForEach(InspectorPresentationMode.allCases) { option in
+                        Text(option.title).tag(option)
+                    }
+                } label: {
+                    Text("Inspector opens in")
+                    Text("Keep the Inspector beside the chat, or open it in its own resizable window.")
                 }
             }
         }

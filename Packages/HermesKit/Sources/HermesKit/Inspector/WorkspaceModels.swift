@@ -224,6 +224,85 @@ public enum InspectorCodeSize: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// Where the Mac Inspector opens (`docs/inspector.md` §1). Defaults to `.panel` (beside the chat)
+/// so existing users keep the docked side panel until they opt into a separate window.
+public enum InspectorPresentationMode: String, CaseIterable, Identifiable, Sendable {
+    case panel, window
+
+    public static let defaultMode: InspectorPresentationMode = .panel
+
+    public var id: String { rawValue }
+}
+
+/// Pure routing, sizing, and visibility decisions for the Mac Inspector's panel vs. separate window
+/// modes (`docs/inspector.md` §1).
+public enum InspectorWindowRouting {
+    public enum Command: Sendable, Equatable {
+        case toggle
+        case toolbarTap
+        case openAddress
+        case showTerminal
+        case selectTab
+        case hermesAutoOpen
+    }
+
+    public enum Route: Sendable, Equatable {
+        /// Docked side panel mode: flip `inspector.isPresented`.
+        case togglePanel
+        /// Docked side panel mode: ensure `inspector.isPresented = true`.
+        case presentPanel
+        /// Separate window mode (⌥⌘I): close the window if open, else open and front it.
+        case openOrCloseWindow
+        /// Separate window mode: open or front the window, optionally keeping focus in the chat.
+        case openAndFrontWindow(stealFocus: Bool)
+    }
+
+    public static let defaultWindowWidth: Double = 860
+    public static let defaultWindowHeight: Double = 700
+    public static let minWindowWidth: Double = 480
+    public static let minWindowHeight: Double = 360
+
+    /// Routes an Inspector command according to the active presentation mode.
+    public static func route(_ command: Command, mode: InspectorPresentationMode) -> Route {
+        switch mode {
+        case .panel:
+            switch command {
+            case .toggle, .toolbarTap:
+                return .togglePanel
+            case .openAddress, .showTerminal, .selectTab, .hermesAutoOpen:
+                return .presentPanel
+            }
+        case .window:
+            switch command {
+            case .toggle:
+                return .openOrCloseWindow
+            case .toolbarTap, .openAddress, .showTerminal, .selectTab:
+                return .openAndFrontWindow(stealFocus: true)
+            case .hermesAutoOpen:
+                return .openAndFrontWindow(stealFocus: false)
+            }
+        }
+    }
+
+    /// Whether the main window should mount the docked `.inspector` / narrow overlay.
+    public static func docksInspectorInMainWindow(usesPanel: Bool, mode: InspectorPresentationMode) -> Bool {
+        usesPanel && mode == .panel
+    }
+
+    /// Whether the main window's `WindowLayout` should treat the Inspector as occupying side-panel
+    /// width (and therefore collapse the sidebar below 1,400 pt). In `.window` mode the sidebar
+    /// never collapses because the Inspector lives in its own window.
+    public static func mainWindowReportsInspectorOpen(usesPanel: Bool, isPresented: Bool, mode: InspectorPresentationMode) -> Bool {
+        usesPanel && mode == .panel && isPresented
+    }
+
+    /// Whether a separate Inspector window counts as on screen for `InspectorModel.placement`
+    /// (answering Hermes `preview.read` / `preview.act` / `terminal.read` instead of returning 4404).
+    public static func popupWindowIsVisible(isOpen: Bool, isMinimized: Bool) -> Bool {
+        isOpen && !isMinimized
+    }
+}
+
 /// Pure layout and sizing helpers for the Inspector's code editor and file panel
 /// (`docs/inspector.md` §1, §4).
 public enum InspectorCodeLayout {
