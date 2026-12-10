@@ -2,34 +2,66 @@ import Foundation
 import Security
 import Synchronization
 
-/// A Hermes Agent gateway the app can talk to.
+/// A Hermes server the app can talk to.
 ///
-/// The API key is deliberately not a property: it lives in the Keychain under
-/// ``id`` and never touches the JSON file this type is saved to.
+/// Sign-in credentials are deliberately not properties: they live in the Keychain under
+/// ``id`` and never touch the JSON file this type is saved to.
 public struct BotConfiguration: Identifiable, Hashable, Codable, Sendable {
-    public static let currentSchemaVersion = 2
+    public static let currentSchemaVersion = 3
+
+    /// Pending migration state for a v1/v2 legacy-only record whose API server (port 8642) was
+    /// removed. The record is preserved intact until the user enters its Hermes backend address.
+    public struct BackendMigration: Hashable, Codable, Sendable {
+        /// Host (and port when present) from the removed legacy API server URL.
+        public var oldHost: String
+        /// Original legacy URL, kept solely to prefill `BackendLink.suggestedURL(forGateway:)`.
+        public var legacyURL: URL?
+
+        public init(oldHost: String, legacyURL: URL? = nil) {
+            self.oldHost = oldHost
+            self.legacyURL = legacyURL
+        }
+
+        /// Suggested Hermes backend URL derived from the removed API server host/URL.
+        public var suggestedBackendURL: URL? {
+            if let legacyURL {
+                return BackendLink.suggestedURL(forGateway: legacyURL)
+            }
+            guard !oldHost.isEmpty else { return nil }
+            return BotConfiguration.normalizedURL(from: oldHost).flatMap(BackendLink.suggestedURL(forGateway:))
+        }
+
+        /// Orange banner copy shown for a preserved legacy-only server record.
+        public func bannerMessage(serverName: String) -> String {
+            String(localized: "\(serverName) used the removed API server (port 8642). Enter its Hermes backend address to reconnect.")
+        }
+    }
 
     /// 1 = legacy gateway-first record (default when omitted in older files);
-    /// 2 = backend-first record.
+    /// 2 = backend-first record with optional legacy fallback;
+    /// 3 = backend-only record (legacy API server removed; legacy-only records carry `needsBackendMigration`).
     public var schemaVersion: Int
     public var id: UUID
     public var name: String
-    /// Optional legacy API server URL (8642), e.g. `http://mac-mini.local:8642` or
-    /// `https://hermes.example.com/p/research`. Nil on pure-backend connections (omitted from JSON).
+    /// Legacy API server URL decoded from v1/v2 files before migration. Always `nil` on migrated v3
+    /// records (omitted from JSON).
     public var baseURL: URL?
     /// Name of the avatar accent colour.
     public var accent: String
     public var createdAt: Date
     /// The `hermes serve` backend behind this connection. Required on new connections; optional
-    /// only for legacy-only records migrated from v1.
+    /// only for preserved v1/v2 records awaiting backend migration.
     public var backend: BackendLink?
-    /// How the app passes an access gateway in front of this gateway and its backend; nil is none
+    /// How the app passes an access gateway in front of this server; nil is none
     /// (`docs/connecting-and-voice.md` §11). Its secret is in the Keychain (`BotStore.accessSecret`).
     public var access: GatewayAccess?
     /// Explicit Hermes profile name (e.g. migrated from `/p/<name>`). Nil means the primary profile.
     public var profile: String?
-    /// True for records migrated from v1 or explicitly configured with API server compatibility fallback.
+    /// Legacy flag kept only for decoding v1/v2 records during migration; always `false` on v3.
     public var legacy: Bool
+    /// Non-nil when this record was migrated from a removed legacy-only v1/v2 configuration and
+    /// needs the user to enter its Hermes backend address before reconnecting.
+    public var needsBackendMigration: BackendMigration?
 
     /// Convenience alias for `legacy`.
     public var isLegacy: Bool {
@@ -37,23 +69,27 @@ public struct BotConfiguration: Identifiable, Hashable, Codable, Sendable {
         set { legacy = newValue }
     }
 
+    /// True when this record was migrated from a legacy-only configuration and has no backend yet.
+    public var isAwaitingBackendMigration: Bool {
+        needsBackendMigration != nil && backend == nil
+    }
+
     /// Transport shape of this connection (derived, not persisted).
     public enum ConnectionKind: Equatable, Sendable {
-        /// Default for new connections: backend only, zero API server (8642) traffic.
-        case backendOnly
-        /// Backend primary with legacy API server URL kept as explicit fallback.
-        case dualLegacy
-        /// Legacy API server only (no backend configured yet).
-        case legacyOnly
+        /// Hermes backend connection (`hermes serve` or Hermes Desktop).
+        case backend
+        /// Preserved record from a removed v1/v2 legacy-only configuration; awaiting a backend address.
+        case needsBackendMigration(oldHost: String)
     }
 
     public var connectionKind: ConnectionKind {
-        switch (backend, baseURL) {
-        case (.some, nil): .backendOnly
-        case (.some, .some): .dualLegacy
-        case (nil, .some): .legacyOnly
-        case (nil, nil): .legacyOnly
+        if backend != nil {
+            return .backend
         }
+        if let migration = needsBackendMigration {
+            return .needsBackendMigration(oldHost: migration.oldHost)
+        }
+        return .needsBackendMigration(oldHost: Self.legacyHostLabel(for: baseURL))
     }
 
     public init(
@@ -66,6 +102,7 @@ public struct BotConfiguration: Identifiable, Hashable, Codable, Sendable {
         access: GatewayAccess? = nil,
         profile: String? = nil,
         legacy: Bool? = nil,
+        needsBackendMigration: BackendMigration? = nil,
         schemaVersion: Int = BotConfiguration.currentSchemaVersion
     ) {
         self.schemaVersion = schemaVersion
@@ -79,9 +116,10 @@ public struct BotConfiguration: Identifiable, Hashable, Codable, Sendable {
         let trimmedProfile = profile?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.profile = (trimmedProfile?.isEmpty == true) ? nil : trimmedProfile
         self.legacy = legacy ?? (baseURL != nil)
+        self.needsBackendMigration = backend == nil ? needsBackendMigration : nil
     }
 
-    /// The addresses an access gateway's headers may go to: the gateway's and its backend's.
+    /// The addresses an access gateway's headers may go to.
     public var accessAddresses: [URL] {
         [baseURL, backend?.url].compactMap { $0 }
     }
@@ -97,6 +135,7 @@ public struct BotConfiguration: Identifiable, Hashable, Codable, Sendable {
         case access
         case profile
         case legacy
+        case needsBackendMigration
     }
 
     public init(from decoder: any Decoder) throws {
@@ -112,6 +151,7 @@ public struct BotConfiguration: Identifiable, Hashable, Codable, Sendable {
         let decodedProfile = try container.decodeIfPresent(String.self, forKey: .profile)?.trimmingCharacters(in: .whitespacesAndNewlines)
         profile = (decodedProfile?.isEmpty == true) ? nil : decodedProfile
         legacy = try container.decodeIfPresent(Bool.self, forKey: .legacy) ?? (baseURL != nil)
+        needsBackendMigration = try container.decodeIfPresent(BackendMigration.self, forKey: .needsBackendMigration)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -126,18 +166,52 @@ public struct BotConfiguration: Identifiable, Hashable, Codable, Sendable {
         try container.encodeIfPresent(access, forKey: .access)
         try container.encodeIfPresent(profile, forKey: .profile)
         try container.encode(legacy, forKey: .legacy)
+        try container.encodeIfPresent(needsBackendMigration, forKey: .needsBackendMigration)
     }
 
-    /// Returns a lossless v2 copy when decoded from an older schema, leaving current records untouched.
+    /// Returns a v3 copy when decoded from an older schema, leaving current v3 records untouched:
+    /// - Pure backend records (`backend != nil`, `baseURL == nil`): bump to v3 with zero field changes.
+    /// - Dual records (`backend != nil`, `baseURL != nil`): preserve `/p/<name>` into `profile` when
+    ///   nil, then clear `baseURL` and `legacy`.
+    /// - Legacy-only records (`backend == nil`): preserve `id`, `name`, `accent`, `access`, and
+    ///   `profile` (extracting `/p/<name>` if nil), clear `baseURL`/`legacy`, and tag
+    ///   `needsBackendMigration` with the removed host so the UI can guide reconnection.
     public func migratedToCurrentSchema() -> BotConfiguration {
         guard schemaVersion < Self.currentSchemaVersion else { return self }
         var upgraded = self
         upgraded.schemaVersion = Self.currentSchemaVersion
-        upgraded.legacy = upgraded.legacy || upgraded.baseURL != nil
-        if upgraded.profile == nil, let baseURL = upgraded.baseURL {
-            upgraded.profile = Self.profileFromGatewayURL(baseURL)
+        if upgraded.backend != nil {
+            if let oldBaseURL = upgraded.baseURL {
+                if upgraded.profile == nil {
+                    upgraded.profile = Self.profileFromGatewayURL(oldBaseURL)
+                }
+                upgraded.baseURL = nil
+            }
+            upgraded.legacy = false
+            upgraded.needsBackendMigration = nil
+        } else {
+            let oldBaseURL = upgraded.baseURL
+            if upgraded.profile == nil, let oldBaseURL {
+                upgraded.profile = Self.profileFromGatewayURL(oldBaseURL)
+            }
+            if upgraded.needsBackendMigration == nil {
+                upgraded.needsBackendMigration = BackendMigration(
+                    oldHost: Self.legacyHostLabel(for: oldBaseURL),
+                    legacyURL: oldBaseURL
+                )
+            }
+            upgraded.baseURL = nil
+            upgraded.legacy = false
         }
         return upgraded
+    }
+
+    /// Compact `host` or `host:port` extracted from a legacy URL during v2 → v3 migration.
+    static func legacyHostLabel(for url: URL?) -> String {
+        guard let url else { return "" }
+        var text = url.host() ?? url.absoluteString
+        if let port = url.port { text += ":\(port)" }
+        return text
     }
 
     /// Primary address for host checks and display: prefers the backend URL, falls back to legacy `baseURL`.
@@ -238,6 +312,9 @@ public struct BotConfiguration: Identifiable, Hashable, Codable, Sendable {
     /// Host, port and path for compact display, preferring the backend address.
     public var displayAddress: String {
         if let backend { return backend.displayAddress }
+        if let migration = needsBackendMigration, !migration.oldHost.isEmpty {
+            return migration.oldHost
+        }
         guard let baseURL else { return "" }
         var text = baseURL.host() ?? baseURL.absoluteString
         if let port = baseURL.port { text += ":\(port)" }
@@ -250,7 +327,9 @@ public struct BotConfiguration: Identifiable, Hashable, Codable, Sendable {
     /// may break after a dot or hyphen in the host or before a slash in the path, but the port
     /// stays whole, on the line with the end of the host.
     public var wrappingDisplayAddress: String {
-        guard let url = primaryURL else { return "" }
+        guard let url = primaryURL ?? needsBackendMigration?.legacyURL else {
+            return needsBackendMigration?.oldHost ?? ""
+        }
         let breakable = "\u{200B}", joiner = "\u{2060}"
         let host = url.host() ?? url.absoluteString
         var text = host.replacing(".", with: "." + breakable).replacing("-", with: "-" + breakable)
@@ -438,7 +517,7 @@ public enum BotModeStop: Hashable, Sendable {
 
     /// What the person does about `tokenWithheld`, under "Sign in to see your Bots".
     public static var tokenWithheldSteps: String {
-        String(localized: "Hermes doesn't share its session token with apps. On the computer running Hermes, copy it from webapp/session-token in its Hermes folder (usually ~/.hermes), then sign in to Bot Mode with Session token.")
+        String(localized: "Hermes doesn't share its session token with apps. On the computer running Hermes, copy it from webapp/session-token in its Hermes folder (usually ~/.hermes), then sign in with Session token.")
     }
 
     /// The code on the error a sign-in check throws for `tokenWithheld`, so the editor can tell
@@ -511,9 +590,9 @@ public struct BotStore: Sendable {
     /// "none saved" is only said of a secret the Keychain answered for (`foundNone`).
     private let refused = Refused()
 
-    /// One-time pre-migration backup of the original v1 `bots.json`, kept alongside it.
+    /// One-time pre-migration backup of the original pre-v3 `bots.json`, kept alongside it.
     public var backupFileURL: URL {
-        fileURL.deletingLastPathComponent().appending(path: "bots.v1.backup.json")
+        fileURL.deletingLastPathComponent().appending(path: "bots.v2.backup.json")
     }
 
     public init(fileURL: URL, keychain: KeychainStore, identities: ClientIdentityStore = .keychain) {
@@ -544,10 +623,22 @@ public struct BotStore: Sendable {
         try loadWithStatus().bots
     }
 
-    /// Loads saved Bots and runs idempotent v1 → v2 schema migration when needed.
+    /// Loads saved Bots and runs idempotent v1/v2 → v3 schema migration when needed.
     ///
-    /// Migration writes `bots.v1.backup.json` once before updating `bots.json`, never overwrites an
-    /// existing backup, never touches the Keychain, and keeps every `id` intact.
+    /// Migration writes `bots.v2.backup.json` once before updating `bots.json` (never overwriting
+    /// an existing backup and never deleting backups while legacy-only records exist).
+    ///
+    /// - Pure backend records (`backend != nil`, `baseURL == nil`): bumped to v3 with zero field
+    ///   changes and zero Keychain writes.
+    /// - Dual records (`backend != nil`, `baseURL != nil`): **first** re-pins `<id>.destinations`
+    ///   to backend-only, **second** deletes the legacy 8642 Keychain `<id>` API key, **finally**
+    ///   clears `baseURL`/`legacy` (preserving `/p/<name>` in `profile` if nil) and writes v3 JSON.
+    ///   Doing this in the wrong order would cause `examine` to treat the cleared `baseURL` as
+    ///   tampering and roll it back.
+    /// - Legacy-only records (`backend == nil`): never silently deleted. Re-pins `<id>.destinations`
+    ///   (clearing the removed 8642 URL), deletes the old `<id>` API key, preserves
+    ///   `id`/`name`/`accent`/`access`/`profile`, and marks `needsBackendMigration` so the UI
+    ///   prompts the user for the backend address.
     public func loadWithStatus() throws -> LoadResult {
         guard FileManager.default.fileExists(atPath: fileURL.path(percentEncoded: false)) else {
             return LoadResult(bots: [])
@@ -557,7 +648,6 @@ public struct BotStore: Sendable {
         var migrationWarning: String?
 
         if bots.contains(where: { $0.schemaVersion < BotConfiguration.currentSchemaVersion }) {
-            let migrated = bots.map { $0.migratedToCurrentSchema() }
             var backupReady = true
             if !FileManager.default.fileExists(atPath: backupFileURL.path(percentEncoded: false)) {
                 do {
@@ -568,15 +658,57 @@ public struct BotStore: Sendable {
                     try data.write(to: backupFileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
                 } catch {
                     backupReady = false
-                    migrationWarning = "Couldn't back up your saved gateways before updating. Your existing settings weren't changed."
+                    migrationWarning = "Couldn't back up your saved servers before updating. Your existing settings weren't changed."
                 }
             }
-            bots = migrated
+
             if backupReady {
-                do {
-                    try write(bots)
-                } catch {
-                    migrationWarning = "Couldn't save your updated gateways (\(error.localizedDescription)). Your existing settings weren't changed."
+                var migrated = bots
+                var rePinnedOrigins: [BotConfiguration] = []
+                var anyChanged = false
+
+                for index in bots.indices where bots[index].schemaVersion < BotConfiguration.currentSchemaVersion {
+                    let original = bots[index]
+                    let upgraded = original.migratedToCurrentSchema()
+                    let isPureBackend = original.backend != nil && original.baseURL == nil
+
+                    if isPureBackend {
+                        migrated[index] = upgraded
+                        anyChanged = true
+                        continue
+                    }
+
+                    // Dual and legacy-only records MUST re-pin `<id>.destinations` BEFORE deleting
+                    // the legacy `<id>` API key and BEFORE clearing `baseURL` in `bots.json`, or
+                    // `examine` will reject the cleared `baseURL` as tampering and roll it back.
+                    do {
+                        try pin(upgraded)
+                        do {
+                            try keychain.removeValue(for: original.id.uuidString)
+                        } catch {
+                            try? pin(original)
+                            throw error
+                        }
+                        verified.set(Destinations(upgraded), for: upgraded.id)
+                        rePinnedOrigins.append(original)
+                        migrated[index] = upgraded
+                        anyChanged = true
+                    } catch {
+                        migrationWarning = "Couldn't finish updating your saved servers while the Keychain was unavailable. Your existing settings will be updated once it is unlocked."
+                    }
+                }
+
+                if anyChanged {
+                    do {
+                        try write(migrated)
+                        bots = migrated
+                    } catch {
+                        for original in rePinnedOrigins {
+                            try? pin(original)
+                            verified.set(Destinations(original), for: original.id)
+                        }
+                        migrationWarning = "Couldn't save your updated servers (\(error.localizedDescription)). Your existing settings weren't changed."
+                    }
                 }
             }
         }

@@ -380,9 +380,11 @@ struct BotConfigurationTests {
         }
     }
 
-    /// v1 → v2 migration upgrades every field in place, extracts `/p/<name>` into `profile`,
-    /// preserves UUIDs, writes `bots.v1.backup.json` once, is idempotent, and never writes to Keychain.
-    @Test(.realKeychain) func migratesV1ToV2LosslesslyAndIdempotentlyWithoutTouchingKeychain() throws {
+    /// v1 → v3 migration upgrades dual and legacy-only records in place, extracts `/p/<name>` into
+    /// `profile`, preserves UUIDs, writes `bots.v2.backup.json` once, re-pins Keychain destinations
+    /// before clearing `baseURL`, deletes old 8642 API keys, preserves legacy-only records with
+    /// `needsBackendMigration`, and is idempotent on subsequent loads.
+    @Test(.realKeychain) func migratesV1ToV3PreservingLegacyOnlyAndCleaningDualLegacy() throws {
         let fixture = KeychainFixture()
         let dualID = UUID()
         let legacyOnlyID = UUID()
@@ -391,8 +393,8 @@ struct BotConfigurationTests {
         let legacyOnlyURL = URL(string: "http://mac-mini.local:8642")!
 
         // Seed Keychain as an existing v1 install would have it: API key, backend cookie, and destinations pin.
-        let seededDual = BotConfiguration(id: dualID, name: "Research", baseURL: dualBaseURL, accent: "gold", createdAt: Date(timeIntervalSinceReferenceDate: 100), backend: dualBackend)
-        let seededLegacy = BotConfiguration(id: legacyOnlyID, name: "Home", baseURL: legacyOnlyURL, accent: "ocean", createdAt: Date(timeIntervalSinceReferenceDate: 200))
+        let seededDual = BotConfiguration(id: dualID, name: "Research", baseURL: dualBaseURL, accent: "gold", createdAt: Date(timeIntervalSinceReferenceDate: 100), backend: dualBackend, schemaVersion: 1)
+        let seededLegacy = BotConfiguration(id: legacyOnlyID, name: "Home", baseURL: legacyOnlyURL, accent: "ocean", createdAt: Date(timeIntervalSinceReferenceDate: 200), schemaVersion: 1)
         defer { fixture.tearDown([seededDual, seededLegacy]) }
 
         let store = fixture.store
@@ -429,113 +431,301 @@ struct BotConfigurationTests {
         let v1Data = Data(v1JSON.utf8)
         try v1Data.write(to: store.fileURL)
 
-        // Any Keychain write during migration must fail the test.
-        let writeCount = Mutex<Int>(0)
-        fixture.fail { _, writing in
-            if writing {
-                writeCount.withLock { $0 += 1 }
-                return errSecInteractionNotAllowed
-            }
-            return nil
-        }
-
         let first = try store.loadWithStatus()
         #expect(first.migrationWarning == nil)
-        #expect(writeCount.withLock { $0 } == 0)
         #expect(first.bots.count == 2)
 
         let migratedDual = try #require(first.bots.first { $0.id == dualID })
         #expect(migratedDual.schemaVersion == BotConfiguration.currentSchemaVersion)
         #expect(migratedDual.id == dualID)
         #expect(migratedDual.name == "Research")
-        #expect(migratedDual.baseURL == dualBaseURL)
+        #expect(migratedDual.baseURL == nil)
         #expect(migratedDual.backend == dualBackend)
         #expect(migratedDual.profile == "research")
         #expect(migratedDual.profileName == "research")
-        #expect(migratedDual.legacy)
-        #expect(migratedDual.connectionKind == .dualLegacy)
+        #expect(!migratedDual.legacy)
+        #expect(migratedDual.needsBackendMigration == nil)
+        #expect(migratedDual.connectionKind == .backend)
         #expect(migratedDual.displayAddress == "hermes.example.com/backend")
 
         let migratedLegacy = try #require(first.bots.first { $0.id == legacyOnlyID })
         #expect(migratedLegacy.schemaVersion == BotConfiguration.currentSchemaVersion)
         #expect(migratedLegacy.id == legacyOnlyID)
-        #expect(migratedLegacy.baseURL == legacyOnlyURL)
+        #expect(migratedLegacy.name == "Home")
+        #expect(migratedLegacy.accent == "ocean")
+        #expect(migratedLegacy.baseURL == nil)
         #expect(migratedLegacy.backend == nil)
         #expect(migratedLegacy.profile == nil)
-        #expect(migratedLegacy.legacy)
-        #expect(migratedLegacy.connectionKind == .legacyOnly)
+        #expect(!migratedLegacy.legacy)
+        #expect(migratedLegacy.isAwaitingBackendMigration)
+        #expect(migratedLegacy.needsBackendMigration?.oldHost == "mac-mini.local:8642")
+        #expect(migratedLegacy.needsBackendMigration?.suggestedBackendURL == URL(string: "http://mac-mini.local:9119"))
+        #expect(migratedLegacy.connectionKind == .needsBackendMigration(oldHost: "mac-mini.local:8642"))
 
-        // Backup contains exact original v1 bytes.
+        // Backup contains exact original bytes in bots.v2.backup.json.
+        #expect(store.backupFileURL.lastPathComponent == "bots.v2.backup.json")
         #expect(FileManager.default.fileExists(atPath: store.backupFileURL.path(percentEncoded: false)))
         #expect(try Data(contentsOf: store.backupFileURL) == v1Data)
 
-        // Migrated v2 bots.json is readable by a simulated v1 decoder (downgrade safety when all records have baseURL).
-        struct SimulatedV1Bot: Decodable {
-            let id: UUID
-            let name: String
-            let baseURL: URL
-            let accent: String
-            let createdAt: Date
-            let backend: BackendLink?
-        }
-        let v2DiskData = try Data(contentsOf: store.fileURL)
-        let downgradeDecoded = try JSONDecoder().decode([SimulatedV1Bot].self, from: v2DiskData)
-        #expect(downgradeDecoded.map(\.id) == [dualID, legacyOnlyID])
-
-        // Second load is idempotent: neither bots.json nor bots.v1.backup.json is modified.
-        let v2MtimeBefore = try FileManager.default.attributesOfItem(atPath: store.fileURL.path(percentEncoded: false))[.modificationDate] as? Date
+        // Second load is idempotent: neither bots.json nor bots.v2.backup.json is modified.
+        let v3MtimeBefore = try FileManager.default.attributesOfItem(atPath: store.fileURL.path(percentEncoded: false))[.modificationDate] as? Date
         let backupMtimeBefore = try FileManager.default.attributesOfItem(atPath: store.backupFileURL.path(percentEncoded: false))[.modificationDate] as? Date
         let second = try BotStore(fileURL: store.fileURL, keychain: fixture.keychain).loadWithStatus()
         #expect(second.bots == first.bots)
         #expect(second.migrationWarning == nil)
-        #expect(writeCount.withLock { $0 } == 0)
-        let v2MtimeAfter = try FileManager.default.attributesOfItem(atPath: store.fileURL.path(percentEncoded: false))[.modificationDate] as? Date
+        let v3MtimeAfter = try FileManager.default.attributesOfItem(atPath: store.fileURL.path(percentEncoded: false))[.modificationDate] as? Date
         let backupMtimeAfter = try FileManager.default.attributesOfItem(atPath: store.backupFileURL.path(percentEncoded: false))[.modificationDate] as? Date
-        #expect(v2MtimeBefore == v2MtimeAfter)
+        #expect(v3MtimeBefore == v3MtimeAfter)
         #expect(backupMtimeBefore == backupMtimeAfter)
 
-        // Keychain entries are completely untouched.
-        fixture.fail(nil)
-        #expect(try store.apiKey(for: migratedDual) == "dual-legacy-key")
+        // Keychain: destinations re-pinned, old 8642 API keys deleted, backend credential preserved.
+        #expect(try store.destinations(for: dualID) == BotStore.Destinations(migratedDual))
+        #expect(try store.destinations(for: dualID)?.gateway == nil)
+        #expect(try store.destinations(for: dualID)?.backend == dualBackend)
+        #expect(try store.apiKey(for: migratedDual) == nil)
         #expect(try store.backendCredential(for: migratedDual) == .cookies(["hermes_session_at": "cookie-val"]))
-        #expect(try store.apiKey(for: migratedLegacy) == "home-legacy-key")
+        #expect(try store.apiKey(for: migratedLegacy) == nil)
     }
 
-    /// Migration runs completely without Keychain access (e.g. locked device before first unlock)
-    /// and never overwrites a pre-existing `bots.v1.backup.json`.
-    @Test(.realKeychain) func migrationSucceedsWithLockedKeychainAndPreservesExistingBackup() throws {
-        let fixture = KeychainFixture()
+    /// Pure-backend v2 records upgrade to v3 with zero field changes, zero Keychain writes
+    /// (succeeding even with a locked Keychain), and preserve any existing `bots.v2.backup.json`.
+    @Test func v2BackendOnlyUpgradesToV3WithZeroFieldChangesAndPreservesExistingBackup() throws {
+        let fixture = KeychainFixture(inMemory: true)
         let id = UUID()
-        let stub = BotConfiguration(id: id, name: "Locked", baseURL: URL(string: "http://127.0.0.1:8642")!, accent: "gold")
-        defer { fixture.tearDown([stub]) }
+        let backend = BackendLink(url: URL(string: "https://hermes.example.com/app")!, signIn: .token)
+        let access = GatewayAccess(method: .serviceToken, clientID: "cf-client")
+        let v2Bot = BotConfiguration(
+            id: id, name: "Cloud", baseURL: nil, accent: "ocean",
+            createdAt: Date(timeIntervalSinceReferenceDate: 500),
+            backend: backend, access: access, profile: "ops", legacy: false, schemaVersion: 2
+        )
+        defer { fixture.tearDown([v2Bot]) }
 
         let store = fixture.store
-        try FileManager.default.createDirectory(at: fixture.directory, withIntermediateDirectories: true)
-        let originalBackup = Data("{\"sentinel\":\"original-v1-backup\"}".utf8)
+        try store.save([v2Bot], edited: v2Bot)
+        try store.setBackendCredential(.sessionToken("tok-v2"), for: id)
+        let originalBackup = Data("{\"sentinel\":\"original-v2-backup\"}".utf8)
         try originalBackup.write(to: store.backupFileURL)
 
-        let v1JSON = #"[{"id":"\#(id.uuidString)","name":"Locked","baseURL":"http://127.0.0.1:8642","accent":"gold","createdAt":0}]"#
-        try Data(v1JSON.utf8).write(to: store.fileURL)
-
         // Lock every Keychain read and write.
-        let keychainTouches = Mutex<Int>(0)
+        let keychainWrites = Mutex<Int>(0)
         fixture.fail { _, writing in
-            if writing { keychainTouches.withLock { $0 += 1 } }
+            if writing { keychainWrites.withLock { $0 += 1 } }
             return errSecInteractionNotAllowed
         }
 
         let loaded = try store.loadWithStatus()
         #expect(loaded.migrationWarning == nil)
         #expect(loaded.bots.count == 1)
-        #expect(loaded.bots[0].schemaVersion == BotConfiguration.currentSchemaVersion)
-        #expect(loaded.bots[0].id == id)
-        #expect(loaded.bots[0].legacy)
-        #expect(keychainTouches.withLock { $0 } == 0)
-        // Existing backup was NOT overwritten.
+        let upgraded = loaded.bots[0]
+        #expect(upgraded.schemaVersion == 3)
+        #expect(upgraded.id == v2Bot.id)
+        #expect(upgraded.name == v2Bot.name)
+        #expect(upgraded.accent == v2Bot.accent)
+        #expect(upgraded.createdAt == v2Bot.createdAt)
+        #expect(upgraded.backend == v2Bot.backend)
+        #expect(upgraded.access == v2Bot.access)
+        #expect(upgraded.profile == v2Bot.profile)
+        #expect(upgraded.baseURL == nil)
+        #expect(!upgraded.legacy)
+        #expect(upgraded.needsBackendMigration == nil)
+        #expect(upgraded.connectionKind == .backend)
+        #expect(keychainWrites.withLock { $0 } == 0)
         #expect(try Data(contentsOf: store.backupFileURL) == originalBackup)
-        // Disk file is now v2.
-        let persisted = try JSONDecoder().decode([BotConfiguration].self, from: Data(contentsOf: store.fileURL))
-        #expect(persisted.first?.schemaVersion == BotConfiguration.currentSchemaVersion)
+
+        fixture.fail(nil)
+        #expect(try store.backendCredential(for: upgraded) == .sessionToken("tok-v2"))
+    }
+
+    /// v2 dual-legacy migration MUST re-pin `<id>.destinations` (backend-only) BEFORE deleting the
+    /// old 8642 Keychain `<id>` API key and clearing `baseURL`, while preserving `/p/<name>` in
+    /// `profile` and writing `bots.v2.backup.json`.
+    @Test func v2DualLegacyRePinsBeforeDeletingKeyAndPreservesProfile() throws {
+        let log = Mutex<[(op: String, account: String)]>([])
+        let directory = FileManager.default.temporaryDirectory.appending(path: "bots-dual-order-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let service = "co.caffeinatedcode.hermes.tests.\(UUID().uuidString)"
+        let calls = KeychainStore.Calls.inMemoryRecording { op, account in
+            log.withLock { $0.append((op, account)) }
+        }
+        let keychain = KeychainStore(service: service, macFallback: .legacyKeychain, calls: calls)
+        let store = BotStore(fileURL: directory.appending(path: "bots.json"), keychain: keychain)
+
+        let id = UUID()
+        let oldGateway = URL(string: "https://hermes.example.com/p/research")!
+        let backend = BackendLink(url: URL(string: "https://hermes.example.com/backend")!, signIn: .token)
+        let v2Dual = BotConfiguration(
+            id: id, name: "Studio", baseURL: oldGateway, accent: "gold",
+            createdAt: Date(timeIntervalSinceReferenceDate: 300),
+            backend: backend, profile: nil, legacy: true, schemaVersion: 2
+        )
+        try store.save([v2Dual], edited: v2Dual)
+        try store.setAPIKey("legacy-8642-secret", for: id)
+        try store.setBackendCredential(.sessionToken("backend-tok"), for: id)
+        let preMigrationBytes = try Data(contentsOf: store.fileURL)
+
+        log.withLock { $0.removeAll() }
+        let result = try store.loadWithStatus()
+        #expect(result.migrationWarning == nil)
+        #expect(result.bots.count == 1)
+
+        let migrated = result.bots[0]
+        #expect(migrated.schemaVersion == 3)
+        #expect(migrated.baseURL == nil)
+        #expect(!migrated.legacy)
+        #expect(migrated.profile == "research")
+        #expect(migrated.backend == backend)
+        #expect(migrated.needsBackendMigration == nil)
+        #expect(migrated.connectionKind == .backend)
+
+        // Backup file bots.v2.backup.json generated with exact pre-migration bytes.
+        #expect(FileManager.default.fileExists(atPath: store.backupFileURL.path(percentEncoded: false)))
+        #expect(try Data(contentsOf: store.backupFileURL) == preMigrationBytes)
+
+        // Keychain destinations pinned to backend only, legacy API key removed, backend token kept.
+        let destinations = try #require(try store.destinations(for: id))
+        #expect(destinations.gateway == nil)
+        #expect(destinations.backend == backend)
+        #expect(try store.apiKey(for: migrated) == nil)
+        #expect(try store.backendCredential(for: migrated) == .sessionToken("backend-tok"))
+
+        // Verify strict ordering: re-pinning `<id>.destinations` occurred BEFORE deleting `<id>`.
+        let ops = log.withLock { $0 }
+        let repinIndex = try #require(ops.firstIndex { $0.op == "write" && $0.account == "\(id.uuidString).destinations" })
+        let deleteIndex = try #require(ops.firstIndex { $0.op == "delete" && $0.account == id.uuidString })
+        #expect(repinIndex < deleteIndex)
+    }
+
+    /// Proof that Keychain re-pinning order is mandatory: clearing `baseURL` on a dual-legacy
+    /// record in `bots.json` WITHOUT first re-pinning `<id>.destinations` causes `BotStore.examine`
+    /// to treat it as external tampering and roll `baseURL` back.
+    @Test func v2DualLegacyWithoutRePinningFirstIsRolledBackByExamine() throws {
+        let fixture = KeychainFixture(inMemory: true)
+        let id = UUID()
+        let oldGateway = URL(string: "http://mac-mini.local:8642")!
+        let backend = BackendLink(url: URL(string: "http://mac-mini.local:9119")!, signIn: .token)
+        let v2Dual = BotConfiguration(
+            id: id, name: "Studio", baseURL: oldGateway, accent: "gold",
+            backend: backend, legacy: true, schemaVersion: 2
+        )
+        defer { fixture.tearDown([v2Dual]) }
+
+        let store = fixture.store
+        try store.save([v2Dual], edited: v2Dual)
+        try store.setAPIKey("legacy-8642-secret", for: id)
+
+        // Simulate the WRONG migration order: clear baseURL and bump to v3 in bots.json WITHOUT
+        // re-pinning `<id>.destinations` first.
+        var clearedWithoutRepin = v2Dual
+        clearedWithoutRepin.schemaVersion = BotConfiguration.currentSchemaVersion
+        clearedWithoutRepin.baseURL = nil
+        clearedWithoutRepin.legacy = false
+        try fixture.rewrite([clearedWithoutRepin])
+
+        // `examine` detects the mismatch against the old `{gateway, backend}` pin and rolls back!
+        let loaded = try store.load()
+        #expect(loaded.count == 1)
+        #expect(loaded[0].baseURL == oldGateway)
+        #expect(loaded[0].backend == backend)
+
+        // And `bots.json` on disk was rolled back too.
+        let disk = try JSONDecoder().decode([BotConfiguration].self, from: Data(contentsOf: store.fileURL))
+        #expect(disk.first?.baseURL == oldGateway)
+    }
+
+    /// v2 legacy-only records are NEVER silently deleted: `id`, `name`, `accent`, `access`, and
+    /// `profile` are preserved, `needsBackendMigration` is set with the old host and suggested
+    /// backend URL, old 8642 API key is deleted, `bots.v2.backup.json` is kept, and saving a new
+    /// backend later re-pins `destinations` cleanly.
+    @Test func v2LegacyOnlyIsPreservedWithMigrationGuideAndReconnectsCleanly() throws {
+        let fixture = KeychainFixture(inMemory: true)
+        let id = UUID()
+        let oldGateway = URL(string: "http://mac-mini.local:8642/p/studio")!
+        let access = GatewayAccess(method: .serviceToken, clientID: "cf-id")
+        let v2Legacy = BotConfiguration(
+            id: id, name: "Studio Mac", baseURL: oldGateway, accent: "ember",
+            createdAt: Date(timeIntervalSinceReferenceDate: 400),
+            backend: nil, access: access, profile: nil, legacy: true, schemaVersion: 2
+        )
+        defer { fixture.tearDown([v2Legacy]) }
+
+        let store = fixture.store
+        try store.save([v2Legacy], edited: v2Legacy)
+        try store.setAPIKey("old-8642-key", for: id)
+        try store.setAccessSecret("cf-secret", for: id)
+
+        let result = try store.loadWithStatus()
+        #expect(result.migrationWarning == nil)
+        #expect(result.bots.count == 1)
+
+        let preserved = result.bots[0]
+        #expect(preserved.schemaVersion == 3)
+        #expect(preserved.id == id)
+        #expect(preserved.name == "Studio Mac")
+        #expect(preserved.accent == "ember")
+        #expect(preserved.access == access)
+        #expect(preserved.profile == "studio")
+        #expect(preserved.baseURL == nil)
+        #expect(preserved.backend == nil)
+        #expect(!preserved.legacy)
+        #expect(preserved.isAwaitingBackendMigration)
+        #expect(preserved.connectionKind == .needsBackendMigration(oldHost: "mac-mini.local:8642"))
+
+        let migration = try #require(preserved.needsBackendMigration)
+        #expect(migration.oldHost == "mac-mini.local:8642")
+        #expect(migration.suggestedBackendURL == URL(string: "http://mac-mini.local:9119"))
+        #expect(migration.bannerMessage(serverName: preserved.name) == "Studio Mac used the removed API server (port 8642). Enter its Hermes backend address to reconnect.")
+
+        // Old 8642 API key cleared; backup preserved; access secret preserved.
+        #expect(try store.apiKey(for: preserved) == nil)
+        #expect(try store.accessSecret(for: preserved) == "cf-secret")
+        #expect(FileManager.default.fileExists(atPath: store.backupFileURL.path(percentEncoded: false)))
+
+        // User enters backend address and saves -> re-pins destinations to backend and clears migration state.
+        var reconnected = preserved
+        let newBackend = BackendLink(url: URL(string: "http://mac-mini.local:9119")!, signIn: .token)
+        reconnected.backend = newBackend
+        reconnected.needsBackendMigration = nil
+        try store.save([reconnected], edited: reconnected)
+
+        let afterReconnect = try BotStore(fileURL: store.fileURL, keychain: fixture.keychain).load()
+        #expect(afterReconnect.first?.connectionKind == .backend)
+        #expect(afterReconnect.first?.needsBackendMigration == nil)
+        #expect(try store.destinations(for: id) == BotStore.Destinations(reconnected))
+    }
+
+    /// When Keychain is locked, a v2 dual-legacy record is NOT corrupted or cleared; migration
+    /// warns and defers until the Keychain is unlocked on a subsequent load.
+    @Test func lockedKeychainDefersDualLegacyMigrationUntilUnlocked() throws {
+        let fixture = KeychainFixture(inMemory: true)
+        let id = UUID()
+        let v2Dual = BotConfiguration(
+            id: id, name: "Locked Dual",
+            baseURL: URL(string: "http://mac-mini.local:8642")!,
+            accent: "gold",
+            backend: BackendLink(url: URL(string: "http://mac-mini.local:9119")!, signIn: .token),
+            legacy: true, schemaVersion: 2
+        )
+        defer { fixture.tearDown([v2Dual]) }
+
+        let store = fixture.store
+        try store.save([v2Dual], edited: v2Dual)
+        try store.setAPIKey("old-key", for: id)
+
+        fixture.fail { _, _ in errSecInteractionNotAllowed }
+        let deferred = try store.loadWithStatus()
+        #expect(deferred.migrationWarning != nil)
+        #expect(deferred.bots.count == 1)
+        #expect(deferred.bots[0].schemaVersion == 2)
+        #expect(deferred.bots[0].baseURL == v2Dual.baseURL)
+
+        // Once unlocked, migration completes cleanly.
+        fixture.fail(nil)
+        let completed = try store.loadWithStatus()
+        #expect(completed.migrationWarning == nil)
+        #expect(completed.bots[0].schemaVersion == 3)
+        #expect(completed.bots[0].baseURL == nil)
+        #expect(try store.apiKey(for: completed.bots[0]) == nil)
     }
 
     /// If `bots.v1.backup.json` cannot be written, migration aborts writing `bots.json`, keeps the
@@ -572,7 +762,7 @@ struct BotConfigurationTests {
         #expect(bot.schemaVersion == BotConfiguration.currentSchemaVersion)
         #expect(bot.baseURL == nil)
         #expect(!bot.legacy)
-        #expect(bot.connectionKind == .backendOnly)
+        #expect(bot.connectionKind == .backend)
         #expect(bot.primaryURL == backend.url)
         #expect(bot.profileName == "ops")
         #expect(bot.displayAddress == "hermes.example.com/app")
@@ -585,7 +775,7 @@ struct BotConfigurationTests {
 
         let jsonText = try String(contentsOf: store.fileURL, encoding: .utf8)
         #expect(!jsonText.contains("\"baseURL\""))
-        #expect(jsonText.contains("\"schemaVersion\" : 2"))
+        #expect(jsonText.contains("\"schemaVersion\" : 3"))
         #expect(jsonText.contains("\"legacy\" : false"))
         #expect(jsonText.contains("\"signIn\" : \"token\""))
         #expect(jsonText.contains("\"profile\" : \"ops\""))
@@ -710,24 +900,36 @@ private struct KeychainFixture {
 private extension KeychainStore.Calls {
     /// A Keychain that keeps its items in a table, by keychain and account.
     static func inMemory() -> Self {
+        inMemoryRecording { _, _ in }
+    }
+
+    static func inMemoryRecording(_ record: @escaping @Sendable (_ op: String, _ account: String) -> Void) -> Self {
         let table = MemoryTable()
         return Self(
             copyMatching: { query in
-                table.items.withLock { $0[MemoryTable.key(query)] }.map { (errSecSuccess, $0) } ?? (errSecItemNotFound, nil)
+                let account = query[kSecAttrAccount as String] as? String ?? ""
+                record("read", account)
+                return table.items.withLock { $0[MemoryTable.key(query)] }.map { (errSecSuccess, $0) } ?? (errSecItemNotFound, nil)
             },
             update: { query, attributes in
-                table.items.withLock { items in
+                let account = query[kSecAttrAccount as String] as? String ?? ""
+                return table.items.withLock { items in
                     guard items[MemoryTable.key(query)] != nil else { return errSecItemNotFound }
+                    record("write", account)
                     if let data = attributes[kSecValueData as String] as? Data { items[MemoryTable.key(query)] = data }
                     return errSecSuccess
                 }
             },
             add: { item in
+                let account = item[kSecAttrAccount as String] as? String ?? ""
+                record("write", account)
                 table.items.withLock { $0[MemoryTable.key(item)] = item[kSecValueData as String] as? Data }
                 return errSecSuccess
             },
             delete: { query in
-                table.items.withLock { $0.removeValue(forKey: MemoryTable.key(query)) } == nil ? errSecItemNotFound : errSecSuccess
+                let account = query[kSecAttrAccount as String] as? String ?? ""
+                record("delete", account)
+                return table.items.withLock { $0.removeValue(forKey: MemoryTable.key(query)) } == nil ? errSecItemNotFound : errSecSuccess
             }
         )
     }

@@ -321,7 +321,7 @@ struct BackendSessionsTests {
             accent: "gold",
             backend: BackendLink(url: URL(string: "http://\(backendHost):9119")!, signIn: .token)
         )
-        #expect(pureBot.connectionKind == .backendOnly)
+        #expect(pureBot.connectionKind == .backend)
         #expect(pureBot.baseURL == nil)
         #expect(!pureBot.legacy)
 
