@@ -1,3 +1,4 @@
+import HermesKit
 import SwiftUI
 #if os(iOS)
 import UIKit
@@ -24,6 +25,8 @@ enum PreferenceKey {
     static let wrapsDiffLines = "wrapsDiffLines"
     /// Code in the Inspector wraps its lines instead of scrolling sideways (`docs/inspector.md` §4).
     static let wrapsCodeLines = "wrapsCodeLines"
+    /// Font size preset for code files in the Inspector (`docs/inspector.md` §4).
+    static let inspectorCodeSize = "inspectorCodeSize"
     /// Show profile names below avatars in the Mac/iPad profile rail (defaults to true; off uses
     /// the compact avatar-only rail).
     static let railShowsNames = "railShowsNames"
@@ -41,6 +44,16 @@ enum OpenChatsAt: String, CaseIterable, Identifiable {
         switch self {
         case .firstUnread: "First Unread"
         case .latest: "Latest"
+        }
+    }
+}
+
+extension InspectorCodeSize {
+    var title: LocalizedStringKey {
+        switch self {
+        case .compact: "Compact (12 pt)"
+        case .standard: "Standard (12.5 pt)"
+        case .comfortable: "Comfortable (14 pt)"
         }
     }
 }

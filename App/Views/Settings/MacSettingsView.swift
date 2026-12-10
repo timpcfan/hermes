@@ -474,6 +474,7 @@ private struct ChatPane: View {
     @AppStorage(PreferenceKey.showsBotMainChat) private var showsBotMainChat = true
     @AppStorage(PreferenceKey.railShowsNames) private var railShowsNames = true
     @AppStorage(PreferenceKey.wrapsCodeLines) private var wrapsCodeLines = false
+    @AppStorage(PreferenceKey.inspectorCodeSize) private var inspectorCodeSize = InspectorCodeSize.standard
 
     var body: some View {
         Form {
@@ -528,6 +529,14 @@ private struct ChatPane: View {
                 Toggle(isOn: $wrapsCodeLines) {
                     Text("Wrap lines in code files")
                     Text("Long lines wrap to fit the Inspector instead of scrolling sideways.")
+                }
+                Picker(selection: $inspectorCodeSize) {
+                    ForEach(InspectorCodeSize.allCases) { option in
+                        Text(option.title).tag(option)
+                    }
+                } label: {
+                    Text("Code text size")
+                    Text("Font size for code and text files in the Inspector.")
                 }
             }
         }

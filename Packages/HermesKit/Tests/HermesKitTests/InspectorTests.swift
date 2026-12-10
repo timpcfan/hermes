@@ -227,4 +227,32 @@ struct InspectorTests {
         #expect(InspectorCodeLayout.highlightRange(forLine: 1, in: trailing, lineStarts: trailingStarts) == NSRange(location: 0, length: 3))
         #expect(InspectorCodeLayout.highlightRange(forLine: 2, in: trailing, lineStarts: trailingStarts) == nil)
     }
+
+    @Test func fileTreeThresholdAndWidthClamping() {
+        // Auto-expand threshold raised from 560 to 760 so a 600 pt panel starts uncluttered.
+        #expect(!InspectorCodeLayout.showsFileTree(panelWidth: 560, manualOverride: nil))
+        #expect(!InspectorCodeLayout.showsFileTree(panelWidth: 584, manualOverride: nil))
+        #expect(!InspectorCodeLayout.showsFileTree(panelWidth: 759, manualOverride: nil))
+        #expect(InspectorCodeLayout.showsFileTree(panelWidth: 760, manualOverride: nil))
+        #expect(InspectorCodeLayout.showsFileTree(panelWidth: 860, manualOverride: nil))
+
+        // Manual override always wins over the automatic threshold.
+        #expect(InspectorCodeLayout.showsFileTree(panelWidth: 584, manualOverride: true))
+        #expect(!InspectorCodeLayout.showsFileTree(panelWidth: 860, manualOverride: false))
+
+        // Width is clamped to [176, 240] at 28% of panel width.
+        #expect(InspectorCodeLayout.fileTreeWidth(forPanelWidth: 584) == 176)
+        #expect(abs(InspectorCodeLayout.fileTreeWidth(forPanelWidth: 760) - 212.8) < 0.001)
+        #expect(InspectorCodeLayout.fileTreeWidth(forPanelWidth: 860) == 240)
+        #expect(InspectorCodeLayout.fileTreeWidth(forPanelWidth: 1000) == 240)
+    }
+
+    @Test func codeSizePresetsAndLineHeight() {
+        #expect(InspectorCodeSize.defaultSize == .standard)
+        #expect(InspectorCodeSize.compact.pointSize == 12.0)
+        #expect(InspectorCodeSize.standard.pointSize == 12.5)
+        #expect(InspectorCodeSize.comfortable.pointSize == 14.0)
+        #expect(InspectorCodeLayout.lineHeightMultiplier == 1.40)
+        #expect(abs(InspectorCodeLayout.lineHeight(glyphHeight: 15.0) - 21.0) < 0.001)
+    }
 }

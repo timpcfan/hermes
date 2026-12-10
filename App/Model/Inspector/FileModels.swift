@@ -127,6 +127,8 @@ final class FileEditorModel {
     private(set) var hasLoaded = false
     /// The editor's caret line (1-based), for the status line.
     var caretLine = 1
+    /// Manual file-tree visibility override for this File tab (`nil` follows the width threshold).
+    var showsFileTreeOverride: Bool?
     /// Saved this session, so the status line says Hermes sees it next turn.
     private(set) var savedOnce = false
 

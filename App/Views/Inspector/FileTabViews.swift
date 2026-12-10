@@ -54,17 +54,17 @@ private struct FileTreeRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 8, weight: .bold))
                     .foregroundStyle(Theme.tertiaryText)
                     .rotationEffect(.degrees(isExpanded ? 90 : 0))
                     .opacity(entry.isDirectory ? 1 : 0)
-                    .frame(width: 10)
+                    .frame(width: 8)
                 Image(systemName: entry.isDirectory ? "folder" : "doc")
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.secondaryText)
-                    .frame(width: 15)
+                    .frame(width: 13)
                 Text(entry.name)
                     .font(.footnote.weight(isSelected ? .semibold : .regular))
                     .foregroundStyle(Theme.primaryText)
@@ -77,13 +77,14 @@ private struct FileTreeRow: View {
                         .foregroundStyle(GitLetter.color(letter))
                 }
             }
-            .padding(.leading, 6 + CGFloat(depth) * 14)
+            .padding(.leading, 4 + CGFloat(depth) * 10)
             .padding(.trailing, 6)
             .frame(minHeight: 26)
             .background(isSelected ? Theme.rowSelected : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .help(entry.name)
         .accessibilityLabel(Text(accessibility))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
@@ -127,11 +128,20 @@ struct FileTabView: View {
 
     @State private var width: CGFloat = 0
 
+    private var treeRoot: String? {
+        guard let root = inspector.workingFolder, editor.path.hasPrefix(root) else { return nil }
+        return root
+    }
+
+    private var showsTree: Bool {
+        treeRoot != nil && InspectorCodeLayout.showsFileTree(panelWidth: Double(width), manualOverride: editor.showsFileTreeOverride)
+    }
+
     var body: some View {
         HStack(spacing: 0) {
-            if width >= 560, let root = inspector.workingFolder, editor.path.hasPrefix(root) {
+            if showsTree, let root = treeRoot {
                 FilesTabView(inspector: inspector, tree: inspector.tree(root: root), selectedPath: editor.path)
-                    .frame(width: min(200, width * 0.34))
+                    .frame(width: CGFloat(InspectorCodeLayout.fileTreeWidth(forPanelWidth: Double(width))))
                     .task { await inspector.tree(root: root).reveal(editor.path) }
                 Divider().overlay(Theme.hairline)
             }
@@ -140,7 +150,17 @@ struct FileTabView: View {
                 FileMediaView(inspector: inspector, path: editor.path, type: type)
                     .id(editor.path)
             } else {
-                FileEditorView(inspector: inspector, editor: editor)
+                FileEditorView(
+                    inspector: inspector,
+                    editor: editor,
+                    canToggleTree: treeRoot != nil,
+                    showsTree: showsTree,
+                    onToggleTree: {
+                        withAnimation(Theme.snappy) {
+                            editor.showsFileTreeOverride = !showsTree
+                        }
+                    }
+                )
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
@@ -150,6 +170,9 @@ struct FileTabView: View {
 private struct FileEditorView: View {
     let inspector: InspectorModel
     let editor: FileEditorModel
+    let canToggleTree: Bool
+    let showsTree: Bool
+    let onToggleTree: () -> Void
 
     @AppStorage(PreferenceKey.wrapsCodeLines) private var wrapsLines = false
 
@@ -186,6 +209,21 @@ private struct FileEditorView: View {
 
     private var header: some View {
         HStack(spacing: 8) {
+            if canToggleTree {
+                Button(action: onToggleTree) {
+                    Image(systemName: "list.bullet.indent")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(showsTree ? Theme.inkForeground : Theme.primaryText)
+                        .frame(width: 28, height: 28)
+                        .background(showsTree ? Theme.ink : Theme.controlFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .help(showsTree ? "Hide File Tree" : "Show File Tree")
+                .accessibilityLabel("File Tree")
+                .accessibilityValue(showsTree ? Text("Shown") : Text("Hidden"))
+                .accessibilityAddTraits(.isToggle)
+            }
             Text(relativePath)
                 .font(Theme.Typography.code)
                 .foregroundStyle(Theme.primaryText)

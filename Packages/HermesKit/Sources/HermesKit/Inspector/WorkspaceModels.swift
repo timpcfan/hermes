@@ -206,8 +206,53 @@ public struct GitHubAuth: Sendable, Hashable {
     public var authenticated: Bool
 }
 
-/// Pure layout and sizing helpers for the Inspector's code editor (`docs/inspector.md` §4).
+/// Font size presets for macOS code views in the Inspector (`docs/inspector.md` §4).
+/// Defaults to `.standard` (12.5 pt) so existing appearance does not change until chosen.
+public enum InspectorCodeSize: String, CaseIterable, Identifiable, Sendable {
+    case compact, standard, comfortable
+
+    public static let defaultSize: InspectorCodeSize = .standard
+
+    public var id: String { rawValue }
+
+    public var pointSize: Double {
+        switch self {
+        case .compact: 12.0
+        case .standard: 12.5
+        case .comfortable: 14.0
+        }
+    }
+}
+
+/// Pure layout and sizing helpers for the Inspector's code editor and file panel
+/// (`docs/inspector.md` §1, §4).
 public enum InspectorCodeLayout {
+    /// Minimum panel width (pt) at which a File tab automatically shows the project tree beside
+    /// the editor. Below this width the tree starts collapsed and can be toggled manually.
+    public static let autoFileTreeWidth: Double = 760
+    public static let minFileTreeWidth: Double = 176
+    public static let maxFileTreeWidth: Double = 240
+    public static let fileTreeWidthFraction: Double = 0.28
+    /// Line-height multiplier for code in the Inspector, relaxed from 1.25× to 1.40× for denser
+    /// CJK and Markdown readability.
+    public static let lineHeightMultiplier: Double = 1.40
+
+    /// Whether the side-by-side file tree should show for `panelWidth`, letting a manual toggle
+    /// override the automatic threshold.
+    public static func showsFileTree(panelWidth: Double, manualOverride: Bool?) -> Bool {
+        manualOverride ?? (panelWidth >= autoFileTreeWidth)
+    }
+
+    /// Side-by-side file tree width clamped to `[176, 240]` pt at 28% of the panel width.
+    public static func fileTreeWidth(forPanelWidth panelWidth: Double) -> Double {
+        min(maxFileTreeWidth, max(minFileTreeWidth, panelWidth * fileTreeWidthFraction))
+    }
+
+    /// Line height in points for a font whose natural glyph height is `glyphHeight`.
+    public static func lineHeight(glyphHeight: Double) -> Double {
+        glyphHeight * lineHeightMultiplier
+    }
+
     /// UTF-16 start offset of each 1-based line in `string`.
     public static func lineStarts(in string: String) -> [Int] {
         var starts = [0]

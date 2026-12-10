@@ -21,8 +21,10 @@ struct CodeTextView: View {
     var changedLines: Set<Int> = []
     var onCaretLine: ((Int) -> Void)?
 
+    @AppStorage(PreferenceKey.inspectorCodeSize) private var codeSize = InspectorCodeSize.standard
+
     var body: some View {
-        CodeTextRepresentable(text: $text, language: language, isEditable: isEditable, wrapsLines: wrapsLines, changedLines: changedLines, onCaretLine: onCaretLine)
+        CodeTextRepresentable(text: $text, language: language, isEditable: isEditable, wrapsLines: wrapsLines, codeSize: codeSize, changedLines: changedLines, onCaretLine: onCaretLine)
             .accessibilityLabel(Text(isEditable ? "Code editor" : "Code"))
     }
 
@@ -51,20 +53,24 @@ private enum CodeStyler {
     typealias PlatformColor = UIColor
     #endif
 
-    static var font: PlatformFont {
+    static func font(for size: InspectorCodeSize) -> PlatformFont {
         #if os(macOS)
-        .monospacedSystemFont(ofSize: 12.5, weight: .regular)
+        .monospacedSystemFont(ofSize: CGFloat(size.pointSize), weight: .regular)
         #else
-        UIFontMetrics(forTextStyle: .footnote).scaledFont(for: .monospacedSystemFont(ofSize: 13, weight: .regular))
+        _ = size
+        return UIFontMetrics(forTextStyle: .footnote).scaledFont(for: .monospacedSystemFont(ofSize: 13, weight: .regular))
         #endif
     }
 
-    static var lineHeight: CGFloat { (font.ascender - font.descender + font.leading) * 1.25 }
+    static func lineHeight(for font: PlatformFont) -> CGFloat {
+        CGFloat(InspectorCodeLayout.lineHeight(glyphHeight: Double(font.ascender - font.descender + font.leading)))
+    }
 
-    static var paragraph: NSParagraphStyle {
+    static func paragraph(for font: PlatformFont) -> NSParagraphStyle {
         let style = NSMutableParagraphStyle()
-        style.minimumLineHeight = lineHeight
-        style.maximumLineHeight = lineHeight
+        let height = lineHeight(for: font)
+        style.minimumLineHeight = height
+        style.maximumLineHeight = height
         return style
     }
 
@@ -85,14 +91,15 @@ private enum CodeStyler {
         return PlatformColor(color)
     }
 
-    static var baseAttributes: [NSAttributedString.Key: Any] {
-        [.font: font, .foregroundColor: color(.plain), .paragraphStyle: paragraph]
+    static func baseAttributes(for size: InspectorCodeSize) -> [NSAttributedString.Key: Any] {
+        let font = font(for: size)
+        return [.font: font, .foregroundColor: color(.plain), .paragraphStyle: paragraph(for: font)]
     }
 
-    static func apply(to storage: NSTextStorage, language: String?) {
+    static func apply(to storage: NSTextStorage, language: String?, size: InspectorCodeSize) {
         let string = storage.string
         storage.beginEditing()
-        storage.setAttributes(baseAttributes, range: NSRange(location: 0, length: storage.length))
+        storage.setAttributes(baseAttributes(for: size), range: NSRange(location: 0, length: storage.length))
         if storage.length <= highlightLimit {
             var location = 0
             for token in CodeHighlighter.tokenize(string, language: language) {
@@ -129,6 +136,7 @@ private struct CodeTextRepresentable: NSViewRepresentable {
     var language: String?
     var isEditable: Bool
     var wrapsLines: Bool
+    var codeSize: InspectorCodeSize
     var changedLines: Set<Int>
     var onCaretLine: ((Int) -> Void)?
 
@@ -156,7 +164,7 @@ private struct CodeTextRepresentable: NSViewRepresentable {
         textView.isVerticallyResizable = true
         textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textView.textContainerInset = NSSize(width: 6, height: 10)
-        textView.typingAttributes = CodeStyler.baseAttributes
+        textView.typingAttributes = CodeStyler.baseAttributes(for: codeSize)
         textView.delegate = context.coordinator
         scroll.documentView = textView
         let ruler = LineNumberRuler(textView: textView)
@@ -166,9 +174,10 @@ private struct CodeTextRepresentable: NSViewRepresentable {
         context.coordinator.textView = textView
         context.coordinator.ruler = ruler
         context.coordinator.wrapsLines = wrapsLines
+        context.coordinator.codeSize = codeSize
         applyWrapping(wrapsLines, to: textView, in: scroll)
         textView.string = text
-        CodeStyler.apply(to: textView.textStorage!, language: language)
+        CodeStyler.apply(to: textView.textStorage!, language: language, size: codeSize)
         context.coordinator.lineStarts = CodeStyler.lineStarts(text)
         textView.lineStarts = context.coordinator.lineStarts
         ruler.lineStarts = context.coordinator.lineStarts
@@ -180,18 +189,36 @@ private struct CodeTextRepresentable: NSViewRepresentable {
         guard let textView = context.coordinator.textView else { return }
         textView.isEditable = isEditable
         textView.isSelectable = true
+        var needsRelayout = false
         if context.coordinator.wrapsLines != wrapsLines {
             context.coordinator.wrapsLines = wrapsLines
             applyWrapping(wrapsLines, to: textView, in: scroll)
         }
-        if textView.string != text {
+        let textChanged = textView.string != text
+        let sizeChanged = context.coordinator.codeSize != codeSize
+        if textChanged {
             let selection = textView.selectedRanges
             textView.string = text
-            CodeStyler.apply(to: textView.textStorage!, language: language)
+            context.coordinator.codeSize = codeSize
+            textView.typingAttributes = CodeStyler.baseAttributes(for: codeSize)
+            CodeStyler.apply(to: textView.textStorage!, language: language, size: codeSize)
             context.coordinator.lineStarts = CodeStyler.lineStarts(text)
             textView.lineStarts = context.coordinator.lineStarts
             context.coordinator.ruler?.lineStarts = context.coordinator.lineStarts
             textView.selectedRanges = selection.filter { $0.rangeValue.upperBound <= (text as NSString).length }
+            needsRelayout = true
+        } else if sizeChanged {
+            context.coordinator.codeSize = codeSize
+            textView.typingAttributes = CodeStyler.baseAttributes(for: codeSize)
+            CodeStyler.apply(to: textView.textStorage!, language: language, size: codeSize)
+            needsRelayout = true
+        }
+        if needsRelayout {
+            if let container = textView.textContainer {
+                textView.layoutManager?.ensureLayout(for: container)
+            }
+            textView.sizeToFit()
+            textView.needsDisplay = true
         }
         if textView.changedLines != changedLines {
             textView.changedLines = changedLines
@@ -235,6 +262,7 @@ private struct CodeTextRepresentable: NSViewRepresentable {
         weak var textView: CodeNSTextView?
         weak var ruler: LineNumberRuler?
         var wrapsLines = false
+        var codeSize = InspectorCodeSize.standard
         var lineStarts: [Int] = [0]
         private var restyle: Task<Void, Never>?
 
@@ -253,7 +281,7 @@ private struct CodeTextRepresentable: NSViewRepresentable {
             restyle = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(150))
                 guard !Task.isCancelled, let textView = self?.textView else { return }
-                CodeStyler.apply(to: textView.textStorage!, language: self?.parent.language)
+                CodeStyler.apply(to: textView.textStorage!, language: self?.parent.language, size: self?.parent.codeSize ?? .standard)
             }
         }
 
@@ -356,6 +384,7 @@ private struct CodeTextRepresentable: UIViewRepresentable {
     var language: String?
     var isEditable: Bool
     var wrapsLines: Bool
+    var codeSize: InspectorCodeSize
     var changedLines: Set<Int>
     var onCaretLine: ((Int) -> Void)?
 
@@ -456,7 +485,7 @@ final class CodeUITextView: UITextView {
         alwaysBounceVertical = true
         showsHorizontalScrollIndicator = true
         adjustsFontForContentSizeCategory = true
-        typingAttributes = CodeStyler.baseAttributes
+        typingAttributes = CodeStyler.baseAttributes(for: .standard)
         gutter.textView = self
         underlay.textView = self
         insertSubview(underlay, at: 0)
@@ -475,7 +504,7 @@ final class CodeUITextView: UITextView {
 
     func restyle() {
         lineStarts = CodeStyler.lineStarts(text)
-        CodeStyler.apply(to: textStorage, language: language)
+        CodeStyler.apply(to: textStorage, language: language, size: .standard)
         setNeedsLayout()
     }
 
