@@ -1900,32 +1900,37 @@ enum StreamingMarkdown {
         // Inside an open code block the text is code already.
         guard text.countBytes("```") % 2 == 0 else { return text }
         let start = text.range(of: "\n\n", options: .backwards)?.upperBound ?? text.startIndex
-        let head = String(text[..<start])
-        var paragraph = String(text[start...])
+        // Only the last paragraph can have a marker left open, and it is read as a slice of the
+        // text: with nothing to close in it, the usual frame, the text is handed back as it is
+        // rather than copied to have that paragraph pasted on again.
+        let lastParagraph = text[start...]
         // Half of a "**" that has just arrived; not the end of a file's note, which arrives whole
         // and is drawn as the file (`docs/chat.md` §3a).
-        let endsOnNote = paragraph.split(separator: "\n").last?.trimmingCharacters(in: .whitespaces).hasPrefix("*Attachment on server: ") == true
-        if paragraph.hasSuffix("*"), !paragraph.hasSuffix("**"), !paragraph.hasSuffix(" *"), paragraph.count > 1, !endsOnNote {
-            paragraph.removeLast()
-        }
+        let endsOnNote = lastParagraph.split(separator: "\n").last?.trimmingCharacters(in: .whitespaces).hasPrefix("*Attachment on server: ") == true
+        let halfBold = lastParagraph.hasSuffix("*") && !lastParagraph.hasSuffix("**") && !lastParagraph.hasSuffix(" *")
+            && lastParagraph.count > 1 && !endsOnNote
+        let paragraph = halfBold ? lastParagraph.dropLast() : lastParagraph
         let spans = paragraph.replacingOccurrences(of: "```", with: "")
         let opensCode = spans.filter { $0 == "`" }.count % 2 == 1
         let opensBold = !opensCode && spans.components(separatedBy: "**").count % 2 == 0
+        guard halfBold || opensCode || opensBold else { return text }
+        let head = String(text[..<start])
+        var closed = String(paragraph)
         if opensCode {
-            if paragraph.hasSuffix("`") {
-                paragraph.removeLast() // only just opened: nothing to show in it yet
+            if closed.hasSuffix("`") {
+                closed.removeLast() // only just opened: nothing to show in it yet
             } else {
-                paragraph += "`"
+                closed += "`"
             }
         } else if opensBold {
-            if paragraph.hasSuffix("**") {
-                paragraph.removeLast(2)
+            if closed.hasSuffix("**") {
+                closed.removeLast(2)
             } else {
                 // A closer must touch the text before it to close anything.
-                while paragraph.last?.isWhitespace == true { paragraph.removeLast() }
-                paragraph += "**"
+                while closed.last?.isWhitespace == true { closed.removeLast() }
+                closed += "**"
             }
         }
-        return head + paragraph
+        return head + closed
     }
 }
