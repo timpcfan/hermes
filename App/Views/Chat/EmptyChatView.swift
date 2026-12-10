@@ -1,7 +1,12 @@
 import HermesKit
 import SwiftUI
 
-/// A new chat: whose chat it is (the profile's own face and name), a greeting and a few things to try.
+/// A new chat: the profile's face, one line of speech from it, and a few things to try.
+///
+/// The face and the greeting used to be three stacked rows (face, profile name, greeting), which
+/// said the same thing twice and left the greeting as an afterthought. They're now one group: the
+/// face beside a speech bubble that carries the greeting, with the profile this chat starts in on
+/// the bubble's second line.
 struct EmptyChatView: View {
     let workspace: BotWorkspace
     @Bindable var conversation: ConversationModel
@@ -24,22 +29,34 @@ struct EmptyChatView: View {
         ProfileRows.profileName(conversation.newChatProfile, home: workspace.bot.profileName)
     }
 
-    /// The face the rail shows for the profile — its photo, its drawn face, or the monogram in its
-    /// colour — with the profile's name under it.
-    private var profileMark: some View {
-        VStack(spacing: 10) {
-            ChatProfileAvatar(profile: profileName, workspace: workspace, size: centersComposer ? 76 : 64)
-                .scaleEffect(appeared ? 1 : 0.85)
-                .opacity(appeared ? 1 : 0)
+    /// Who is talking, and what it says, as one group (`docs/chat.md`, "empty chat": the face, then
+    /// a bubble). The face is the rail's own — photo, drawn face, or the monogram in its colour.
+    private var hello: some View {
+        HStack(alignment: .center, spacing: 10) {
+            ChatProfileAvatar(profile: profileName, workspace: workspace, size: centersComposer ? 52 : 44)
+                .scaleEffect(appeared ? 1 : 0.9)
                 .accessibilityHidden(true)
-            Text(profileName)
-                .font(.system(.title3, design: .default, weight: .semibold))
-                .foregroundStyle(Theme.primaryText)
-                .lineLimit(1)
-                .opacity(appeared ? 1 : 0)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(greeting)
+                    .font(.headline)
+                    .foregroundStyle(Theme.primaryText)
+                Text("New chat in \(profileName)")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.secondaryText)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background {
+                SpeechBubbleShape()
+                    .fill(Theme.surfaceRaised)
+                    .overlay {
+                        SpeechBubbleShape().stroke(Theme.hairline, lineWidth: 1)
+                    }
+            }
         }
+        .opacity(appeared ? 1 : 0)
+        .offset(y: appeared ? 0 : 6)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(Text("New chat in \(profileName)"))
     }
 
     private var generalHome: some View {
@@ -65,18 +82,11 @@ struct EmptyChatView: View {
         }
     }
 
-    /// The first chat (`firstChat`): the greeting with their name and the checklist.
+    /// The first chat (`firstChat`): the greeting and the getting-started checklist.
     private var firstChat: some View {
         VStack(alignment: centersComposer ? .center : .leading, spacing: 16) {
             if !centersComposer { Spacer().frame(height: 92) } else { Spacer(minLength: 24) }
-            profileMark
-            Text(greeting)
-                .font(.system(.title, design: .default, weight: .semibold))
-                .foregroundStyle(Theme.primaryText)
-                .multilineTextAlignment(centersComposer ? .center : .leading)
-                .opacity(appeared ? 1 : 0)
-                .offset(y: appeared ? 0 : 6)
-                .accessibilityAddTraits(.isHeader)
+            hello
             GetStartedCard(workspace: workspace)
                 .frame(maxWidth: 480)
                 .opacity(appeared ? 1 : 0)
@@ -93,16 +103,7 @@ struct EmptyChatView: View {
     private var full: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 24)
-            VStack(spacing: 16) {
-                profileMark
-                Text(greeting)
-                    .font(.system(.title, design: .default, weight: .semibold))
-                    .foregroundStyle(Theme.primaryText)
-                    .multilineTextAlignment(.center)
-                    .opacity(appeared ? 1 : 0)
-                    .offset(y: appeared ? 0 : 6)
-                    .accessibilityAddTraits(.isHeader)
-            }
+            hello
             // Centred on iPad and Mac: the greeting sits right above the composer, which the chat
             // screen lifts to the middle (and glides down on the first send).
             if centersComposer {
@@ -117,10 +118,10 @@ struct EmptyChatView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// "Good morning, Sam" once setup has their name.
+    /// "Good morning, Sam" once Settings → Chat → You has their name.
     private var greeting: String {
         let hour = Calendar.current.component(.hour, from: .now)
-        let name = WelcomeProgress.shared.name
+        let name = WelcomeProgress.shared.name.trimmingCharacters(in: .whitespacesAndNewlines)
         if name.isEmpty {
             return switch hour {
             case 5..<12: String(localized: "Good morning")
@@ -135,6 +136,39 @@ struct EmptyChatView: View {
         case 18..<23: String(localized: "Good evening, \(name)")
         default: String(localized: "Up late, \(name)?")
         }
+    }
+}
+
+/// A rounded rectangle with a small tail on its leading edge, so a bubble reads as speech from the
+/// face beside it. The tail is drawn at the height of the first line, not the middle: a bubble with
+/// two lines would otherwise point at nothing.
+nonisolated struct SpeechBubbleShape: Shape {
+    var radius: CGFloat = 14
+    var tailWidth: CGFloat = 8
+    var tailHeight: CGFloat = 14
+
+    func path(in rect: CGRect) -> Path {
+        let inset = min(tailWidth, rect.width / 4)
+        let body = CGRect(
+            x: rect.minX + inset, y: rect.minY,
+            width: max(0, rect.width - inset), height: rect.height
+        )
+        var path = Path(roundedRect: body, cornerRadius: radius, style: .continuous)
+
+        let middle = rect.minY + max(tailHeight / 2, min(rect.height * 0.34, rect.height - tailHeight / 2))
+        var tail = Path()
+        tail.move(to: CGPoint(x: body.minX + 1, y: middle - tailHeight / 2))
+        tail.addQuadCurve(
+            to: CGPoint(x: rect.minX, y: middle),
+            control: CGPoint(x: body.minX - inset * 0.5, y: middle - tailHeight * 0.32)
+        )
+        tail.addQuadCurve(
+            to: CGPoint(x: body.minX + 1, y: middle + tailHeight / 2),
+            control: CGPoint(x: body.minX - inset * 0.5, y: middle + tailHeight * 0.32)
+        )
+        tail.closeSubpath()
+        path.addPath(tail)
+        return path
     }
 }
 

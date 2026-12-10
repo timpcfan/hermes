@@ -490,6 +490,7 @@ private struct ChatPane: View {
                     Text("Show profile names under avatars in the left rail instead of a compact icon strip.")
                 }
             }
+            YouSettingsSection()
             if let workspace = app.currentWorkspace {
                 ProfilesSettingsSection(workspace: workspace)
             }

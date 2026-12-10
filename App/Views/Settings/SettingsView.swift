@@ -80,6 +80,7 @@ private struct SettingsList: View {
 
                 AppearanceSection()
                 ChatSettingsSection()
+                YouSettingsSection()
                 if let workspace = app.currentWorkspace {
                     ProfilesSettingsSection(workspace: workspace)
                 }
@@ -381,6 +382,7 @@ private struct SettingsSplitView: View {
         case (.chat, _):
             Form {
                 ChatSettingsSection(showsHeader: false)
+                YouSettingsSection(showsHeader: false)
                 if let workspace = app.currentWorkspace {
                     ProfilesSettingsSection(workspace: workspace, showsHeader: false)
                 }
@@ -648,6 +650,35 @@ private struct ChatSettingsSection: View {
         } footer: {
             Text("A chat with new messages opens at the first one, or at the latest. With Keep chat at bottom when sending on, the message you send stays at the bottom and the reply fills in below it. With Send with Return on, Shift-Return starts a new line on a hardware keyboard.")
         }
+    }
+}
+
+/// Settings → Chat → You: what Hermes calls you. The empty chat greets with it, and setup writes
+/// it too — one value (`WelcomeProgress.shared.name`), kept per device.
+struct YouSettingsSection: View {
+    var showsHeader = true
+    @State private var draft = WelcomeProgress.shared.name
+
+    var body: some View {
+        Section {
+            TextField("Your name", text: $draft)
+                #if os(iOS)
+                .textInputAutocapitalization(.words)
+                #endif
+                .autocorrectionDisabled()
+                .onSubmit(save)
+        } header: {
+            if showsHeader { Text("You") }
+        } footer: {
+            Text("Shown in the greeting on a new chat. Leave it empty for a plain hello.")
+        }
+        .onDisappear(perform: save)
+    }
+
+    private func save() {
+        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed != WelcomeProgress.shared.name else { return }
+        WelcomeProgress.shared.name = trimmed
     }
 }
 

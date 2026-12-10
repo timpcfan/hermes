@@ -934,11 +934,14 @@ While Bot Mode is connected, the list holds every profile's chats, not only the 
   remembered screen that no longer exists (a deleted or settled chat) falls back to a new chat in
   that profile, not to an empty shell — so `session(forKey:)`, never `conversation(forKey:)`,
   answers whether it still exists.
-- **The empty chat says whose it is**: `EmptyChatView` draws the face the rail draws for the
-  profile the chat will run in (`ChatProfileAvatar`: photo, drawn face, or the monogram in its
-  colour) with the profile's name under it, above the greeting. It reads
-  `ConversationModel.newChatProfile` — the chat's own profile, not the rail's selection — so
-  "New Chat in ops" says ops wherever the rail stands.
+- **The empty chat says whose it is**: `EmptyChatView` puts the face the rail draws for the profile
+  the chat will run in (`ChatProfileAvatar`: photo, drawn face, or the monogram in its colour) beside
+  a speech bubble (`SpeechBubbleShape`, tail pointing at the face). The bubble's first line greets
+  the person — `Good evening, Sam`, reading `WelcomeProgress.shared.name`, which Settings → Chat →
+  You edits and setup wrote — and its second line reads "New chat in <profile>". One group, not
+  three stacked rows: face, profile name and greeting above each other said the same thing twice.
+  It reads `ConversationModel.newChatProfile` — the chat's own profile, not the rail's selection —
+  so "New Chat in ops" says ops wherever the rail stands.
 - **Hiding a profile is this device's choice** (`HiddenProfiles`, kept per gateway in
   `UserDefaults`): `BotWorkspace.visibleProfiles` is `orderedProfiles` without them, and the rail,
   the iPhone's strip, ⌘1–⌘9 and the New Chat menu all read it. The rail's own menu ("Hide … from
