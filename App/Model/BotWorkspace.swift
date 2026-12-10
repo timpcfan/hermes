@@ -447,6 +447,12 @@ final class BotWorkspace: Identifiable {
     }
     /// A conversation waiting for its first message.
     private(set) var draft: ConversationModel!
+    /// What each profile's chat window last showed (`docs/inbox.md` §9): switching profile in the
+    /// rail brings that profile's chat back, where it was left.
+    @ObservationIgnored private var profileSessions: ProfileSessionMemory
+    /// Each profile's new-chat draft, so a half-written message survives a switch. `draft` is the
+    /// one the profile on screen uses.
+    @ObservationIgnored private var draftsByProfile: [String: ConversationModel] = [:]
     /// Talk was asked for before its chat was on screen.
     @ObservationIgnored var voiceModeRequested = false
     /// Bumped by Chat → Talk (⌥⌘V): the open chat starts or ends a call.
@@ -695,7 +701,9 @@ final class BotWorkspace: Identifiable {
         }
         preferredEffort = defaults.string(forKey: "effort.\(bot.id.uuidString)").flatMap(ReasoningEffort.init(rawValue:))
         preferredNewChatProfile = defaults.string(forKey: "newChatProfile.\(bot.id.uuidString)")
+        profileSessions = ProfileSessionMemory.load(gatewayID: bot.id)
         draft = ConversationModel(workspace: self)
+        draftsByProfile[home] = draft
         projects = ProjectsModel(workspace: self)
         settled = SettledChats(workspace: self)
         snoozed = SnoozedChats(workspace: self)
@@ -764,7 +772,12 @@ final class BotWorkspace: Identifiable {
             conversations.values.forEach { $0.cancelAll() }
             conversations = [:]
             closeSelection()
+            // Another gateway's chats: what each profile showed there means nothing here.
+            profileSessions = ProfileSessionMemory()
+            profileSessions.save(gatewayID: id)
+            draftsByProfile = [:]
             draft = ConversationModel(workspace: self)
+            draftsByProfile[homeProfileName] = draft
             hasFetchedSessions = false
             allSessions = []
             workingSince = [:]
@@ -1104,12 +1117,20 @@ final class BotWorkspace: Identifiable {
     }
 
     /// Switches the selected profile in the rail, updates persistence and `inboxScope.profile`,
-    /// and refreshes Settled/Snoozed as needed without touching `selection` (the open chat stays
-    /// intact).
+    /// and refreshes Settled/Snoozed as needed. The chat window follows: the profile being left
+    /// keeps what it showed, and the one switching to brings back its last chat, where it was left
+    /// (`docs/inbox.md` §9). Screens that run in no profile — Tasks, Skills, a group chat, a
+    /// Project — stay where they are.
     func selectProfile(_ name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let available = orderedProfiles
         let target = (!trimmed.isEmpty && available.contains(trimmed)) ? trimmed : homeProfileName
+        // The screen on show belongs to the profile it runs in, which isn't always the rail's
+        // selection: a chat opened from search or a notice runs in its own profile.
+        let showing = selectionOwner
+        if let showing, showing != target {
+            rememberScreen(under: showing)
+        }
         let changed = storedSelectedProfile != target || inboxScope.profile != target
         storedSelectedProfile = target
         UserDefaults.standard.set(target, forKey: Self.selectedProfileKey(id))
@@ -1122,6 +1143,87 @@ final class BotWorkspace: Identifiable {
         if isForeign(target) {
             Task { await loadModelOptions(for: target) }
         }
+        guard let showing, showing != target else { return }
+        restoreScreen(for: target)
+    }
+
+    /// The profile the screen on show runs in (`ProfileSessionOwner`); nil for screens that run in
+    /// none. The draft runs in the profile it would start in.
+    private var selectionOwner: String? {
+        if let selection {
+            return ProfileSessionOwner.profile(of: selection, home: bot.profileName)
+        }
+        return ProfileRows.profileName(draft.newChatProfile, home: bot.profileName)
+    }
+
+    /// Keeps what the profile being left showed, so coming back to it lands there.
+    private func rememberScreen(under profile: String) {
+        if selection == nil { draftsByProfile[profile] = draft }
+        profileSessions.remember(selection, for: profile)
+        profileSessions.save(gatewayID: id)
+    }
+
+    /// Brings back what `profile` showed, or a new chat in it when it was never opened here (or
+    /// its chat is gone: a row deleted, archived on another device, its Bot removed).
+    private func restoreScreen(for profile: String) {
+        guard let entry = profileSessions.entry(for: profile), screenExists(entry) else {
+            openDraft(in: profile)
+            reselect(nil)
+            return
+        }
+        switch entry {
+        case .draft:
+            openDraft(in: profile)
+            reselect(nil)
+        case .item(let item):
+            reselect(item)
+        }
+    }
+
+    /// Whether a remembered screen is still there to open. `conversation(forKey:)` makes a
+    /// placeholder for a key it doesn't know, so the list is asked first: a chat that went away
+    /// opens as a new one in its profile instead of an empty shell.
+    private func screenExists(_ entry: ProfileSessionMemory.Entry) -> Bool {
+        switch entry {
+        case .draft:
+            return true
+        case .item(.session(let key)):
+            return session(forKey: key) != nil || settled.session(forKey: key) != nil || conversations[key] != nil
+        case .item(.bot(let name)):
+            return roster?.bot(named: name) != nil
+        case .item:
+            return false
+        }
+    }
+
+    /// The profile's own new-chat draft, with anything typed in it still there.
+    private func openDraft(in profile: String) {
+        // A draft whose first message is on its way stays on screen: swapping it away would hide
+        // the message waiting to be filed (`pendingUser`), and the chat would open nowhere when
+        // the gateway answers.
+        guard draft.pendingUser == nil else { return }
+        if let existing = draftsByProfile[profile], existing.sessionID == nil,
+           ProfileRows.profileName(existing.newChatProfile, home: bot.profileName) == profile {
+            if draft !== existing { draft = existing }
+            return
+        }
+        let fresh = ConversationModel(workspace: self)
+        setStartsIn(profile, on: fresh)
+        draftsByProfile[profile] = fresh
+        draft = fresh
+    }
+
+    /// Points a profile's draft at the profile it starts in, without making that this device's
+    /// choice for the next New Chat (`newChatProfile`'s own setter remembers it).
+    private func setStartsIn(_ profile: String, on conversation: ConversationModel) {
+        let preferred = preferredNewChatProfile
+        conversation.newChatProfile = isHomeProfile(named: profile) ? nil : profile
+        if preferredNewChatProfile != preferred { rememberNewChatProfile(preferred) }
+    }
+
+    /// Keeps `conversation` as the draft of `profile`, for when that profile comes back.
+    private func keepDraft(_ conversation: ConversationModel, for profile: String) {
+        draftsByProfile[profile] = conversation
     }
 
     /// Switches to the `index`-th profile (1...9) in `orderedProfiles` without touching `selection`.
@@ -1282,12 +1384,17 @@ final class BotWorkspace: Identifiable {
     /// the gateway's own), with that profile's model choice and list, before the chat opens.
     func startNewChat(in profile: String?, title: String? = nil) {
         let profile = isForeign(profile) ? profile : nil
-        if !draft.isEmpty || draft.sessionID != nil {
+        let target = ProfileRows.profileName(profile, home: bot.profileName)
+        // A half-written draft stays with the profile it belongs to: New Chat here starts a fresh
+        // one unless this profile's own draft is still untouched.
+        let reuse = draft.newChatProfile == profile && draft.sessionID == nil
+        if !reuse || !draft.isEmpty {
             draft = ConversationModel(workspace: self)
         }
         // `/new <name>`: the chat is created with that name. A plain New Chat clears an earlier one.
         draft.newChatTitle = title
         draft.newChatProfile = profile
+        keepDraft(draft, for: target)
         selection = nil
         navigation.show()
         Task { await loadModelOptions(for: profile ?? bot.profileName) }
@@ -1414,7 +1521,9 @@ final class BotWorkspace: Identifiable {
             allSessions.insert(row, at: 0)
         }
         if conversation === draft {
+            let sent = ProfileRows.profileName(draft.newChatProfile, home: bot.profileName)
             draft = ConversationModel(workspace: self)
+            keepDraft(draft, for: sent)
             if selection == nil {
                 reselect(.session(session.stableID))
             }
@@ -1441,7 +1550,9 @@ final class BotWorkspace: Identifiable {
         if conversations[chat.rowKey] !== conversation { conversations[chat.rowKey] = conversation }
         backgroundChats.removeAll { $0 === conversation }
         if conversation === draft {
+            let sent = ProfileRows.profileName(draft.newChatProfile, home: bot.profileName)
             draft = ConversationModel(workspace: self)
+            keepDraft(draft, for: sent)
             if selection == nil { reselect(.session(chat.rowKey)) }
         }
     }

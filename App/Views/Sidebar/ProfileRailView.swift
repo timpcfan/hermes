@@ -194,7 +194,8 @@ private struct ProfileRailItem: View {
 
     var body: some View {
         Button {
-            // Only switches the active profile in the sidebar; never touches `workspace.selection`.
+            // Switches the rail's profile: the chat list and the chat window both follow it
+            // (`docs/inbox.md` §9).
             workspace.selectProfile(profile)
         } label: {
             VStack(spacing: isCompact ? 0 : 4) {
