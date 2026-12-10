@@ -86,7 +86,7 @@ struct PlanCard: View {
 
 /// A file change: the path, lines added and removed, and the diff, folded to six lines.
 struct DiffCard: View {
-    static let expandedLimit = 400
+    static let expandedLimit = 120
 
     let path: String
     let diff: String
@@ -111,8 +111,30 @@ struct DiffCard: View {
         let text: String
     }
 
+    private final class LinesBox {
+        let lines: [Line]
+        init(_ lines: [Line]) { self.lines = lines }
+    }
+
+    // The parsed lines, kept by their diff: the card is drawn again whenever the turn around it
+    // redraws, and splitting a long diff every time is the cost this saves. NSCache is
+    // thread-safe and gives memory back under pressure.
+    nonisolated(unsafe) private static let parsed: NSCache<NSString, LinesBox> = {
+        let cache = NSCache<NSString, LinesBox>()
+        cache.totalCostLimit = 2_000_000
+        return cache
+    }()
+
     private var lines: [Line] {
-        let parsed = diff.components(separatedBy: "\n").enumerated().compactMap { index, raw -> Line? in
+        let key = diff as NSString
+        if let hit = Self.parsed.object(forKey: key) { return hit.lines }
+        let lines = Self.parse(diff)
+        Self.parsed.setObject(LinesBox(lines), forKey: key, cost: diff.utf8.count)
+        return lines
+    }
+
+    private static func parse(_ diff: String) -> [Line] {
+        let lines = diff.components(separatedBy: "\n").enumerated().compactMap { index, raw -> Line? in
             if raw.hasPrefix("@@") { return Line(id: index, kind: .gap, text: "⋯") }
             if raw.hasPrefix("+++") || raw.hasPrefix("---") || raw.hasPrefix("diff ") || raw.hasPrefix("index ") {
                 return nil
@@ -122,14 +144,17 @@ struct DiffCard: View {
             return Line(id: index, kind: .context, text: raw.hasPrefix(" ") ? String(raw.dropFirst()) : raw)
         }
         // A gap only between changes, never above the first one.
-        return Array(parsed.drop { $0.kind == .gap })
+        return Array(lines.drop { $0.kind == .gap })
     }
 
     var body: some View {
         let lines = lines
         let added = lines.filter { $0.kind == .added }.count
         let removed = lines.filter { $0.kind == .removed }.count
-        // Expanded, a diff stops at 400 lines: each is a row of views, all laid out at once.
+        // Expanded, a diff stops at `expandedLimit` lines. A LazyVStack builds rows as they scroll
+        // into view only where the scroll view scrolls vertically, as the Inspector's
+        // `ChangedFileDiff` does; this one scrolls sideways, so every row is built at once however
+        // they're stacked, and the count is what keeps that cheap.
         let shown = expanded ? Array(lines.prefix(Self.expandedLimit)) : Array(lines.prefix(6))
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
