@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Server-level settings destinations managed in the official Hermes Web App (`AGENT-DESIGN.md`
 /// §2.3 & §7.5). View Agent never hand-crafts URLs or probes `/` itself; it delegates both to
-/// Slice D's `BackendSurface` API once integrated.
+/// Slice D's `BackendSurface` and `BackendClient` APIs.
 enum AgentServerWebDestination: String, CaseIterable, Identifiable, Hashable {
     case aiProviders
     case chatApps
@@ -54,185 +54,70 @@ enum AgentServerWebDestination: String, CaseIterable, Identifiable, Hashable {
         }
     }
 
-    /// The `tab` query parameter expected by Hermes Web App's HashRouter (`AGENT-DESIGN.md` §7.5).
-    var webTab: String {
+    /// Maps this View Agent destination to Slice D's `ServerWebDestination` (`BackendSurface.swift`).
+    func serverWebDestination(for profile: String) -> ServerWebDestination {
+        let trimmed = profile.trimmingCharacters(in: .whitespacesAndNewlines)
+        let target = trimmed.isEmpty ? nil : trimmed
         switch self {
-        case .aiProviders: "agent:providers"
-        case .chatApps: "agent:messaging"
-        case .safetyWorkspaceLimits: "config:safety"
-        case .instructions: "agent:instructions"
-        }
-    }
-
-    /// Query items forwarded verbatim to Slice D's `webappURL(base:path:query:)`.
-    func query(for profile: String) -> [String: String] {
-        [
-            "agentProfile": profile,
-            "panel": "settings",
-            "tab": webTab,
-        ]
-    }
-
-    /// Fallback terminal command shown under Tier C when the backend serves no Web App (`AGENT-DESIGN.md` §7.2 & §7.6).
-    var fallbackCommand: String {
-        switch self {
-        case .aiProviders: "hermes webapp"
-        case .chatApps: "hermes webapp"
-        case .safetyWorkspaceLimits: "hermes webapp"
-        case .instructions: "hermes webapp"
+        case .aiProviders:
+            return .providers(profile: target)
+        case .chatApps:
+            return .messaging(profile: target)
+        case .safetyWorkspaceLimits:
+            return .safety(profile: target)
+        case .instructions:
+            return .settings(tab: "agent:instructions", agentProfile: target, title: title)
         }
     }
 }
 
-/// Placeholder surface state mirroring Slice D's `BackendSurface` (`INTERFACES.md` §2.2).
-/// Replaced directly with `HermesKit.BackendSurface` once `feature/server-web` merges.
-enum AgentServerSurface: Sendable, Equatable {
-    case webapp
-    case headless
-    case unknown
-}
-
-/// Bridge between View Agent and Slice D (`feature/server-web`).
+/// Bridge between View Agent and Slice D (`ServerWebSheet`, `BackendSurface`, `BackendClient`).
 ///
-/// Never builds Web App URLs manually and never sends raw `GET /` probes; both live in Slice D.
+/// Delegates surface probing to `BackendClient.detectSurface(forceRefresh:)` (which sends an
+/// unauthenticated `GET` to `BackendSurface.probeURL(for:)` with `Accept: text/html`, classifies
+/// via `BackendSurface.classify(...)`, and caches conclusive results per connection), deep links
+/// to `BackendSurface.webappURL(base:path:query:)`, and in-app presentation (A1/A2/Tier-C fallback)
+/// to `ServerWebSheet`.
 @MainActor
 enum AgentServerWebBridge {
-    /// Detects whether the backend serves the official Hermes Web App.
-    static func detectSurface(for workspace: BotWorkspace) async -> AgentServerSurface {
+    /// Detects whether the backend serves the official Hermes Web App via Slice D's probe and
+    /// `BackendSurface.classify(...)`.
+    static func detectSurface(for workspace: BotWorkspace, forceRefresh: Bool = false) async -> BackendSurface {
         guard let baseURL = workspace.bot.backend?.url else { return .unknown }
         #if os(iOS)
         // iPhone/iPad cannot reach a server's loopback address (`AGENT-DESIGN.md` §2.3 & §6.3).
         if BackendClient.isLoopbackURL(baseURL) { return .headless }
         #endif
-        // TODO(server-web): 接入 detectSurface()
-        _ = baseURL
-        return .unknown
+        if let client = workspace.roster?.backendClient {
+            return await client.detectSurface(forceRefresh: forceRefresh)
+        }
+        let probeClient = BackendClient(baseURL: baseURL, credential: nil)
+        return await probeClient.detectSurface(forceRefresh: forceRefresh)
     }
 
-    /// Builds the official Web App deep link via Slice D's `webappURL(base:path:query:)`.
+    /// Builds the official Web App deep link via Slice D's `BackendSurface.webappURL(base:path:query:)`.
     static func destinationURL(
         for destination: AgentServerWebDestination,
         profile: String,
         workspace: BotWorkspace
     ) -> URL? {
         guard let base = workspace.bot.backend?.url else { return nil }
-        let query = destination.query(for: profile)
-        // TODO(server-web): 接入 webappURL(base:path:query:)
-        _ = (base, query)
-        return nil
-    }
-}
-
-/// Tier-C fallback sheet shown when a `Manage on Server` destination is opened on a headless
-/// backend, loopback iOS link, or before Slice D's in-app WebView is wired (`AGENT-DESIGN.md` §7.2 & §7.6).
-struct AgentServerWebFallbackSheet: View {
-    let workspace: BotWorkspace
-    let profile: String
-    let destination: AgentServerWebDestination
-
-    @Environment(\.dismiss) private var dismiss
-    @State private var surface: AgentServerSurface?
-    @State private var isProbing = true
-
-    private var serverName: String { workspace.bot.name }
-
-    private var isLoopbackOnIOS: Bool {
-        #if os(iOS)
-        if let url = workspace.bot.backend?.url {
-            return BackendClient.isLoopbackURL(url)
-        }
-        #endif
-        return false
+        let mapped = destination.serverWebDestination(for: profile)
+        return BackendSurface.webappURL(base: base, path: mapped.path, query: mapped.query)
     }
 
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    HStack(spacing: 12) {
-                        GlyphTile(symbol: destination.symbol, size: 34)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(destination.title)
-                                .font(.headline)
-                            Text(destination.subtitle(serverName: serverName))
-                                .font(.footnote)
-                                .foregroundStyle(Theme.secondaryText)
-                        }
-                    }
-                    .padding(.vertical, 2)
-                }
-
-                Section {
-                    if isProbing {
-                        HStack(spacing: 10) {
-                            Spinner(size: .small)
-                            Text("Checking Hermes Web on \(serverName)…")
-                                .font(.subheadline)
-                                .foregroundStyle(Theme.secondaryText)
-                        }
-                    } else if isLoopbackOnIOS {
-                        Label {
-                            Text("This connection points to localhost on another machine. Open Hermes Web directly on \(serverName) to change server settings.")
-                                .font(.footnote)
-                                .foregroundStyle(Theme.secondaryText)
-                        } icon: {
-                            Image(systemName: "network.slash")
-                                .foregroundStyle(Theme.warning)
-                        }
-                    } else {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text(guidanceText)
-                                .font(.footnote)
-                                .foregroundStyle(Theme.secondaryText)
-                            SetupCommand(command: destination.fallbackCommand)
-                            Text("Target agent profile: \(profile)")
-                                .font(.caption)
-                                .foregroundStyle(Theme.tertiaryText)
-                        }
-                        .padding(.vertical, 2)
-                    }
-                } header: {
-                    Text("Hermes Web")
-                } footer: {
-                    Text("Headless hermes serve doesn't serve the browser Web App. Start Hermes Web or enable webapp.enabled: true in config.yaml on \(serverName).")
-                }
-            }
-            .formStyle(.grouped)
-            .navigationTitle(destination.title)
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
-        }
-        #if os(macOS)
-        .frame(width: 480).frame(minHeight: 300, idealHeight: 360)
-        #else
-        .presentationDetents([.medium])
-        .presentationDragIndicator(.visible)
-        #endif
-        .task {
-            isProbing = true
-            let detected = await AgentServerWebBridge.detectSurface(for: workspace)
-            surface = detected
-            // TODO(server-web): when detected == .webapp and webappURL(...) returns a URL,
-            // present Slice D's authenticated in-app ServerWebView here.
-            _ = AgentServerWebBridge.destinationURL(for: destination, profile: profile, workspace: workspace)
-            isProbing = false
-        }
-    }
-
-    private var guidanceText: String {
-        switch surface {
-        case .headless:
-            String(localized: "\(serverName) is running without Hermes Web. Start Hermes Web on the server to manage \(destination.title.lowercased()).")
-        case .webapp:
-            String(localized: "Open Hermes Web on \(serverName) to edit \(destination.title.lowercased()).")
-        case .unknown, nil:
-            String(localized: "Hermes Web isn't reachable on \(serverName) yet. Run the command below on the server to open it.")
-        }
+    /// Presents Slice D's `ServerWebSheet` for `destination` locked to `profile`.
+    /// `ServerWebSheet` handles surface probing, A1 cookie injection, A2 loopback `sessionStorage`
+    /// injection, and Tier-C fallback (`headless`, `sessionTokenGated`, `serviceTokenAccess`,
+    /// `iosLoopback`, `signInRequired`, `unknownSurface`) per `AGENT-DESIGN.md` §7.2.
+    static func sheet(
+        workspace: BotWorkspace,
+        profile: String,
+        destination: AgentServerWebDestination
+    ) -> ServerWebSheet {
+        ServerWebSheet(
+            workspace: workspace,
+            destination: destination.serverWebDestination(for: profile)
+        )
     }
 }

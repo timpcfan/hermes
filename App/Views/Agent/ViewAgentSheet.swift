@@ -54,7 +54,7 @@ struct ViewAgentSheet: View {
             }
         }
         .sheet(item: $serverWebDestination) { destination in
-            AgentServerWebFallbackSheet(
+            AgentServerWebBridge.sheet(
                 workspace: workspace,
                 profile: model.targetProfile,
                 destination: destination
