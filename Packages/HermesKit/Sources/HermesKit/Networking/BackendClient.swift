@@ -120,8 +120,8 @@ public actor BackendClient {
     public nonisolated let signInMode: BackendLink.SignIn
     public private(set) var credential: BackendCredential?
     /// The backend refused this credential. Until the credential changes or `allowRequests()`,
-    /// signed-in requests fail here without reaching the backend: a refused sign-in never turns
-    /// into a request every few seconds (`docs/setup.md` §4.1).
+    /// signed-in requests and `/api/ws` fail here without reaching the backend: a refused sign-in
+    /// never turns into a request or a socket every few seconds (`docs/setup.md` §4.1).
     public private(set) var isRefused = false
     private let session: URLSession
     private let authCoordinator: BackendAuthCoordinator
@@ -376,6 +376,50 @@ public actor BackendClient {
     /// The `/api/ws` URL with this credential attached (`?token=` or a one-time `?ticket=`).
     public func gatewaySocketURL() async throws -> URL {
         try await socketURL(path: "api/ws")
+    }
+
+    /// Opens `/api/ws` under the same stop as every signed-in request (`docs/setup.md` §4.1): a
+    /// sign-in the socket refuses (close 4401) stops requests and sockets alike until the
+    /// credential changes or `allowRequests()`. An Automatic link reads the start page again once
+    /// first, for a token `hermes serve` rotated on restart; a handshake refused before the socket
+    /// opened gets that one re-read too, but isn't counted as a refusal. Throws
+    /// `Failure.signInRequired` once refused.
+    public func connectGatewaySocket() async throws -> GatewaySocket {
+        func attempt() async throws -> GatewaySocket {
+            try Task.checkCancellation()
+            if isRefused { throw Refusal.latched }
+            let sentAt = tokenRereads
+            let socket = GatewaySocket(url: try await gatewaySocketURL())
+            do {
+                try await socket.connect()
+            } catch let failure as GatewaySocket.Failure where Self.socketRefusedSignIn(failure) {
+                try Task.checkCancellation()
+                throw recordRefusal(sentAt: sentAt)
+            }
+            if sentAt == tokenRereads { rereadAwaitsSuccess = false }
+            return socket
+        }
+        do {
+            return try await attempt()
+        } catch let refusal as Refusal {
+            guard rereadsSessionToken, await rereadSessionToken(after: refusal) else { throw Failure.signInRequired }
+        } catch let error as URLError where error.code == .badServerResponse && rereadsSessionToken {
+            guard !isRefused, await rereadSessionToken(after: .answered(sentAt: tokenRereads, cookiesChanged: false))
+            else { throw error }
+        }
+        do {
+            return try await attempt()
+        } catch is Refusal {
+            throw Failure.signInRequired
+        }
+    }
+
+    /// Whether a socket closed because the backend refused the sign-in (close 4401). This fork's
+    /// `GatewaySocket.Failure` carries the reason as words, not a kind, so the 4401 wording it
+    /// writes itself is what identifies it.
+    private static func socketRefusedSignIn(_ failure: GatewaySocket.Failure) -> Bool {
+        guard case .closed(let reason) = failure else { return false }
+        return reason.contains("rejected the sign-in")
     }
 
     /// Mints a fresh `/api/ws` URL for roster reconnect paths (e.g. after a 4401 close or
@@ -1271,6 +1315,15 @@ public actor BackendClient {
         }
     }
 
+    /// The backend refused a request or socket sent after `sentAt` re-reads. It stops what follows
+    /// only when no re-read finished since: a refusal of a token since read again says nothing
+    /// about the new one. A 401 that rotated cookies doesn't stop newer calls either, since the
+    /// cookies it cleared would otherwise lift the stop at once.
+    private func recordRefusal(sentAt: Int, cookiesChanged: Bool = false) -> Refusal {
+        if !cookiesChanged, sentAt == tokenRereads { isRefused = true }
+        return .answered(sentAt: sentAt, cookiesChanged: cookiesChanged)
+    }
+
     private func readSessionTokenAgain() async -> Bool {
         defer {
             tokenRereads += 1
@@ -1392,8 +1445,7 @@ public actor BackendClient {
             let cookiesChanged = cookieUpdates != sentCookieGen
             // After `absorbCookies`, whose cleared cookies would otherwise lift the stop at once.
             // A 401 that rotated cookies or used a token since read again does not stop newer calls.
-            if !cookiesChanged, sentAt == tokenRereads { isRefused = true }
-            throw Refusal.answered(sentAt: sentAt, cookiesChanged: cookiesChanged)
+            throw recordRefusal(sentAt: sentAt, cookiesChanged: cookiesChanged)
         case 429:
             throw Failure.rateLimited
         default:
