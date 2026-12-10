@@ -560,12 +560,7 @@ struct TranscriptView: View {
         #endif
         .onChange(of: all.count, initial: true) {
             pinWindow()
-            edge.trim?.cancel()
-            edge.trim = Task { @MainActor in
-                try? await Task.sleep(for: .seconds(2))
-                guard !Task.isCancelled else { return }
-                trimWindow()
-            }
+            scheduleTrim()
         }
         // Sending turns the page: the message glides up to the top (unless the chat is kept at
         // the bottom, `beginLanding`).
@@ -693,15 +688,31 @@ struct TranscriptView: View {
     /// turn. Rows well above the screen go once rows stop coming; scrolling up brings them back a
     /// page at a time.
     ///
+    private func scheduleTrim() {
+        edge.trim?.cancel()
+        edge.trim = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            trimWindow()
+        }
+    }
+
     /// Only while the view sits on the very end and follows it: the end is held, so nothing on
-    /// screen moves. A sent message held at the top (`holdsTurn`) is held by a point, which
-    /// stayed where it was as the rows above went, and the view showed blank room past the end
-    /// until it caught up.
+    /// screen moves. A sent message held at the top (`holdsTurn`) with `runway > 0` can't drop
+    /// rows by re-anchoring to the bottom without collapsing the runway or showing blank room
+    /// past the end, so it trims via `trimHeldWindow()` (measuring dropped rows into `aboveRoom`).
     private func trimWindow() {
-        guard isFollowing, !holdsTurn, runway == 0, settled, !isScrolledByHand, !edge.landing, !isGliding,
-              !isPrepending, abs(edge.distance) <= Self.bottomPadding + 4,
+        guard isFollowing, settled, !isScrolledByHand, !edge.landing, !isGliding,
+              !isPrepending, !isAppending,
               divider == nil, flashKey == nil, conversation.searchFocus == nil, conversation.findText == nil
         else { return }
+        if !conversation.isWorking { releaseHeldTurnIfSettled() }
+        if holdsTurn || runway > 0 {
+            guard !conversation.isWorking else { return }
+            trimHeldWindow()
+            return
+        }
+        guard abs(edge.distance) <= Self.bottomPadding + 4 else { return }
         let all = conversation.rows
         let first = firstShownIndex(in: all)
         let visible = Set(edge.visibleKeys)
@@ -726,6 +737,78 @@ struct TranscriptView: View {
         }
     }
 
+    /// Trims rows far above a finished turn still held at the top (`holdsTurn` / `runway > 0`)
+    /// without moving the anchor or collapsing its runway: measures the dropped rows' exact
+    /// height first and replaces them with `aboveRoom`, matching `dropAbove()`.
+    private func trimHeldWindow() {
+        let all = conversation.rows
+        let first = firstShownIndex(in: all)
+        let visible = Set(edge.visibleKeys)
+        guard let firstVisible = all.firstIndex(where: { visible.contains(conversation.displayID(for: $0)) }) else { return }
+        let target = min(all.count - Self.pageSize, firstVisible - 2)
+        guard target - first >= Self.trimSlack else { return }
+        var marks = Array(stride(from: first, to: target, by: Self.fillStep))
+        marks.append(target)
+        let keys = marks.map { conversation.displayID(for: all[$0]) }
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        isPrepending = true
+        Task { @MainActor in
+            defer {
+                measuredKeys = []
+                edge.frames = [:]
+            }
+            edge.frames = [:]
+            measuredKeys = Set(keys)
+            for _ in 0..<6 where keys.contains(where: { edge.frames[$0] == nil }) {
+                await withCheckedContinuation { done in NextFrame.run { done.resume() } }
+            }
+            let frames = keys.compactMap { edge.frames[$0] }
+            let allNow = conversation.rows
+            guard frames.count == keys.count, isFollowing, !isScrolledByHand, !edge.landing, !isGliding,
+                  !isAppending, !conversation.isWorking, holdsTurn || runway > 0,
+                  let firstNow = allNow.firstIndex(where: { conversation.displayID(for: $0) == keys[0] }),
+                  firstNow == firstShownIndex(in: allNow),
+                  let targetNow = allNow.firstIndex(where: { conversation.displayID(for: $0) == keys[keys.count - 1] }),
+                  anchorKey == nil || (allNow.firstIndex(where: { conversation.displayID(for: $0) == anchorKey }).map { $0 >= targetNow } ?? true)
+            else {
+                isPrepending = false
+                return
+            }
+            let dropped = zip(keys, zip(frames, frames.dropFirst())).map { key, pair in (key: key, height: pair.1.minY - pair.0.minY) }
+            let removed = frames[frames.count - 1].minY - frames[0].minY
+            let loadingChange = Self.loadingRoom * rowRoomChange(first: firstNow, to: targetNow)
+            #if DEBUG
+            if UserDefaults.standard.bool(forKey: "HERMES_SCROLL_LOG") {
+                print(String(format: "SCROLLLOG trim %d->%d of %d (held, room +%.0f)", firstNow, targetNow, allNow.count, removed - loadingChange))
+            }
+            #endif
+            withTransaction(instant) {
+                firstShownKey = keys[keys.count - 1]
+                aboveRoom = max(0, aboveRoom + removed - loadingChange)
+            }
+            edge.droppedAbove.append(contentsOf: dropped)
+            await withCheckedContinuation { done in NextFrame.run { done.resume() } }
+            try? await Task.sleep(for: .milliseconds(250))
+            isPrepending = false
+        }
+    }
+
+    /// Releases `holdsTurn` when a reply that filled the screen (`runway == 0`) finishes while
+    /// already at the bottom: clearing `anchorKey` changes `runway` by 0, so nothing jumps.
+    private func releaseHeldTurnIfSettled() {
+        guard holdsTurn, isFollowing, runway == 0, !isScrolledByHand, !edge.landing, !isGliding else { return }
+        edge.pinned = false
+        edge.anchorTop = nil
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            anchorKey = nil
+            holdsTurn = false
+        }
+        updateRunway()
+    }
+
     private func scrollPhaseChanged(to phase: ScrollPhase) {
         #if os(macOS)
         // Reply beside selected words steps aside while the chat moves (`docs/inbox.md` §4).
@@ -744,7 +827,10 @@ struct TranscriptView: View {
             let atEnd = ComposerCollapse.isAtEnd(effectiveDistance: Double(edge.effectiveDistance), hasLaterRows: lastShownKey != nil)
             if isScrolledByHand, isFollowing != atEnd { isFollowing = atEnd }
             // Scrolled down to the end of a reply longer than the screen: follow it from here.
-            if isScrolledByHand, holdsTurn, runway == 0, atEnd { holdsTurn = false }
+            if isScrolledByHand, holdsTurn, runway == 0, atEnd {
+                holdsTurn = false
+                scheduleTrim()
+            }
             if isScrolledByHand { isScrolledByHand = false }
             endCollapseDrag()
         case .animating:
@@ -1685,6 +1771,10 @@ struct TranscriptView: View {
         if reduceMotion {
             scrollToAnchor()
             edge.pinned = true
+            if !conversation.isWorking {
+                releaseHeldTurnIfSettled()
+                scheduleTrim()
+            }
             return
         }
         // The send's first frame (the message, the reply's row, the emptied composer) is its
@@ -1706,6 +1796,10 @@ struct TranscriptView: View {
                 guard edge.glide == glide else { return }
                 endGlide()
                 edge.pinned = true
+                if !conversation.isWorking {
+                    releaseHeldTurnIfSettled()
+                    scheduleTrim()
+                }
             }
         }
     }
@@ -2085,7 +2179,13 @@ extension TranscriptView {
             .sensoryFeedback(.impact(weight: .light), trigger: jumps)
             // The rows changed while the reader is up in the history: the pill counts every new
             // message below, however many came at once and in whatever order their replies ended.
-            .onChange(of: rowsChange) {
+            // When a reply ends, also release a screen-filling held turn (`runway == 0`) and
+            // schedule a window trim so short held turns trim rows above into `aboveRoom`.
+            .onChange(of: rowsChange) { old, new in
+                if old.isWorking, !new.isWorking {
+                    releaseHeldTurnIfSettled()
+                    scheduleTrim()
+                }
                 guard !isFollowing else { return }
                 updateBelow { $0.update(rows: pillRows, visible: settled ? edge.visibleKeys : []) }
             }
