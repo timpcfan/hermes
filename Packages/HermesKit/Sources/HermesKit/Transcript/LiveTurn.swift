@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Accumulates streamed ``TurnEvent``s into an ``AssistantTurn`` the UI can render live.
 public struct LiveTurn: Sendable, Equatable {
@@ -26,6 +27,9 @@ public struct LiveTurn: Sendable, Equatable {
     /// The steps still running when it ended unheard (`settleUnheard`): the calls and helpers a
     /// Reload may find cut off (`AssistantTurn.settledAfterLoss`).
     public private(set) var cutOff: Set<String> = []
+
+    /// The steps with their rewrites related, as `snapshot` draws them.
+    private let relatedSteps = RelatedSteps()
 
     public init(id: String, sessionID: String?, startedAt: Date = .now) {
         self.turn = AssistantTurn(id: id, state: .streaming, startedAt: startedAt)
@@ -70,9 +74,14 @@ public struct LiveTurn: Sendable, Equatable {
             current.audio += media.audio
             current.attachments += ReplyAttachment.parse(media.text)
         }
-        current.relateRewrites()
+        // Relating reads the steps alone, so it is done from the turn's own, not this copy.
+        current.steps = relatedSteps.steps(from: turn.steps)
         return current
     }
+
+    /// How many times this turn's rewrites were related: once per change of its steps, however
+    /// often its snapshot is read. The tests read it.
+    var relatedRuns: Int { relatedSteps.runs }
 
     public mutating func apply(_ sequenced: SequencedTurnEvent, now: Date = .now) {
         if let seq = sequenced.seq {
@@ -546,6 +555,60 @@ public struct LiveTurn: Sendable, Equatable {
         guard !cleaned.isEmpty else { return }
         turn.steps.append(.narration(id: "\(turn.id)-s\(turn.steps.count)", text: cleaned))
     }
+
+    /// The rewrites related for `snapshot` are kept beside the turn, not part of what it is: two
+    /// turns are the same when everything else is. (A property added to the turn belongs here.)
+    public static func == (lhs: LiveTurn, rhs: LiveTurn) -> Bool {
+        lhs.turn == rhs.turn
+            && lhs.pendingText == rhs.pendingText
+            && lhs.runID == rhs.runID
+            && lhs.sessionID == rhs.sessionID
+            && lhs.lastSeq == rhs.lastSeq
+            && lhs.approval == rhs.approval
+            && lhs.status == rhs.status
+            && lhs.isCompacting == rhs.isCompacting
+            && lhs.usage == rhs.usage
+            && lhs.runtime == rhs.runtime
+            && lhs.needsReload == rhs.needsReload
+            && lhs.persisted == rhs.persisted
+            && lhs.endedUnheard == rhs.endedUnheard
+            && lhs.cutOff == rhs.cutOff
+    }
+}
+
+/// A turn's steps with their rewrites related (`AssistantTurn.relateRewrites`), and the steps they
+/// were made from. The turn is asked for its snapshot on every redraw, and every token changes it
+/// without touching its steps: relating builds the key of each rewritten file's diff again (its
+/// path, its old content and its new), so it is done once per change of steps rather than once per
+/// snapshot. A snapshot only reads, so the result is kept beside the turn rather than in it, and
+/// behind a lock: a turn can be read from any thread.
+private final class RelatedSteps: @unchecked Sendable {
+    private struct State {
+        var source: [AssistantStep]?
+        var related: [AssistantStep] = []
+        /// How many times the rewrites were related.
+        var runs = 0
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    /// `source` with its rewrites related.
+    func steps(from source: [AssistantStep]) -> [AssistantStep] {
+        let kept: [AssistantStep]? = state.withLock { state in state.source == source ? state.related : nil }
+        if let kept { return kept }
+        // `relateRewrites` reads the steps and nothing else, so a turn made of them is enough.
+        var turn = AssistantTurn(id: "", steps: source)
+        turn.relateRewrites()
+        let related = turn.steps
+        state.withLock { state in
+            state.source = source
+            state.related = related
+            state.runs += 1
+        }
+        return related
+    }
+
+    var runs: Int { state.withLock { $0.runs } }
 }
 
 /// What `session.events.since` answers a chat attaching again on the socket: the events it
