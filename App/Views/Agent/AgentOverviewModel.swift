@@ -61,10 +61,10 @@ final class AgentOverviewModel {
         self.workspace = workspace
         self.targetProfile = targetProfile
 
-        // MemoryModel.Scope.bot(targetProfile) binds every memory API call explicitly to
-        // `targetProfile` (including "default"), avoiding the legacy `.hermes` binding.
-        // TODO(profile-binding): switch to MemoryModel(workspace:profile:) once Slice C lands.
-        self.memory = MemoryModel(workspace: workspace, scope: .bot(targetProfile))
+        // Bind MemoryModel explicitly to `targetProfile`. When `targetProfile` is the default/home
+        // profile, `MemoryModel(workspace:profile:)` resolves to `.hermes` — which is the default
+        // profile (a peer profile alongside other profiles, not a cross-profile global layer).
+        self.memory = MemoryModel(workspace: workspace, profile: targetProfile)
 
         if let roster = workspace.roster {
             let title = roster.bot(named: targetProfile)?.title ?? targetProfile

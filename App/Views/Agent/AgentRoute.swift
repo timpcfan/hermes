@@ -31,8 +31,6 @@ struct AgentSheetTarget: Identifiable, Hashable {
     /// background, preventing edits from landing on a different agent (`AGENT-DESIGN.md` §5.2).
     @MainActor
     static func resolveLockedProfile(explicit: String?, workspace: BotWorkspace) -> String {
-        if let explicit, !explicit.isEmpty { return explicit }
-        // TODO(profile-binding): 接入 lockedAgentProfile()
-        return workspace.selectedProfile
+        workspace.lockedAgentProfile(for: explicit) ?? workspace.selectedProfile
     }
 }
