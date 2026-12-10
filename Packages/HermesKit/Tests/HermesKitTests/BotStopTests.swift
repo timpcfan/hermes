@@ -65,28 +65,16 @@ struct BotStopTests {
 
     @Test("A steer and a redirect name the generation their turn claimed")
     func correctionParamsNameTheGeneration() {
-        // `session_busy_controls.py::correct` fences a correction on the generation the turn
-        // claimed, so a turn whose events carried one is named by it. Both verbs go through that
-        // one handler, so both carry the fence.
+        // `session_busy_controls.py::correct` refuses a correction that names no generation as
+        // `invalid_params` before the handler runs, so the text never reaches the turn and the
+        // client sees it go as the next message: a Steer that always queues. Both verbs go through
+        // that one handler, so both carry the fence.
         let params = GatewaySocket.correctionParams(sessionID: "s1", text: "keep going", generation: 7)
         #expect(params == ["session_id": .string("s1"), "text": .string("keep going"), "execution_generation": .number(7)])
-        // The keys are the contract's closed set: an unknown key is refused as `invalid_params`.
+        // The keys are the contract's closed set: an unknown key is refused the same way.
         #expect(Set(params.keys) == ["session_id", "text", "execution_generation"])
         // The generation is an integer on the wire, never a fractional number.
         #expect(params["execution_generation"]?.truncatedIntValue == 7)
-    }
-
-    @Test("A correction for a turn that named no generation still goes, without the fence")
-    func correctionWithoutGenerationStillGoes() {
-        // A backend running turns outside the authority's claim (`gateway.run`, platform `local`)
-        // never stamps `execution_generation` on an event. The correction must still reach it:
-        // deciding locally that it "can't go" queued every Steer on such a backend, where Hermes
-        // would have taken it.
-        let params = GatewaySocket.correctionParams(sessionID: "s1", text: "keep going", generation: nil)
-        #expect(params == ["session_id": .string("s1"), "text": .string("keep going")])
-        #expect(params["execution_generation"] == nil)
-        // Still nothing but the contract's own keys.
-        #expect(Set(params.keys) == ["session_id", "text"])
     }
 
     @Test("A correction names the turn it was typed into, never a later one")

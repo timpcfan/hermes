@@ -351,16 +351,12 @@ public actor GatewaySocket {
 
     /// The params `session.steer` / `session.redirect` take on the session authority
     /// (`gateway/session_busy_controls.py::correct`, `CanonicalCorrectionParams`). Like Stop, a
-    /// correction is fenced on the generation the turn claimed, so name it whenever the turn's
-    /// events carried one. A backend whose turns run outside the authority's claim
-    /// (`gateway.run`, platform `local`) never stamps `execution_generation` on an event: there
-    /// the fence is omitted and Hermes decides, rather than the chat deciding locally that the
-    /// turn can't take it. Only the fence is optional: the keys stay the contract's closed set,
-    /// since an unknown key is refused as `invalid_params`.
-    public static func correctionParams(sessionID: String, text: String, generation: Int?) -> [String: JSONValue] {
-        var params: [String: JSONValue] = ["session_id": .string(sessionID), "text": .string(text)]
-        if let generation { params["execution_generation"] = .number(Double(generation)) }
-        return params
+    /// correction is fenced on the generation the turn claimed, and one that names none is refused
+    /// as `invalid_params` before the handler runs — so a steer sent without it never reaches the
+    /// turn and the client sees it go as the next message. Both verbs go through the one handler,
+    /// so both take the same fence.
+    public static func correctionParams(sessionID: String, text: String, generation: Int) -> [String: JSONValue] {
+        ["session_id": .string(sessionID), "text": .string(text), "execution_generation": .number(Double(generation))]
     }
 
     /// The Bot Chat a command runs in, per profile, looked up once per socket: concurrent
