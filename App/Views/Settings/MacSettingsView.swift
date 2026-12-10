@@ -3,125 +3,82 @@ import HermesKit
 import HermesMacSupport
 import SwiftUI
 
-/// Settings on the Mac (`screens/mac/settings.elyx`): General, Gateways, Setup, Apps & Tools,
-/// Passwords, Memory, Chat, Voice & Audio, Developer and Notifications. Each pane sets its width, never
-/// narrower than all the tabs need (`SettingsTabsFit`); the window follows the selected one.
+/// Settings on the Mac: five uniform 680 pt tabs — General, Servers, Chat, Voice & Audio, and
+/// Notifications.
 struct MacSettingsView: View {
     let updater: Updater
     @Environment(AppModel.self) private var app
-    @State private var tabsFit = SettingsTabsFit(titles: MacSettingsView.tabTitles)
 
-    /// The tabs' titles, in order, for `SettingsTabsFit`.
+    /// The tabs' titles, in order.
     static var tabTitles: [String] {
-        var titles = [
-            String(localized: "General"), String(localized: "Gateways"), String(localized: "Setup"),
-            String(localized: "Apps & Tools"), String(localized: "Passwords"), String(localized: "Memory"),
-            statsString("Monitoring service"), String(localized: "Chat"),
-            String(localized: "Voice & Audio"), String(localized: "Developer"),
+        [
+            String(localized: "General"),
+            String(localized: "Servers"),
+            String(localized: "Chat"),
+            String(localized: "Voice & Audio"),
+            String(localized: "Notifications"),
         ]
-        #if HERMES_PUSH
-        titles.append(String(localized: "Notifications"))
-        #endif
-        return titles
     }
 
-    /// The drawn width of every pane but Apps & Tools, Passwords and Memory, which keep their own.
+    /// Unified width across every Settings tab so switching tabs never resizes the window width.
     static let paneWidth: CGFloat = 680
+    private static let paneHeight: CGFloat = 620
 
-    /// A pane's width: its own, or what the tabs need when that's more.
-    private func width(_ own: CGFloat) -> CGFloat { max(own, tabsFit.width) }
+    private static let validPanes: Set<String> = [
+        "general", "servers", "chat", "voice", "notifications",
+    ]
 
     @AppStorage(PreferenceKey.appearance) private var appearance = AppearancePreference.system
-    /// The tab shown; kept, so Settings opens where it was (and Skills can open Apps & Tools).
-    @AppStorage(MacSettingsView.paneKey) private var pane = DebugFlags.appsAndTools != nil ? "apps" : "general"
+    /// The selected tab; persisted across openings and used by external deep links.
+    @AppStorage(MacSettingsView.paneKey) private var pane = "general"
     static let paneKey = "macSettings.pane"
 
     var body: some View {
         TabView(selection: $pane) {
             Tab("General", systemImage: "gearshape", value: "general") {
-                GeneralPane(updater: updater)
-                    .frame(width: width(Self.paneWidth))
-            }
-            Tab("Gateways", systemImage: "server.rack", value: "gateways") {
-                GatewaysPane()
-                    .frame(width: width(Self.paneWidth))
-            }
-            Tab("Setup", systemImage: "checklist", value: "setup") {
-                MacSetupPane()
-                    .frame(width: width(Self.paneWidth), height: 620)
-            }
-            Tab("Apps & Tools", systemImage: "puzzlepiece.extension", value: "apps") {
-                MacAppsAndToolsPane()
-                    .frame(width: width(880), height: 580)
-            }
-            Tab("Passwords", systemImage: "key", value: "passwords") {
-                MacPasswordsPane()
-                    .frame(width: width(880), height: 600)
-            }
-            Tab("Memory", systemImage: "brain", value: "memory") {
-                MacMemoryPane()
-                    .frame(width: width(880), height: 600)
-            }
-            Tab(statsString("Monitoring service"), systemImage: "chart.bar.xaxis", value: "monitoring") {
                 NavigationStack {
-                    MonitoringSettingsView(model: app.monitoring)
+                    MacGeneralPane(updater: updater)
                 }
-                .frame(width: width(Self.paneWidth), height: 620)
+                .frame(width: Self.paneWidth, height: Self.paneHeight)
+            }
+            Tab("Servers", systemImage: "server.rack", value: "servers") {
+                ServersPane()
+                    .frame(width: Self.paneWidth)
             }
             Tab("Chat", systemImage: "bubble.left", value: "chat") {
-                ChatPane()
-                    .frame(width: width(Self.paneWidth), height: 680)
+                SettingsChatView()
+                    .frame(width: Self.paneWidth, height: Self.paneHeight)
             }
             Tab("Voice & Audio", systemImage: "waveform", value: "voice") {
-                MacVoicePane()
-                    .frame(width: width(Self.paneWidth), height: 600)
+                NavigationStack {
+                    SettingsVoiceView(workspace: app.currentWorkspace)
+                }
+                .frame(width: Self.paneWidth, height: Self.paneHeight)
             }
-            // Two tabs in one group: TabView's builder holds ten items, and Monitoring made
-            // eleven.
-            Group {
-                Tab("Developer", systemImage: "hammer", value: "developer") {
-                    // As tall as its one section (`macSettingsDeveloper`); the gallery it opens in
-                    // Debug builds scrolls inside that.
-                    NavigationStack {
-                        Form { WidgetDeveloperSection() }
-                            .formStyle(.grouped)
-                            .scrollDisabled(true)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .frame(width: width(Self.paneWidth))
+            Tab("Notifications", systemImage: "bell", value: "notifications") {
+                NavigationStack {
+                    SettingsNotificationsView()
                 }
-                #if HERMES_PUSH
-                Tab("Notifications", systemImage: "bell", value: "notifications") {
-                    // As tall as `macSettingsNotifications` draws it, scrolling when its gateways or
-                    // larger text need more; without a height it kept the previous tab's.
-                    NavigationStack { NotificationSettingsView() }
-                        .frame(width: width(Self.paneWidth), height: 750)
-                }
-                #endif
+                .frame(width: Self.paneWidth, height: Self.paneHeight)
             }
         }
         .preferredColorScheme(appearance.colorScheme)
-        .background(SettingsWindowProbe { tabsFit.check($0) })
-        .onAppear {
-            if DebugFlags.appsAndTools != nil { pane = "apps" }
-            if DebugFlags.memory != nil { pane = "memory" }
-            if DebugFlags.setup != nil { pane = "setup" }
-            if DebugFlags.passwords != nil { pane = "passwords" }
-            if DebugFlags.browser != nil { pane = "apps" }
-            #if DEBUG
-            // `-HERMES_MONITOR_SETTINGS YES` opens Monitoring (screenshots).
-            if UserDefaults.standard.bool(forKey: "HERMES_MONITOR_SETTINGS") { pane = "monitoring" }
-            #endif
+        .onAppear { normalizePane() }
+        .onChange(of: pane) { normalizePane() }
+    }
+
+    /// Maps legacy tab identifiers (e.g. from prior versions or removed tabs) to a valid tab.
+    private func normalizePane() {
+        if pane == "gateways" {
+            pane = "servers"
+        } else if !Self.validPanes.contains(pane) {
+            pane = "general"
         }
     }
 }
 
-/// Every Settings tab shows: none goes into the toolbar's » overflow, where the open tab has no
-/// highlight. Panes are at least `width` wide, estimated from the tab titles as AppKit lays them
-/// out (measured on macOS 26 and 27: labels in the 12 pt system font, each tab its label plus
-/// 7 pt and at least 55 pt, 1 pt apart, 8 pt in from each edge). Then the toolbar itself is
-/// checked after each layout: while it still clips a tab (a larger text size, a longer
-/// translation), the width grows by what's clipped.
+/// Estimates toolbar tab width for a set of titles. Kept as a helper, without widening the
+/// Settings window past `MacSettingsView.paneWidth` (5 tabs fit well under 680 pt).
 @MainActor
 @Observable
 final class SettingsTabsFit {
@@ -130,7 +87,6 @@ final class SettingsTabsFit {
     init(titles: [String]) {
         width = titles.map(Self.tabWidth).reduce(0, +) + CGFloat(max(titles.count - 1, 0)) + 16
         #if DEBUG
-        // `-HERMES_SETTINGS_TABS_START <width>`: start too narrow, to watch the check widen it.
         let start = UserDefaults.standard.double(forKey: "HERMES_SETTINGS_TABS_START")
         if start > 0 { width = start }
         #endif
@@ -150,136 +106,33 @@ final class SettingsTabsFit {
     }
 }
 
-/// Hands `onLayout` the Settings window after it changes size (switching tabs resizes it).
-private struct SettingsWindowProbe: NSViewRepresentable {
-    let onLayout: (NSWindow) -> Void
-
-    func makeNSView(context: Context) -> ProbeView { ProbeView(onLayout: onLayout) }
-    func updateNSView(_ view: ProbeView, context: Context) { view.onLayout = onLayout }
-
-    final class ProbeView: NSView {
-        var onLayout: (NSWindow) -> Void
-        private var observer: (any NSObjectProtocol)?
-
-        init(onLayout: @escaping (NSWindow) -> Void) {
-            self.onLayout = onLayout
-            super.init(frame: .zero)
-        }
-
-        required init?(coder: NSCoder) { nil }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if let observer { NotificationCenter.default.removeObserver(observer) }
-            observer = nil
-            guard let window else { return }
-            // After AppKit has laid the toolbar out for the new size.
-            observer = NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.report() }
-            }
-            Task { [weak self] in self?.report() }
-        }
-
-        private func report() {
-            guard let window else { return }
-            onLayout(window)
-        }
-    }
-}
-
-/// Setup for the current gateway (`docs/setup.md` §3).
-private struct MacSetupPane: View {
-    @Environment(AppModel.self) private var app
-    /// Whether the Setup tab is the one shown, so ⌘R is Check Again only there.
-    @State private var shown = false
-
-    var body: some View {
-        NavigationStack {
-            if let workspace = app.currentWorkspace {
-                SetupOverviewView(workspace: workspace)
-            } else {
-                ContentUnavailableView("No Gateway", systemImage: "server.rack", description: Text("Add a gateway to see what it has set up."))
-            }
-        }
-        .onAppear { shown = true }
-        .onDisappear { shown = false }
-        // ⌘R is the Chat menu's, and the Settings window would hand it to the chat behind, so the
-        // menu item becomes Check Again while Setup is shown, the list or a feature's page pushed
-        // on it (`docs/setup.md` §2).
-        .focusedSceneValue(\.tryAgain, shown ? checkAgain : nil)
-    }
-
-    private var checkAgain: TryAgainAction? {
-        guard let setup = app.currentWorkspace?.setup else { return nil }
-        return TryAgainAction(title: String(localized: "Check Again"), isEnabled: setup.checkPhase.canCheck) {
-            Task { await setup.check() }
-        }
-    }
-}
-
-/// `macSettingsGeneral`: appearance, version and updates, links.
-private struct GeneralPane: View {
+/// General tab on the Mac: shares `SettingsGeneralView` and capability-gates Sparkle updates so
+/// non-Sparkle builds omit the toggle completely.
+private struct MacGeneralPane: View {
     @Bindable var updater: Updater
-    @AppStorage(PreferenceKey.appearance) private var appearance = AppearancePreference.system
 
     var body: some View {
-        Form {
-            Section {
-                Picker("Appearance", selection: $appearance) {
-                    ForEach(AppearancePreference.allCases) { option in
-                        Text(option.title).tag(option)
-                    }
-                }
-                .pickerStyle(.segmented)
-            }
-            Section {
-                AboutVersionRow(version: Self.versionString)
+        SettingsGeneralView {
+            if updater.isAvailable {
                 Toggle(isOn: $updater.checksAutomatically) {
                     Text("Check for updates automatically")
-                    Text(updater.isAvailable ? String(localized: "Updates with Sparkle.") : String(localized: "This build doesn't update itself."))
+                    Text("Download app updates automatically in the background.")
                 }
-                .disabled(!updater.isAvailable)
-                Link(destination: URL(string: "https://github.com/vburojevic/hermes")!) {
-                    LabeledContent("Source code on GitHub") { Image(systemName: "arrow.up.right") }
-                        .foregroundStyle(Theme.primaryText)
-                }
-                Link(destination: URL(string: "https://hermes-agent.nousresearch.com/docs/")!) {
-                    LabeledContent("Hermes Agent documentation") { Image(systemName: "arrow.up.right") }
-                        .foregroundStyle(Theme.primaryText)
-                }
-                Link(destination: URL(string: "https://github.com/NousResearch/hermes-agent")!) {
-                    LabeledContent("Hermes Agent on GitHub") { Image(systemName: "arrow.up.right") }
-                        .foregroundStyle(Theme.primaryText)
-                }
-            } footer: {
-                Text("An independent app by Caffeinated Code for Hermes Agent, the open-source agent by Nous Research. Not affiliated with Nous Research.")
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 6)
             }
         }
-        .formStyle(.grouped)
-        .scrollDisabled(true)
-        .fixedSize(horizontal: false, vertical: true)
-    }
-
-    static var versionString: String {
-        let info = Bundle.main.infoDictionary
-        let version = info?["CFBundleShortVersionString"] as? String ?? "1.0"
-        let build = info?["CFBundleVersion"] as? String ?? "1"
-        return "\(version) (\(build))"
     }
 }
 
-/// `macSettingsGateways`: a native list of the gateways in a box with + and − attached below it,
-/// then Pair a Device… and Edit…. Return or a double-click edits, Delete asks to remove, and a
-/// right-click shows the menu.
-private struct GatewaysPane: View {
+/// Servers tab on the Mac: native boxed server list with + / − below it, plus Pair a Device…,
+/// Diagnostics…, and Edit…. Return or double-click edits, Delete asks to remove, and right-click
+/// opens the context menu.
+private struct ServersPane: View {
     @Environment(AppModel.self) private var app
     @State private var selection: UUID?
     @State private var isAdding = false
     @State private var editing: BotConfiguration?
     @State private var pairing: UUID?
+    @State private var diagnostics: BotWorkspace?
     @State private var removing: BotConfiguration?
     @State private var removeError: String?
     /// The tallest row as drawn (40 pt at the default size), so the list is as tall as its rows.
@@ -292,12 +145,16 @@ private struct GatewaysPane: View {
         app.bots.first { $0.id == (selection ?? app.bots.first?.id) }
     }
 
+    private var selectedWorkspace: BotWorkspace? {
+        selected.flatMap { app.workspaces[$0.id] }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(spacing: 0) {
                 List(selection: $selection) {
                     ForEach(app.bots) { bot in
-                        GatewayListRow(bot: bot, workspace: app.workspaces[bot.id])
+                        ServerListRow(bot: bot, workspace: app.workspaces[bot.id])
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                                 if height > rowHeight { rowHeight = height }
                             }
@@ -311,6 +168,9 @@ private struct GatewaysPane: View {
                     if let bot = bot(in: ids) {
                         Button("Edit…") { editing = bot }
                         Button("Pair a Device…") { pairing = bot.id }
+                        if let workspace = app.workspaces[bot.id] {
+                            Button("Diagnostics…") { diagnostics = workspace }
+                        }
                         Divider()
                         Button("Remove…", role: .destructive) { removing = bot }
                     }
@@ -325,15 +185,15 @@ private struct GatewaysPane: View {
                     Button { isAdding = true } label: {
                         Image(systemName: "plus").frame(width: 22, height: 22).contentShape(Rectangle())
                     }
-                    .help("Add Gateway…")
-                    .accessibilityLabel("Add Gateway…")
+                    .help("Add Server…")
+                    .accessibilityLabel("Add Server…")
                     Divider().frame(height: 14)
                     Button { removing = selected } label: {
                         Image(systemName: "minus").frame(width: 22, height: 22).contentShape(Rectangle())
                     }
                     .disabled(selected == nil)
-                    .help("Remove Gateway…")
-                    .accessibilityLabel("Remove Gateway…")
+                    .help("Remove Server…")
+                    .accessibilityLabel("Remove Server…")
                     Spacer()
                 }
                 .buttonStyle(.borderless)
@@ -348,12 +208,14 @@ private struct GatewaysPane: View {
                 Spacer()
                 Button("Pair a Device…") { pairing = selected?.id }
                     .disabled(selected == nil)
+                Button("Diagnostics…") { diagnostics = selectedWorkspace }
+                    .disabled(selectedWorkspace == nil)
                 Button("Edit…") { editing = selected }
                     .disabled(selected == nil)
             }
             .buttonStyle(.bordered)
 
-            Text("API keys are stored in the Keychain on this Mac.")
+            Text("Sign-in credentials are stored in the Keychain on this Mac.")
                 .font(.footnote)
                 .foregroundStyle(Theme.secondaryText)
         }
@@ -376,6 +238,12 @@ private struct GatewaysPane: View {
         .sheet(item: Binding(get: { pairing.map(PairingTarget.init) }, set: { pairing = $0?.id })) { target in
             PairingSheet(botID: target.id)
         }
+        .sheet(item: $diagnostics) { workspace in
+            NavigationStack {
+                ServerDiagnosticsView(workspace: workspace)
+            }
+            .frame(width: 560, height: 600)
+        }
         .alert(
             "Remove “\(removing?.name ?? "")”?",
             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })
@@ -391,7 +259,7 @@ private struct GatewaysPane: View {
                 }
             }
         } message: {
-            Text("Its chats stay on the gateway. Its API key is removed from this Mac.")
+            Text("Its chats stay on the server. Its saved sign-in credentials are removed from this Mac.")
         }
         .alert("Couldn't Remove", isPresented: Binding(get: { removeError != nil }, set: { if !$0 { removeError = nil } })) {
             Button("OK", role: .cancel) {}
@@ -404,38 +272,39 @@ private struct GatewaysPane: View {
         let id: UUID
     }
 
-    /// The gateway a right-click or a double-click is about (the list selects one at a time).
+    /// The server a right-click or a double-click is about (the list selects one at a time).
     private func bot(in ids: Set<UUID>) -> BotConfiguration? {
         guard let id = ids.first else { return nil }
         return app.bots.first { $0.id == id }
     }
 }
 
-/// One gateway in the Mac list: avatar, name, address, and its state as a word beside the dot,
-/// never colour alone. Hover shows the state on the dot and a truncated address in full.
-private struct GatewayListRow: View {
+/// One server in the Mac list: avatar, name, address + Hermes version, and its state beside the
+/// dot, without legacy Bot Mode labels.
+private struct ServerListRow: View {
     let bot: BotConfiguration
     let workspace: BotWorkspace?
+
+    private var signInStopped: Bool {
+        workspace?.roster?.stop == .refused || workspace?.roster?.stop == .tokenWithheld
+    }
 
     var body: some View {
         let status = workspace.map { ConnectionStatus($0) }
         let color = status?.color ?? Theme.placeholderText
         let title = status?.title ?? String(localized: "Not connected")
-        // Bot Mode's sign-in was refused: that, after the address, until it's fixed
-        // (`docs/setup.md` §4.1).
-        let stopped = workspace?.botModeStopLine
-        let address = stopped.map { "\(bot.displayAddress) · \($0)" } ?? subtitle
+        let subtitle = subtitleText(status: status)
         HStack(spacing: 10) {
             BotAvatar(bot: bot, size: 26)
             VStack(alignment: .leading, spacing: 1) {
                 Text(bot.name)
                     .foregroundStyle(Theme.primaryText)
-                Text(address)
+                Text(subtitle)
                     .font(.caption)
-                    .foregroundStyle(stopped == nil ? Theme.secondaryText : Theme.warning)
+                    .foregroundStyle(signInStopped ? Theme.warning : Theme.secondaryText)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .help(address)
+                    .help(subtitle)
             }
             .layoutPriority(1)
             Spacer(minLength: 8)
@@ -452,109 +321,14 @@ private struct GatewayListRow: View {
         }
         .padding(.vertical, 4)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel([bot.name, stopped ?? title, status?.detail].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel([bot.name, signInStopped ? String(localized: "Sign-in required") : title, status?.detail].compactMap { $0 }.joined(separator: ", "))
     }
 
-    /// The address, and Bot Mode when the gateway has it on. The state is beside the dot.
-    private var subtitle: String {
-        var parts = [bot.displayAddress]
-        if bot.backend != nil { parts.append(String(localized: "Bot Mode")) }
-        return parts.joined(separator: " · ")
-    }
-}
-
-/// `macSettingsChat`: how chats behave.
-private struct ChatPane: View {
-    @Environment(AppModel.self) private var app
-    @AppStorage(PreferenceKey.sendWithReturn) private var sendWithReturn = true
-    @AppStorage(PreferenceKey.expandAgentActivity) private var expandAgentActivity = false
-    @AppStorage(PreferenceKey.showUsage) private var showUsage = false
-    @AppStorage(PreferenceKey.openChatsAt) private var openChatsAt = OpenChatsAt.firstUnread
-    @AppStorage(PreferenceKey.chatSounds) private var chatSounds = false
-    @AppStorage(PreferenceKey.keepChatAtBottom) private var keepChatAtBottom = SendScroll.keepsAtBottomByDefault
-    @AppStorage(PreferenceKey.showsBotMainChat) private var showsBotMainChat = true
-    @AppStorage(PreferenceKey.railShowsNames) private var railShowsNames = true
-    @AppStorage(PreferenceKey.wrapsCodeLines) private var wrapsCodeLines = false
-    @AppStorage(PreferenceKey.inspectorCodeSize) private var inspectorCodeSize = InspectorCodeSize.standard
-    @AppStorage(PreferenceKey.inspectorPresentationMode) private var inspectorPresentationMode = InspectorPresentationMode.defaultMode
-
-    var body: some View {
-        Form {
-            Section {
-                Toggle(isOn: $showsBotMainChat) {
-                    Text("Show Bot Main Chat")
-                    Text("Pin each profile’s Bot Chat at the top of its chat list.")
-                }
-                Toggle(isOn: $railShowsNames) {
-                    Text("Show Profile Names in Rail")
-                    Text("Show profile names under avatars in the left rail instead of a compact icon strip.")
-                }
-            }
-            YouSettingsSection()
-            if let workspace = app.currentWorkspace {
-                ProfilesSettingsSection(workspace: workspace)
-            }
-            Section {
-                Picker(selection: $openChatsAt) {
-                    ForEach(OpenChatsAt.allCases) { option in
-                        Text(option.title).tag(option)
-                    }
-                } label: {
-                    Text("Open chats at")
-                    Text("A chat with new messages opens at the first one, or at the latest.")
-                }
-                Toggle(isOn: $keepChatAtBottom) {
-                    Text("Keep chat at bottom when sending")
-                    Text("The message you send stays at the bottom and the reply fills in below it, instead of moving to the top.")
-                }
-                Toggle(isOn: $chatSounds) {
-                    Text("Sounds")
-                    Text("A soft sound when you send and when a reply arrives.")
-                }
-            }
-            Section {
-                Toggle(isOn: $expandAgentActivity) {
-                    Text("Show agent steps while working")
-                    Text("Tool calls and thinking appear in the transcript as they happen.")
-                }
-                FollowUpDefaultPicker()
-            }
-            Section {
-                Toggle(isOn: $sendWithReturn) {
-                    Text("Send with Return")
-                    Text("With Send with Return on, Shift-Return starts a new line.")
-                }
-            }
-            Section {
-                Toggle(isOn: $showUsage) {
-                    Text("Show usage under replies")
-                    Text("Tokens, cost and how full the context is, under each reply.")
-                }
-            }
-            Section("Inspector") {
-                Toggle(isOn: $wrapsCodeLines) {
-                    Text("Wrap lines in code files")
-                    Text("Long lines wrap to fit the Inspector instead of scrolling sideways.")
-                }
-                Picker(selection: $inspectorCodeSize) {
-                    ForEach(InspectorCodeSize.allCases) { option in
-                        Text(option.title).tag(option)
-                    }
-                } label: {
-                    Text("Code text size")
-                    Text("Font size for code and text files in the Inspector.")
-                }
-                Picker(selection: $inspectorPresentationMode) {
-                    ForEach(InspectorPresentationMode.allCases) { option in
-                        Text(option.title).tag(option)
-                    }
-                } label: {
-                    Text("Inspector opens in")
-                    Text("Keep the Inspector beside the chat, or open it in its own resizable window.")
-                }
-            }
+    private func subtitleText(status: ConnectionStatus?) -> String {
+        if signInStopped {
+            return "\(bot.displayAddress) · \(String(localized: "Sign-in required"))"
         }
-        .formStyle(.grouped)
+        return ([bot.displayAddress] + [status?.detail].compactMap(\.self)).joined(separator: " · ")
     }
 }
 #endif
