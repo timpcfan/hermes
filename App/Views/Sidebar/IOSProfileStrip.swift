@@ -17,6 +17,7 @@ struct IOSProfileStrip: View {
     @State private var draggingProfile: String?
     @State private var clearDragTask: Task<Void, Never>?
     @State private var selectionTick = 0
+    @State private var agentSheetTarget: AgentSheetTarget?
 
     var body: some View {
         let profiles = workspace.visibleProfiles
@@ -63,7 +64,7 @@ struct IOSProfileStrip: View {
                         }
                     }
                     .contextMenu {
-                        reorderMenu(for: profile, in: profiles)
+                        profileMenu(for: profile)
                     }
                 }
             }
@@ -87,47 +88,23 @@ struct IOSProfileStrip: View {
         .sensoryFeedback(.selection, trigger: selectionTick)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Profiles")
+        .agentSheet(workspace: workspace, target: $agentSheetTarget)
     }
 
     @ViewBuilder
-    private func reorderMenu(for profile: String, in list: [String]) -> some View {
-        if let index = list.firstIndex(of: profile), list.count > 1 {
-            if index > 0 {
-                Button("Move Left", systemImage: "arrow.left") {
-                    withAnimation(Theme.snappy) {
-                        workspace.moveProfile(from: index, to: index - 1)
-                    }
-                }
-                Button("Move to Front", systemImage: "arrow.left.to.line") {
-                    withAnimation(Theme.snappy) {
-                        workspace.moveProfile(from: index, to: 0)
-                    }
-                }
-            }
-            if index < list.count - 1 {
-                Button("Move Right", systemImage: "arrow.right") {
-                    withAnimation(Theme.snappy) {
-                        workspace.moveProfile(from: index, to: index + 1)
-                    }
-                }
-                Button("Move to End", systemImage: "arrow.right.to.line") {
-                    withAnimation(Theme.snappy) {
-                        workspace.moveProfile(from: index, to: list.count - 1)
-                    }
-                }
-            }
-            if workspace.hasCustomProfileRailOrder {
-                Divider()
-                Button("Reset Order", systemImage: "arrow.counterclockwise") {
-                    withAnimation(Theme.snappy) {
-                        workspace.resetProfileRailOrder()
-                    }
-                }
-            }
+    private func profileMenu(for profile: String) -> some View {
+        Button("View Agent…", systemImage: "person.text.rectangle") {
+            agentSheetTarget = AgentSheetTarget(profile: profile)
         }
-        // Keeps this profile out of the strip on this device (`docs/inbox.md` §9); it comes back
-        // from Settings → Chat → Profiles.
+        Button("Edit Bot…", systemImage: "slider.horizontal.3") {
+            agentSheetTarget = AgentSheetTarget(profile: profile, initialRoute: .identity)
+        }
+        Button("Routines…", systemImage: "calendar.badge.clock") {
+            agentSheetTarget = AgentSheetTarget(profile: profile, initialRoute: .routines())
+        }
         Divider()
+        // Keeps this profile out of the strip on this device (`docs/inbox.md` §9). The strip
+        // always keeps one, so the last one showing has nothing to hide to.
         Button("Hide from Strip", systemImage: "eye.slash") {
             workspace.hideProfile(profile)
         }
