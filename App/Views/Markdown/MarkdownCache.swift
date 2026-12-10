@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import HermesKit
 import HermesMarkdown
@@ -23,32 +24,77 @@ nonisolated enum MarkdownCache {
         init(_ text: AttributedString) { self.text = text }
     }
 
-    // NSCache is thread-safe and gives memory back under pressure.
-    nonisolated(unsafe) private static let documents: NSCache<NSString, DocumentBox> = {
-        let cache = NSCache<NSString, DocumentBox>()
+    /// What a cached value is found by: a fixed-size digest of everything it was built from, and
+    /// how many bytes went into it. A key made of the text itself kept a second copy of every
+    /// reply in the cache, and hashed tens of kilobytes on each lookup.
+    private final class DigestKey: NSObject {
+        private let digest: Data
+        private let bytes: Int
+
+        init(digest: Data, bytes: Int) {
+            self.digest = digest
+            self.bytes = bytes
+        }
+
+        override var hash: Int { digest.hashValue ^ bytes }
+        override func isEqual(_ object: Any?) -> Bool {
+            guard let other = object as? DigestKey else { return false }
+            return bytes == other.bytes && digest == other.digest
+        }
+    }
+
+    /// The key for what a value was built from. Each part is hashed with its length, so no two
+    /// different inputs read the same.
+    private static func digest(_ parts: String...) -> DigestKey {
+        var hasher = SHA256()
+        var bytes = 0
+        for part in parts {
+            let data = Data(part.utf8)
+            var count = UInt64(data.count).littleEndian
+            withUnsafeBytes(of: &count) { hasher.update(bufferPointer: $0) }
+            hasher.update(data: data)
+            bytes += data.count
+        }
+        return DigestKey(digest: Data(hasher.finalize()), bytes: bytes)
+    }
+
+    // Every cache is bounded by bytes as well as by a count of entries: an entry is as large as
+    // the reply it was built from, so a count alone let a few long replies (a pasted file, a
+    // tutorial) take as much memory as hundreds of ordinary ones. Each value is charged what it
+    // was built from: the bytes of its text, or the characters it holds. NSCache is thread-safe,
+    // evicts to stay within the budget, and gives memory back under pressure.
+
+    /// Parsed replies: 64 MB, at most 400.
+    nonisolated(unsafe) private static let documents: NSCache<DigestKey, DocumentBox> = {
+        let cache = NSCache<DigestKey, DocumentBox>()
         cache.countLimit = 400
+        cache.totalCostLimit = 64 * 1024 * 1024
         return cache
     }()
 
-    nonisolated(unsafe) private static let tokens: NSCache<NSString, TokensBox> = {
-        let cache = NSCache<NSString, TokensBox>()
+    /// Code blocks' tokens: 32 MB, at most 200.
+    nonisolated(unsafe) private static let tokens: NSCache<DigestKey, TokensBox> = {
+        let cache = NSCache<DigestKey, TokensBox>()
         cache.countLimit = 200
+        cache.totalCostLimit = 32 * 1024 * 1024
         return cache
     }()
 
     /// Finished code blocks, highlighted: the attributed text is built once rather than run by
     /// run on every redraw. (Its colours are the theme's, which adapt to light and dark.)
-    nonisolated(unsafe) private static let highlighted: NSCache<NSString, HighlightBox> = {
-        let cache = NSCache<NSString, HighlightBox>()
+    /// 32 MB, at most 120.
+    nonisolated(unsafe) private static let highlighted: NSCache<DigestKey, HighlightBox> = {
+        let cache = NSCache<DigestKey, HighlightBox>()
         cache.countLimit = 120
+        cache.totalCostLimit = 32 * 1024 * 1024
         return cache
     }()
 
     static func highlighted(_ code: String, language: String?, build: ([CodeHighlighter.Token]) -> AttributedString) -> AttributedString {
-        let key = "\(language ?? "")\u{0}\(code)" as NSString
+        let key = digest(language ?? "", code)
         if let hit = highlighted.object(forKey: key) { return hit.text }
         let text = build(tokens(for: code, language: language))
-        highlighted.setObject(HighlightBox(text), forKey: key)
+        highlighted.setObject(HighlightBox(text), forKey: key, cost: text.characters.count)
         return text
     }
 
@@ -135,18 +181,18 @@ nonisolated enum MarkdownCache {
     // MARK: Finished text
 
     static func document(for text: String) -> MarkdownDocument {
-        let key = text as NSString
+        let key = digest(text)
         if let hit = documents.object(forKey: key) { return hit.document }
         let document = MarkdownDocument(parsing: text)
-        documents.setObject(DocumentBox(document), forKey: key)
+        documents.setObject(DocumentBox(document), forKey: key, cost: text.utf8.count)
         return document
     }
 
     static func tokens(for code: String, language: String?) -> [CodeHighlighter.Token] {
-        let key = "\(language ?? "")\u{0}\(code)" as NSString
+        let key = digest(language ?? "", code)
         if let hit = tokens.object(forKey: key) { return hit.tokens }
         let result = CodeHighlighter.tokenize(code, language: language)
-        tokens.setObject(TokensBox(result), forKey: key)
+        tokens.setObject(TokensBox(result), forKey: key, cost: result.reduce(0) { $0 + $1.text.utf8.count })
         return result
     }
 
@@ -155,9 +201,11 @@ nonisolated enum MarkdownCache {
         init(_ reply: ReplyText?) { self.reply = reply }
     }
 
-    nonisolated(unsafe) private static let replies: NSCache<NSString, ReplyBox> = {
-        let cache = NSCache<NSString, ReplyBox>()
+    /// A finished reply as one text: 96 MB, at most 200.
+    nonisolated(unsafe) private static let replies: NSCache<DigestKey, ReplyBox> = {
+        let cache = NSCache<DigestKey, ReplyBox>()
         cache.countLimit = 200
+        cache.totalCostLimit = 96 * 1024 * 1024
         return cache
     }()
 
@@ -176,11 +224,12 @@ nonisolated enum MarkdownCache {
         shownScale.withLock { $0 = scale }
         let names = named.sorted().map(String.init).joined(separator: ",")
         let look = "\(scale)\u{0}\(typeSize)\u{0}\(legibility == .bold ? 1 : 0)"
-        let key = "\(compact ? 1 : 0)\u{0}\(look)\u{0}\(names)\u{0}\(text)" as NSString
+        let key = digest("\(compact ? 1 : 0)", look, names, text)
         if let hit = replies.object(forKey: key) { return hit.reply }
         let reply = ReplyText.build(
             document(for: text).blocks, compact: compact, scale: scale, named: named, typeSize: typeSize, legibility: legibility)
-        replies.setObject(ReplyBox(reply), forKey: key)
+        // A reply that built to nothing holds nothing.
+        replies.setObject(ReplyBox(reply), forKey: key, cost: reply?.storage.length ?? 0)
         return reply
     }
 
@@ -189,9 +238,11 @@ nonisolated enum MarkdownCache {
         init(_ segments: [ReplySegment]) { self.segments = segments }
     }
 
-    nonisolated(unsafe) private static let splitReplies: NSCache<NSString, SegmentsBox> = {
-        let cache = NSCache<NSString, SegmentsBox>()
+    /// A finished reply's pieces: 16 MB, at most 200.
+    nonisolated(unsafe) private static let splitReplies: NSCache<DigestKey, SegmentsBox> = {
+        let cache = NSCache<DigestKey, SegmentsBox>()
         cache.countLimit = 200
+        cache.totalCostLimit = 16 * 1024 * 1024
         return cache
     }()
 
@@ -199,10 +250,11 @@ nonisolated enum MarkdownCache {
     /// once: not on every redraw nor every scroll back into view (`docs/chat.md` §3a).
     static func segments(for text: String, inlineWidgets: Bool, typedAsText: Bool, attachments: [ReplyAttachment]) -> [ReplySegment] {
         let files = attachments.map(\.path).joined(separator: "\u{0}")
-        let key = "\(inlineWidgets ? 1 : 0)\(typedAsText ? 1 : 0)\u{1}\(files)\u{1}\(text)" as NSString
+        let key = digest("\(inlineWidgets ? 1 : 0)\(typedAsText ? 1 : 0)", files, text)
         if let hit = splitReplies.object(forKey: key) { return hit.segments }
         let split = ReplySplitter.split(text, inlineWidgets: inlineWidgets, typedAsText: typedAsText, attachments: attachments)
-        splitReplies.setObject(SegmentsBox(split), forKey: key)
+        // The pieces share the text's storage: what they add is the split itself.
+        splitReplies.setObject(SegmentsBox(split), forKey: key, cost: text.utf8.count)
         return split
     }
 
