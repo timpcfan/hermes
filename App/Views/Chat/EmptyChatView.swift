@@ -36,22 +36,20 @@ struct EmptyChatView: View {
             ChatProfileAvatar(profile: profileName, workspace: workspace, size: centersComposer ? 52 : 44)
                 .scaleEffect(appeared ? 1 : 0.9)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
+                // One utterance. "New chat in <profile>" repeated the header right above it, which
+                // already names the profile; the face and the bubble's tail carry the identity.
                 Text(greeting)
-                    .font(.headline)
+                    .font(.system(size: 16.5, weight: .semibold))
                     .foregroundStyle(Theme.primaryText)
-                Text("New chat in \(profileName)")
-                    .font(.footnote)
-                    .foregroundStyle(Theme.secondaryText)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
             .background {
-                SpeechBubbleShape()
-                    .fill(Theme.surfaceRaised)
-                    .overlay {
-                        SpeechBubbleShape().stroke(Theme.hairline, lineWidth: 1)
-                    }
+                // No stroke: an outline redraws the tail's join as a seam, and the fill alone
+                // separates the bubble from the canvas in both appearances. The tail draws outside
+                // this frame, into the HStack's spacing.
+                SpeechBubble().fill(Theme.surfaceRaised)
             }
         }
         .opacity(appeared ? 1 : 0)
@@ -139,35 +137,53 @@ struct EmptyChatView: View {
     }
 }
 
-/// A rounded rectangle with a small tail on its leading edge, so a bubble reads as speech from the
-/// face beside it. The tail is drawn at the height of the first line, not the middle: a bubble with
-/// two lines would otherwise point at nothing.
-nonisolated struct SpeechBubbleShape: Shape {
-    var radius: CGFloat = 14
-    var tailWidth: CGFloat = 8
-    var tailHeight: CGFloat = 14
+/// A bubble with a tail on its leading edge, so it reads as speech from the face beside it.
+///
+/// One continuous path, not a rectangle with a wedge added: the tail grows out of the left edge, so
+/// there is no join to show a seam and no second subpath to cancel against the first under the
+/// non-zero fill rule. Its sides leave that edge along the edge's own direction and curve to a tip
+/// level with the middle — the height of the face it answers.
+nonisolated struct SpeechBubble: Shape {
+    var radius: CGFloat = 16
+    var tailWidth: CGFloat = 10
+    var tailHeight: CGFloat = 18
 
     func path(in rect: CGRect) -> Path {
-        let inset = min(tailWidth, rect.width / 4)
-        let body = CGRect(
-            x: rect.minX + inset, y: rect.minY,
-            width: max(0, rect.width - inset), height: rect.height
-        )
-        var path = Path(roundedRect: body, cornerRadius: radius, style: .continuous)
+        let r = min(radius, rect.height / 2, rect.width / 2)
+        let tip = CGPoint(x: rect.minX - tailWidth, y: rect.midY)
+        let baseTop = CGPoint(x: rect.minX, y: rect.midY - tailHeight / 2)
+        let baseBottom = CGPoint(x: rect.minX, y: rect.midY + tailHeight / 2)
 
-        let middle = rect.minY + max(tailHeight / 2, min(rect.height * 0.34, rect.height - tailHeight / 2))
-        var tail = Path()
-        tail.move(to: CGPoint(x: body.minX + 1, y: middle - tailHeight / 2))
-        tail.addQuadCurve(
-            to: CGPoint(x: rect.minX, y: middle),
-            control: CGPoint(x: body.minX - inset * 0.5, y: middle - tailHeight * 0.32)
+        var path = Path()
+        // Start on the left edge above the tail and go round clockwise, so the tail is the only part
+        // of the outline that leaves the rectangle.
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY + r))
+        path.addArc(
+            center: CGPoint(x: rect.minX + r, y: rect.minY + r), radius: r,
+            startAngle: .degrees(180), endAngle: .degrees(270), clockwise: false
         )
-        tail.addQuadCurve(
-            to: CGPoint(x: body.minX + 1, y: middle + tailHeight / 2),
-            control: CGPoint(x: body.minX - inset * 0.5, y: middle + tailHeight * 0.32)
+        path.addLine(to: CGPoint(x: rect.maxX - r, y: rect.minY))
+        path.addArc(
+            center: CGPoint(x: rect.maxX - r, y: rect.minY + r), radius: r,
+            startAngle: .degrees(270), endAngle: .degrees(360), clockwise: false
         )
-        tail.closeSubpath()
-        path.addPath(tail)
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - r))
+        path.addArc(
+            center: CGPoint(x: rect.maxX - r, y: rect.maxY - r), radius: r,
+            startAngle: .degrees(0), endAngle: .degrees(90), clockwise: false
+        )
+        path.addLine(to: CGPoint(x: rect.minX + r, y: rect.maxY))
+        path.addArc(
+            center: CGPoint(x: rect.minX + r, y: rect.maxY - r), radius: r,
+            startAngle: .degrees(90), endAngle: .degrees(180), clockwise: false
+        )
+        // Up the left edge, out into the tail's lower side, back in above it, on to the start. The
+        // tail's sides leave and re-enter the edge straight up — the edge's own direction — so the
+        // outline flows instead of kinking at the join.
+        path.addLine(to: baseBottom)
+        path.addQuadCurve(to: tip, control: CGPoint(x: rect.minX, y: rect.midY + tailHeight * 0.15))
+        path.addQuadCurve(to: baseTop, control: CGPoint(x: rect.minX, y: rect.midY - tailHeight * 0.15))
+        path.closeSubpath()
         return path
     }
 }
