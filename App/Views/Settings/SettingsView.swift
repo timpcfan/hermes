@@ -1,9 +1,19 @@
 import HermesKit
+import HermesMarkdown
+#if HERMES_PUSH
+import HermesPush
+#endif
 import SwiftUI
+#if os(iOS)
+import ActivityKit
+import LocalAuthentication
+#else
+import AppKit
+#endif
 
-/// Settings (`docs/settings.md` in the design project): on iPhone a grouped list in a sheet
-/// (`settings`), on iPad a page sheet with a sidebar and the selected page beside it
-/// (`ipadSettings`). The Mac has its own window (`MacSettingsView`).
+/// Settings (`docs/settings.md`): on iPhone a light grouped directory (`Servers` + `App Settings`),
+/// on iPad a two-column split view with the same two sections in its sidebar. The Mac uses
+/// `MacSettingsView`.
 struct SettingsView: View {
     /// A sheet closes with Done. The iPhone tab keeps Settings on screen, so there it draws no
     /// Done button (there is nothing to dismiss to).
@@ -33,8 +43,8 @@ struct SettingsView: View {
     }
 }
 
-/// iPhone (and an iPad window too narrow for two columns): every section in one list, pages
-/// pushed in (`settings`, `settingsScrolled`, `settingsAX5`).
+/// iPhone (and an iPad window too narrow for two columns): two sections (`Servers` and
+/// `App Settings`) with each preference domain pushed on tap.
 private struct SettingsList: View {
     var allowsDismiss = true
 
@@ -43,93 +53,86 @@ private struct SettingsList: View {
     @Environment(\.dismiss) private var dismiss
     @State private var editing: BotConfiguration?
     @State private var isAddingBot = false
-    /// `-HERMES_APPS_TOOLS <tab>[:<item>]` opens Apps and Tools (screenshots).
-    @State private var opensAppsAndTools = DebugFlags.appsAndTools != nil
-    /// `-HERMES_MEMORY …` opens Memory (screenshots).
-    @State private var opensMemory = DebugFlags.memory != nil
-    /// `-HERMES_SETTINGS_SETUP …` opens Setup (screenshots).
-    @State private var opensSetup = DebugFlags.setup != nil
-    /// `-HERMES_BROWSER …` opens Browser (screenshots).
-    @State private var opensBrowser = DebugFlags.browser != nil
-    /// `-HERMES_PASSWORDS …` opens Passwords (screenshots).
-    @State private var opensPasswords = DebugFlags.passwords != nil
+    @State private var diagnostics: BotWorkspace?
     /// A voice fallback note's Set Up… opens Voice & Audio.
     @State private var opensVoice = false
+
+    private var voiceSummary: String {
+        #if os(iOS)
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            return String(localized: "Talk engine, voice replies, Raise to Listen and language")
+        }
+        #endif
+        return String(localized: "Talk engine, voice replies and language")
+    }
+
+    private var notificationsSummary: String {
+        #if os(iOS)
+        String(localized: "Alerts, Lock Screen, Live Activity, sounds and haptics")
+        #else
+        String(localized: "Alerts, sounds and Dock badge")
+        #endif
+    }
 
     var body: some View {
         NavigationStack {
             Form {
-                GatewaysSection(editing: $editing, isAddingBot: $isAddingBot)
+                ServersSection(editing: $editing, isAddingBot: $isAddingBot, diagnostics: $diagnostics)
 
-                if let workspace = app.currentWorkspace {
-                    Section("Hermes on \(workspace.bot.name)") {
-                        SetupSettingsRow(workspace: workspace)
-                        AppsAndToolsSettingsRow(model: workspace.appsAndTools)
-                        #if os(iOS)
-                        // The iPhone's new layout has no sidebar, so the pages it used to list there
-                        // live here, each with its count (`docs/inbox.md` §10).
-                        SkillsSettingsRow(workspace: workspace)
-                        TasksSettingsRow(workspace: workspace)
-                            .id(workspace.id)
-                        #endif
-                        MemorySettingsRow(workspace: workspace)
-                        PasswordsSettingsRow(workspace: workspace)
-                        BrowserSettingsRow(workspace: workspace)
-                    }
-                }
-
-                AppearanceSection()
-                ChatSettingsSection()
-                YouSettingsSection()
-                if let workspace = app.currentWorkspace {
-                    ProfilesSettingsSection(workspace: workspace)
-                }
-
-                // The Xunxin monitor link is the app's own, so it's here even with no gateway
-                // (`docs/monitoring.md` §5).
-                Section(header: Text(statsString("Monitoring service"))) {
-                    MonitoringSettingsRow()
-                }
-
-                // Talk, voice messages, Listen and dictation (`docs/voice.md` §6).
                 Section {
-                    VoiceSettingsRow(workspace: app.currentWorkspace)
+                    NavigationLink {
+                        SettingsGeneralView()
+                    } label: {
+                        SettingsRowLabel(
+                            symbol: "gearshape",
+                            title: "General",
+                            summary: String(localized: "Appearance, permissions, advanced and version")
+                        )
+                    }
+                    NavigationLink {
+                        SettingsChatView()
+                    } label: {
+                        SettingsRowLabel(
+                            symbol: "bubble.left",
+                            title: "Chat",
+                            summary: String(localized: "Steps, usage, scrolling and reply behavior")
+                        )
+                    }
+                    NavigationLink {
+                        SettingsVoiceView(workspace: app.currentWorkspace)
+                    } label: {
+                        SettingsRowLabel(
+                            symbol: "waveform",
+                            title: "Voice & Audio",
+                            summary: voiceSummary
+                        )
+                    }
+                    NavigationLink {
+                        SettingsNotificationsView()
+                    } label: {
+                        SettingsRowLabel(
+                            symbol: "bell",
+                            title: "Notifications & Sounds",
+                            summary: notificationsSummary
+                        )
+                    }
+                } header: {
+                    Text("App Settings")
+                } footer: {
+                    Text("Hermes \(SettingsView.versionString) · Beta")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.secondaryText)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.top, 8)
                 }
-
-                WidgetDeveloperSection()
-
-                #if HERMES_PUSH && os(iOS)
-                Section("Notifications") {
-                    NotificationsSettingsRow()
-                }
-                #endif
-
-                AboutSection()
             }
             .formStyle(.grouped)
             .onAppear {
-                if router?.pluginInstallRequest != nil || router?.opensAppsAndTools == true { opensAppsAndTools = true }
-                router?.opensAppsAndTools = false
                 if router?.opensVoiceSettings == true { opensVoice = true }
                 router?.opensVoiceSettings = false
             }
-            .navigationDestination(isPresented: $opensAppsAndTools) {
-                if let workspace = app.currentWorkspace { AppsAndToolsView(model: workspace.appsAndTools) }
-            }
             .navigationDestination(isPresented: $opensVoice) {
-                VoiceSettingsView(workspace: app.currentWorkspace)
-            }
-            .navigationDestination(isPresented: $opensMemory) {
-                if let workspace = app.currentWorkspace { DebugMemoryPage(workspace: workspace) }
-            }
-            .navigationDestination(isPresented: $opensBrowser) {
-                if let workspace = app.currentWorkspace { DebugBrowserPage(workspace: workspace) }
-            }
-            .navigationDestination(isPresented: $opensPasswords) {
-                if let workspace = app.currentWorkspace { DebugPasswordsPage(workspace: workspace) }
-            }
-            .navigationDestination(isPresented: $opensSetup) {
-                if let workspace = app.currentWorkspace { SetupOverviewView(workspace: workspace) }
+                SettingsVoiceView(workspace: app.currentWorkspace)
             }
             .navigationTitle("Settings")
             #if os(iOS)
@@ -142,7 +145,7 @@ private struct SettingsList: View {
                 }
             }
             #endif
-            .gatewaySheets(editing: $editing, isAddingBot: $isAddingBot)
+            .serverSheets(editing: $editing, isAddingBot: $isAddingBot, diagnostics: $diagnostics)
         }
         #if os(macOS)
         .frame(width: 520, height: 560)
@@ -153,56 +156,11 @@ private struct SettingsList: View {
 #if os(iOS)
 /// A page of iPad Settings, picked in the sidebar.
 private enum SettingsPane: Hashable {
-    case setup, apps, skills, tasks, memory, passwords, browser
-    case monitoring
-    case general, chat, voice, notifications, developer
-
-    /// The page a `-HERMES_*` flag opens (screenshots).
-    static var debugPane: SettingsPane? {
-        if DebugFlags.setup != nil { return .setup }
-        if DebugFlags.appsAndTools != nil { return .apps }
-        if DebugFlags.memory != nil { return .memory }
-        if DebugFlags.passwords != nil { return .passwords }
-        if DebugFlags.browser != nil { return .browser }
-        return nil
-    }
+    case general, chat, voice, notifications
 }
 
-/// The Hermes on <gateway> pages' models: made once per gateway while Settings is open, so a
-/// sidebar row's summary and its page read the same one.
-private struct HermesPages {
-    let botID: UUID
-    let memory: MemoryModel
-    let passwords: PasswordsModel
-    let browser: BrowserSettingsModel
-    /// Read by the Tasks row itself, on the gateway rather than Bot Mode.
-    let tasks = TasksModel()
-
-    init(workspace: BotWorkspace) {
-        botID = workspace.bot.id
-        memory = MemoryModel(workspace: workspace, scope: .hermes, newInChat: workspace.currentConversation.memorySaves)
-        passwords = PasswordsModel(workspace: workspace)
-        browser = BrowserSettingsModel(workspace: workspace)
-    }
-
-    func load() async {
-        async let memory: Void = memory.load(includingPending: true)
-        async let passwords: Void = passwords.load()
-        async let browser: Void = browser.load()
-        _ = await (memory, passwords, browser)
-    }
-
-    /// After the gateway comes back: whatever didn't load while it was away.
-    func reloadMissing() async {
-        if memory.isOnline, memory.list == nil { await memory.load() }
-        if passwords.isOnline, !passwords.hasLoaded { await passwords.load() }
-        if browser.isOnline, !browser.hasLoaded { await browser.load() }
-    }
-}
-
-/// iPad (`ipadSettings`, `ipadSettingsPortrait`, `ipadSettingsAX5`): the iPhone's sections in a
-/// sidebar, the selected page beside it. Both columns stay in portrait and at the largest sizes,
-/// where the sidebar widens. ↑ and ↓ move through the sidebar; Escape and ⌘. close it.
+/// iPad (`ipadSettings`, `ipadSettingsPortrait`, `ipadSettingsAX5`): `Servers` and `App Settings`
+/// in the sidebar, with the selected preference page beside it.
 private struct SettingsSplitView: View {
     var allowsDismiss = true
 
@@ -210,12 +168,12 @@ private struct SettingsSplitView: View {
     @Environment(WindowRouter.self) private var router: WindowRouter?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var pane: SettingsPane? = SettingsPane.debugPane ?? .general
+    @State private var pane: SettingsPane? = .general
     @State private var columns = NavigationSplitViewVisibility.all
     @State private var isLandscape = true
-    @State private var pages: HermesPages?
     @State private var editing: BotConfiguration?
     @State private var isAddingBot = false
+    @State private var diagnostics: BotWorkspace?
 
     /// 330 pt in landscape, 300 in portrait, 480 at the accessibility sizes.
     private var sidebarWidth: CGFloat {
@@ -247,94 +205,26 @@ private struct SettingsSplitView: View {
         .onChange(of: columns) { if columns != .all { columns = .all } }
         .onGeometryChange(for: Bool.self) { $0.size.width > $0.size.height } action: { isLandscape = $0 }
         .onAppear {
-            if router?.pluginInstallRequest != nil || router?.opensAppsAndTools == true { pane = .apps }
-            router?.opensAppsAndTools = false
             if router?.opensVoiceSettings == true { pane = .voice }
             router?.opensVoiceSettings = false
         }
-        .task(id: app.currentWorkspace?.bot.id) {
-            guard let workspace = app.currentWorkspace else { pages = nil; return }
-            let made = HermesPages(workspace: workspace)
-            pages = made
-            await made.load()
-        }
-        .onChange(of: app.currentWorkspace?.roster?.isConnected) {
-            if let pages { Task { await pages.reloadMissing() } }
-        }
-        .gatewaySheets(editing: $editing, isAddingBot: $isAddingBot)
+        .serverSheets(editing: $editing, isAddingBot: $isAddingBot, diagnostics: $diagnostics)
     }
 
     private var sidebar: some View {
         List(selection: $pane) {
-            GatewaysSection(editing: $editing, isAddingBot: $isAddingBot, inSidebar: true)
+            ServersSection(editing: $editing, isAddingBot: $isAddingBot, diagnostics: $diagnostics, inSidebar: true)
                 .listRowBackground(Theme.sheetCell)
 
-            if let workspace = app.currentWorkspace {
-                Section("Hermes on \(workspace.bot.name)") {
-                    SettingsRowLabel(symbol: "checklist", title: "Setup", summary: workspace.setup.summary, compact: true)
-                        .task(id: workspace.roster?.isConnected) { await workspace.setup.check() }
-                        .accessibilityHint("What on this gateway and this device needs setting up")
-                        .settingsSidebarRow(SettingsPane.setup, selection: pane)
-                    SettingsRowLabel(
-                        symbol: "puzzlepiece.extension", title: "Apps and Tools",
-                        summary: AppsAndToolsSettingsRow.summary(workspace.appsAndTools), compact: true)
-                        .task(id: workspace.appsAndTools.isOnline) {
-                            if workspace.appsAndTools.isOnline, !workspace.appsAndTools.hasLoaded { await workspace.appsAndTools.load() }
-                        }
-                        .accessibilityHint("What Hermes can reach on this gateway")
-                        .settingsSidebarRow(SettingsPane.apps, selection: pane)
-                    SettingsRowLabel(
-                        symbol: "book.closed", title: "Skills",
-                        summary: SkillsSettingsRow.summary(workspace), compact: true)
-                        .task(id: workspace.connection.isOnline) { await workspace.loadSkills() }
-                        .accessibilityHint("What this Hermes knows how to do")
-                        .settingsSidebarRow(SettingsPane.skills, selection: pane)
-                    SettingsRowLabel(
-                        symbol: "calendar.badge.clock", title: "Tasks",
-                        summary: tasks(of: workspace).map { TasksSettingsRow.summary($0, workspace: workspace) },
-                        compact: true)
-                        .task(id: TasksSettingsRow.Trigger(workspace: workspace, model: tasks(of: workspace))) {
-                            if let model = tasks(of: workspace) { await TasksSettingsRow.load(model, workspace: workspace) }
-                        }
-                        .accessibilityHint("What this Hermes runs on a schedule")
-                        .settingsSidebarRow(SettingsPane.tasks, selection: pane)
-                    SettingsRowLabel(
-                        symbol: "brain", title: "Memory",
-                        summary: pages?.memory.summary ?? String(localized: "What Hermes knows about you"), compact: true)
-                        .accessibilityHint("What Hermes remembers about you and your setup")
-                        .settingsSidebarRow(SettingsPane.memory, selection: pane)
-                    SettingsRowLabel(
-                        symbol: "key.fill", title: "Passwords",
-                        summary: pages?.passwords.summary ?? String(localized: "Logins Hermes can use"), compact: true)
-                        .accessibilityHint("Where Hermes finds logins, cards and addresses")
-                        .settingsSidebarRow(SettingsPane.passwords, selection: pane)
-                    SettingsRowLabel(
-                        symbol: "safari", title: "Browser",
-                        summary: pages?.browser.summary ?? String(localized: "Where Hermes browses"), compact: true)
-                        .accessibilityHint("Where Hermes browses the web for new chats")
-                        .settingsSidebarRow(SettingsPane.browser, selection: pane)
-                }
-            }
-
-            Section(header: Text(statsString("Monitoring service"))) {
-                SettingsRowLabel(symbol: "chart.bar.xaxis", localizedTitle: statsString("Xunxin link"))
-                    .accessibilityHint(statsString("The monitor service Stats reads"))
-                    .settingsSidebarRow(SettingsPane.monitoring, selection: pane)
-            }
-
-            Section {
+            Section("App Settings") {
                 SettingsRowLabel(symbol: "gearshape", title: "General")
                     .settingsSidebarRow(SettingsPane.general, selection: pane)
                 SettingsRowLabel(symbol: "bubble.left", title: "Chat")
                     .settingsSidebarRow(SettingsPane.chat, selection: pane)
                 SettingsRowLabel(symbol: "waveform", title: "Voice & Audio")
                     .settingsSidebarRow(SettingsPane.voice, selection: pane)
-                #if HERMES_PUSH
-                SettingsRowLabel(symbol: "bell", title: "Notifications")
+                SettingsRowLabel(symbol: "bell", title: "Notifications & Sounds")
                     .settingsSidebarRow(SettingsPane.notifications, selection: pane)
-                #endif
-                SettingsRowLabel(symbol: "hammer", title: "Developer")
-                    .settingsSidebarRow(SettingsPane.developer, selection: pane)
             }
         }
         .listStyle(.insetGrouped)
@@ -346,75 +236,1077 @@ private struct SettingsSplitView: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    /// The Tasks list this gateway's sidebar row counts and its page shows, once Settings has made
-    /// the pages.
-    private func tasks(of workspace: BotWorkspace) -> TasksModel? {
-        guard let pages, pages.botID == workspace.bot.id else { return nil }
-        return pages.tasks
-    }
-
-    /// The selected page. A Hermes on <gateway> page falls back to General while no gateway is
-    /// open.
     @ViewBuilder private var page: some View {
-        switch (pane ?? .general, app.currentWorkspace) {
-        case (.setup, let workspace?):
-            SetupOverviewView(workspace: workspace)
-        case (.apps, let workspace?):
-            AppsAndToolsView(model: workspace.appsAndTools)
-        case (.skills, let workspace?):
-            SkillsView(workspace: workspace)
-        case (.tasks, let workspace?):
-            // Another list (Settings made its pages, or another gateway) is another page, so the
-            // page and its sidebar row never count different lists.
-            let model = tasks(of: workspace)
-            TasksView(workspace: workspace, model: model)
-                .id(model.map(ObjectIdentifier.init))
-        case (.memory, let workspace?):
-            if DebugFlags.memory != nil {
-                DebugMemoryPage(workspace: workspace)
-            } else if let pages, pages.botID == workspace.bot.id {
-                MemoryView(model: pages.memory)
-            }
-        case (.passwords, let workspace?):
-            if let pages, pages.botID == workspace.bot.id { PasswordsView(model: pages.passwords) }
-        case (.browser, let workspace?):
-            if let pages, pages.botID == workspace.bot.id { BrowserSettingsView(model: pages.browser) }
-        case (.chat, _):
-            Form {
-                ChatSettingsSection(showsHeader: false)
-                YouSettingsSection(showsHeader: false)
-                if let workspace = app.currentWorkspace {
-                    ProfilesSettingsSection(workspace: workspace, showsHeader: false)
-                }
-            }
-                .formStyle(.grouped)
-                .navigationTitle("Chat")
-                .navigationBarTitleDisplayMode(.inline)
-        case (.monitoring, _):
-            MonitoringSettingsView(model: app.monitoring)
-        case (.voice, _):
-            VoiceSettingsView(workspace: app.currentWorkspace)
-        #if HERMES_PUSH
-        case (.notifications, _):
-            NotificationSettingsView()
-        #endif
-        case (.developer, _):
-            Form { WidgetDeveloperSection() }
-                .formStyle(.grouped)
-                .navigationTitle("Developer")
-                .navigationBarTitleDisplayMode(.inline)
-        default:
-            Form {
-                AppearanceSection()
-                AboutSection()
-            }
-            .formStyle(.grouped)
-            .navigationTitle("General")
-            .navigationBarTitleDisplayMode(.inline)
+        switch pane ?? .general {
+        case .general:
+            SettingsGeneralView()
+        case .chat:
+            SettingsChatView()
+        case .voice:
+            SettingsVoiceView(workspace: app.currentWorkspace)
+        case .notifications:
+            SettingsNotificationsView()
         }
     }
 }
 #endif
+
+// MARK: - General
+
+/// Settings → General: appearance, device permissions, version/updates/links, and collapsed
+/// Advanced tools (`Clear In-App Browsing Data…`, `Render Inline Widgets`, Debug gallery).
+struct SettingsGeneralView<UpdatesRow: View>: View {
+    @Environment(AppModel.self) private var app
+    @AppStorage(PreferenceKey.appearance) private var appearance = AppearancePreference.system
+    @AppStorage(WidgetSettings.renderInlineKey) private var rendersInline = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var device = DeviceSetup.shared
+    @State private var showsAdvanced = false
+    @State private var confirmingClearBrowsingData = false
+    @State private var openedPermission: String?
+    @ViewBuilder var updatesRow: () -> UpdatesRow
+
+    init(@ViewBuilder updatesRow: @escaping () -> UpdatesRow) {
+        self.updatesRow = updatesRow
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                if typeSize.isAccessibilitySize {
+                    Picker("Appearance", selection: $appearance) { appearanceOptions }
+                        .pickerStyle(.inline)
+                } else {
+                    #if os(macOS)
+                    Picker(selection: $appearance) {
+                        appearanceOptions
+                    } label: {
+                        Text("Appearance")
+                        Text("Match macOS or stay in Light or Dark mode.")
+                    }
+                    .pickerStyle(.segmented)
+                    #else
+                    HStack(spacing: 16) {
+                        Text("Appearance")
+                        Picker("Appearance", selection: $appearance) { appearanceOptions }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                    }
+                    #endif
+                }
+            } header: {
+                Text("Appearance")
+            } footer: {
+                #if os(iOS)
+                Text("Match this device or stay in Light or Dark mode.")
+                #endif
+            }
+
+            Section {
+                ForEach(device.statuses) { status in
+                    SetupRow(
+                        status,
+                        symbol: SetupOverviewView.symbol(for: status.id),
+                        fix: device.fix(for: status.id),
+                        open: { openedPermission = status.id }
+                    ) {
+                        permissionDetail(status)
+                    }
+                }
+            } header: {
+                Text("Device Permissions")
+            } footer: {
+                Text("Hermes asks for each permission the first time a feature needs it.")
+            }
+
+            Section {
+                AboutVersionRow(version: SettingsView.versionString)
+                updatesRow()
+                aboutLink(title: "Source code on GitHub", symbol: "curlybraces", url: URL(string: "https://github.com/vburojevic/hermes")!)
+                aboutLink(title: "Hermes Agent documentation", symbol: "book", url: URL(string: "https://hermes-agent.nousresearch.com/docs/")!)
+                aboutLink(
+                    title: "Hermes Agent on GitHub",
+                    symbol: "chevron.left.forwardslash.chevron.right",
+                    url: URL(string: "https://github.com/NousResearch/hermes-agent")!
+                )
+            } header: {
+                #if os(macOS)
+                Text("About & Updates")
+                #else
+                Text("About")
+                #endif
+            } footer: {
+                Text("An independent app by Caffeinated Code for Hermes Agent, the open-source agent by Nous Research. Not affiliated with Nous Research.")
+                    #if os(macOS)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 4)
+                    #endif
+            }
+
+            Section {
+                DisclosureGroup("Advanced", isExpanded: $showsAdvanced) {
+                    Button(role: .destructive) {
+                        confirmingClearBrowsingData = true
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Clear In-App Browsing Data…")
+                            Text("Sign out of sites opened in Hermes’s built-in browser.")
+                                .font(.caption)
+                                .foregroundStyle(Theme.secondaryText)
+                        }
+                    }
+                    .disabled(app.bots.isEmpty)
+
+                    Toggle(isOn: $rendersInline) {
+                        Text("Render Inline Widgets")
+                        Text("Draw ```widget code blocks in any reply for agent testing.")
+                    }
+
+                    #if DEBUG
+                    NavigationLink {
+                        WidgetGallery().settingsPage(back: String(localized: "General"))
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Widgets Gallery")
+                                .foregroundStyle(Theme.primaryText)
+                            Text("Preview widget visual states.")
+                                .font(.caption)
+                                .foregroundStyle(Theme.secondaryText)
+                        }
+                    }
+                    #endif
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle("General")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            device.refresh()
+        }
+        #else
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            device.refresh()
+        }
+        #endif
+        .onAppear { device.refresh() }
+        .navigationDestination(item: $openedPermission) { id in
+            ZStack {
+                Color.clear
+                if let status = device.statuses.first(where: { $0.id == id }) {
+                    permissionDetail(status)
+                }
+            }
+        }
+        .confirmationDialog(
+            String(localized: "Clear browsing data in this app?"),
+            isPresented: $confirmingClearBrowsingData,
+            titleVisibility: .visible
+        ) {
+            Button("Clear In-App Browsing Data", role: .destructive) {
+                let ids = app.bots.map(\.id)
+                Task {
+                    for id in ids {
+                        await BrowserController.clearData(gateway: id)
+                    }
+                }
+            }
+        } message: {
+            Text("Every site you signed in to in Hermes’s built-in browser forgets you.")
+        }
+    }
+
+    @ViewBuilder private var appearanceOptions: some View {
+        ForEach(AppearancePreference.allCases) { option in
+            Text(option.title).tag(option)
+        }
+    }
+
+    private func permissionDetail(_ status: SetupStatus) -> some View {
+        FeatureSetupPage(status: status, check: { device.refresh() }, fix: device.fix(for: status.id))
+            .settingsPage(back: String(localized: "General"))
+    }
+
+    @ViewBuilder private func aboutLink(title: LocalizedStringKey, symbol: String, url: URL) -> some View {
+        #if os(macOS)
+        Link(destination: url) {
+            LabeledContent(title) { Image(systemName: "arrow.up.right") }
+                .foregroundStyle(Theme.primaryText)
+        }
+        #else
+        AboutLinkRow(title: title, symbol: symbol, url: url)
+        #endif
+    }
+}
+
+extension SettingsGeneralView where UpdatesRow == EmptyView {
+    init() {
+        self.init { EmptyView() }
+    }
+}
+
+// MARK: - Chat
+
+/// Settings → Chat: client-side reading, sending, scrolling, Mac Inspector layout, and collapsed
+/// Advanced options. Shared across Mac, iPad and iPhone.
+struct SettingsChatView: View {
+    @AppStorage(PreferenceKey.showsBotMainChat) private var showsBotMainChat = true
+    @AppStorage(PreferenceKey.expandAgentActivity) private var expandAgentActivity = false
+    @AppStorage(PreferenceKey.showUsage) private var showUsage = false
+    @AppStorage(PreferenceKey.sendWithReturn) private var sendWithReturn = true
+    @AppStorage(PreferenceKey.keepChatAtBottom) private var keepChatAtBottom = SendScroll.keepsAtBottomByDefault
+    @AppStorage(PreferenceKey.openChatsAt) private var openChatsAt = OpenChatsAt.firstUnread
+    #if os(macOS)
+    @AppStorage(PreferenceKey.inspectorCodeSize) private var inspectorCodeSize = InspectorCodeSize.standard
+    @AppStorage(PreferenceKey.inspectorPresentationMode) private var inspectorPresentationMode = InspectorPresentationMode.defaultMode
+    #endif
+    @State private var showsAdvanced = false
+
+    var body: some View {
+        Form {
+            Section("Reading & Display") {
+                Toggle(isOn: $showsBotMainChat) {
+                    Text("Show Bot Main Chat")
+                    Text("Pin each profile’s main Bot chat at the top of its list.")
+                }
+                Toggle(isOn: $expandAgentActivity) {
+                    Text("Show agent steps while working")
+                    Text("Expand tool calls and thinking as Hermes runs.")
+                }
+                Toggle(isOn: $showUsage) {
+                    Text("Show usage under replies")
+                    Text("Display tokens, cost and context usage under each reply.")
+                }
+            }
+
+            Section("Sending & Scrolling") {
+                #if os(macOS)
+                Toggle(isOn: $sendWithReturn) {
+                    Text("Send with Return")
+                    Text("Press Return to send and Shift-Return for a new line.")
+                }
+                #endif
+                FollowUpDefaultPicker()
+                Toggle(isOn: $keepChatAtBottom) {
+                    Text("Keep chat at bottom when sending")
+                    Text("Keep new messages anchored at the bottom instead of gliding to the top.")
+                }
+            }
+
+            YouSettingsSection()
+
+            #if os(macOS)
+            Section("Inspector") {
+                Picker(selection: $inspectorPresentationMode) {
+                    ForEach(InspectorPresentationMode.allCases) { option in
+                        Text(option.title).tag(option)
+                    }
+                } label: {
+                    Text("Inspector opens in")
+                    Text("Dock the Inspector next to the chat or open its own window.")
+                }
+            }
+            #endif
+
+            Section {
+                DisclosureGroup("Advanced", isExpanded: $showsAdvanced) {
+                    Picker(selection: $openChatsAt) {
+                        ForEach(OpenChatsAt.allCases) { option in
+                            Text(option.title).tag(option)
+                        }
+                    } label: {
+                        Text("Open chats at")
+                        Text("Where to scroll when opening a chat with unread messages.")
+                    }
+
+                    #if os(iOS)
+                    Toggle(isOn: $sendWithReturn) {
+                        Text("Send with Return")
+                        Text("Press Return to send and Shift-Return for a new line on a hardware keyboard.")
+                    }
+                    #endif
+
+                    #if os(macOS)
+                    Picker(selection: $inspectorCodeSize) {
+                        ForEach(InspectorCodeSize.allCases) { option in
+                            Text(option.title).tag(option)
+                        }
+                    } label: {
+                        Text("Code text size")
+                        Text("Monospaced font size for files in the Inspector.")
+                    }
+                    #endif
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle("Chat")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+}
+
+// MARK: - Voice & Audio
+
+/// Settings → Voice & Audio: Talk engine (capability-gated for Realtime), voice replies,
+/// Raise to Listen (iPhone), transcription language, compact conditional setup banner, and
+/// collapsed Advanced controls.
+struct SettingsVoiceView: View {
+    let workspace: BotWorkspace?
+
+    @AppStorage(TalkPreferences.Key.engine) private var engine = TalkPreferences.EngineChoice.realtime
+    @AppStorage(TalkPreferences.Key.pause) private var pause = Endpointer.Pause.normal.rawValue
+    @AppStorage(TalkPreferences.Key.replies) private var replies = TalkPreferences.Replies.whenISpeak
+    #if os(iOS)
+    @AppStorage(TalkPreferences.Key.raiseToListen) private var raiseToListen = true
+    @AppStorage(TalkPreferences.Key.studioMic) private var studioMic = true
+    #endif
+    @AppStorage(TalkPreferences.Key.codeAndTables) private var codeAndTables = SpokenDetail.describe.rawValue
+    @AppStorage(TalkPreferences.Key.language) private var language = ""
+    @AppStorage(TalkPreferences.Key.transcribeOn) private var transcribeOn = TalkPreferences.TranscribeOn.device
+    @AppStorage(TalkPreferences.Key.heyHermes) private var heyHermes = false
+
+    @State private var realtimeAvailable: Bool?
+    @State private var installed: [Locale] = []
+    @State private var showsAdvanced = false
+
+    private var voiceIssues: [SetupStatus] {
+        guard let workspace else { return [] }
+        return VoiceSetup.of(workspace).statuses(for: nil).filter {
+            $0.state == .notSetUp || $0.state == .limited
+        }
+    }
+
+    private var languages: [Locale] {
+        var all = installed
+        if !language.isEmpty, !all.contains(where: { $0.identifier == language }) {
+            all.append(Locale(identifier: language))
+        }
+        return all.sorted { DictationLanguageMenu.name($0) < DictationLanguageMenu.name($1) }
+    }
+
+    var body: some View {
+        Form {
+            if let workspace, !voiceIssues.isEmpty {
+                Section {
+                    NavigationLink {
+                        VoiceSetupDetailView(workspace: workspace)
+                            .settingsPage(back: String(localized: "Voice & Audio"))
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(Theme.warning)
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(voiceIssues.count == 1 ? voiceIssues[0].title : String(localized: "\(voiceIssues.count) voice features need setup"))
+                                    .foregroundStyle(Theme.primaryText)
+                                if let detail = voiceIssues.first?.line {
+                                    Text(detail)
+                                        .font(.caption)
+                                        .foregroundStyle(Theme.secondaryText)
+                                        .lineLimit(2)
+                                }
+                            }
+                            Spacer(minLength: 8)
+                            Text("Fix…")
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(Theme.ink)
+                        }
+                    }
+                }
+            }
+
+            Section("Talk & Replies") {
+                if realtimeAvailable == false {
+                    Picker(selection: .constant(TalkPreferences.EngineChoice.hermesVoice)) {
+                        Text(TalkPreferences.EngineChoice.hermesVoice.title)
+                            .tag(TalkPreferences.EngineChoice.hermesVoice)
+                    } label: {
+                        Text("Talk engine")
+                        Text("This server doesn’t have Realtime voice enabled, so Talk uses Hermes Voice.")
+                    }
+                    .disabled(true)
+                } else {
+                    Picker(selection: $engine) {
+                        ForEach(TalkPreferences.EngineChoice.allCases) { choice in
+                            Text(choice.title).tag(choice)
+                        }
+                    } label: {
+                        Text("Talk engine")
+                        Text("Choose low-latency OpenAI Realtime or on-device Hermes Voice.")
+                    }
+                }
+
+                Picker(selection: $replies) {
+                    ForEach(TalkPreferences.Replies.allCases) { choice in
+                        Text(choice.title).tag(choice)
+                    }
+                } label: {
+                    Text("Voice replies")
+                    Text("When Hermes attaches spoken audio to replies.")
+                }
+
+                #if os(iOS)
+                if UIDevice.current.userInterfaceIdiom == .phone {
+                    Toggle(isOn: $raiseToListen) {
+                        Text("Raise to Listen")
+                        Text("Hold your iPhone to your ear to listen and speak.")
+                    }
+                }
+                #endif
+
+                Picker(selection: $language) {
+                    Text("Device Language").tag("")
+                    ForEach(languages, id: \.identifier) { locale in
+                        Text(DictationLanguageMenu.name(locale)).tag(locale.identifier)
+                    }
+                } label: {
+                    Text("Transcription language")
+                    Text("Language used for dictation and voice messages.")
+                }
+            }
+
+            Section {
+                DisclosureGroup("Advanced", isExpanded: $showsAdvanced) {
+                    Picker(selection: $pause) {
+                        Text("Short").tag(Endpointer.Pause.short.rawValue)
+                        Text("Normal").tag(Endpointer.Pause.normal.rawValue)
+                        Text("Long").tag(Endpointer.Pause.long.rawValue)
+                    } label: {
+                        Text("Answer after a pause of")
+                        Text("How long Hermes waits after you stop speaking.")
+                    }
+
+                    Toggle(isOn: $heyHermes) {
+                        Text("Hey Hermes")
+                        Text("Listen for the wake word while Hermes is open.")
+                    }
+                    .onChange(of: heyHermes) {
+                        HeyHermes.shared.update(workspace: workspace, retry: true)
+                        guard let workspace else { return }
+                        Task { await VoiceSetup.of(workspace).checkSetup() }
+                    }
+
+                    #if os(iOS)
+                    Toggle(isOn: $studioMic) {
+                        Text("AirPods studio-quality mic")
+                        Text("Use high-quality AirPods audio capture during Talk.")
+                    }
+                    #endif
+
+                    Picker(selection: $codeAndTables) {
+                        Text("Describe them").tag(SpokenDetail.describe.rawValue)
+                        Text("Skip").tag(SpokenDetail.skip.rawValue)
+                    } label: {
+                        Text("Code and tables")
+                        Text("How Listen reads code blocks and tables aloud.")
+                    }
+
+                    Picker(selection: $transcribeOn) {
+                        Text("This \(VoiceSetup.device)").tag(TalkPreferences.TranscribeOn.device)
+                        Text("The Server").tag(TalkPreferences.TranscribeOn.gateway)
+                    } label: {
+                        Text("Transcribe on")
+                        Text("Run live call transcription locally or on your server.")
+                    }
+                    .onChange(of: transcribeOn) {
+                        guard let workspace else { return }
+                        Task { await VoiceSetup.of(workspace).checkSetup() }
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle("Voice & Audio")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .task(id: workspace?.id) {
+            installed = await SpeechInput.installedDictationLocales()
+            guard let workspace else { realtimeAvailable = nil; return }
+            await VoiceSetup.of(workspace).check(profile: nil)
+            guard let roster = workspace.roster, roster.isConnected else {
+                realtimeAvailable = nil
+                return
+            }
+            let profile = workspace.bot.profileName
+            realtimeAvailable = (try? await roster.backendClient.voiceLiveStatus(profile: profile))?.isRealtime
+        }
+    }
+}
+
+/// Detail page opened from the compact Voice & Audio setup banner.
+private struct VoiceSetupDetailView: View {
+    let workspace: BotWorkspace
+    @State private var keyEntry: VoiceKeyEntry?
+
+    var body: some View {
+        Form {
+            VoiceSetupSections(setup: VoiceSetup.of(workspace), keyEntry: $keyEntry)
+        }
+        .formStyle(.grouped)
+        .voiceSetup(VoiceSetup.of(workspace), profile: nil, keyEntry: $keyEntry)
+        .navigationTitle("Voice Setup")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+}
+
+// MARK: - Notifications & Sounds
+
+/// Settings → Notifications & Sounds: alerts (hiding unavailable toggles when denied), iOS Lock
+/// Screen options, consolidated Chat/Talk sounds and haptics, Dock/App Icon badge, and per-server
+/// push status.
+struct SettingsNotificationsView: View {
+    @Environment(AppModel.self) private var app
+    @AppStorage(PreferenceKey.chatSounds) private var chatSounds = false
+    @AppStorage(TalkPreferences.Key.sounds) private var talkSounds = true
+    #if os(iOS)
+    @AppStorage(PreferenceKey.haptics) private var haptics = true
+    #endif
+    #if HERMES_PUSH
+    @Bindable private var push = PushCenter.shared
+    @State private var setupServer: SetupServer?
+
+    private struct SetupServer: Identifiable {
+        let id: UUID
+    }
+
+    private static var badgeTitle: LocalizedStringKey {
+        #if os(macOS)
+        "Dock Badge"
+        #else
+        "App Icon Badge"
+        #endif
+    }
+
+    private var needsYouBinding: Binding<Bool> {
+        Binding(
+            get: { push.preferences.approvals || push.preferences.passwords },
+            set: { enabled in
+                push.preferences.approvals = enabled
+                push.preferences.passwords = enabled
+            }
+        )
+    }
+    #endif
+
+    var body: some View {
+        Form {
+            #if HERMES_PUSH
+            if push.isDenied {
+                Section { deniedCard }
+            } else {
+                if push.authorization == .notDetermined {
+                    Section {
+                        Button("Turn On Notifications") {
+                            Task { await push.requestAuthorization() }
+                        }
+                        .inkFilledButton()
+                        .frame(maxWidth: .infinity)
+                    } footer: {
+                        Text("Hermes asks when it first needs you. You can also turn notifications on here.")
+                    }
+                }
+
+                Section {
+                    Toggle(isOn: needsYouBinding) {
+                        Text("Approvals and sign-ins")
+                        Text("Urgent alerts when Hermes pauses for your approval or login.")
+                    }
+                    Toggle(isOn: $push.preferences.replies) {
+                        Text("Replies")
+                        Text("Notify when a reply over 30 seconds finishes in the background.")
+                    }
+                    Picker(selection: $push.preferences.tasks) {
+                        Text("All").tag(PushPreferences.Tasks.all)
+                        Text("Failures Only").tag(PushPreferences.Tasks.failures)
+                        Text("Off").tag(PushPreferences.Tasks.off)
+                    } label: {
+                        Text("Scheduled tasks")
+                        Text("Which scheduled task runs send a notification.")
+                    }
+                    Picker(selection: $push.preferences.bots) {
+                        Text("All").tag(PushPreferences.Bots.all)
+                        Text("Mentions").tag(PushPreferences.Bots.mentions)
+                        Text("Off").tag(PushPreferences.Bots.off)
+                    } label: {
+                        Text("Bots and group chats")
+                        Text("Which Bot and group messages alert you.")
+                    }
+                } header: {
+                    Text("Alerts")
+                } footer: {
+                    if push.timeSensitive == .disabled {
+                        Text("Time Sensitive is off for Hermes in \(NotificationSettingsView.systemSettingsName), so a Focus holds urgent alerts back.")
+                    }
+                }
+                #if os(iOS)
+                .pickerStyle(.navigationLink)
+                #endif
+
+                #if os(iOS)
+                Section {
+                    Toggle(isOn: $push.preferences.showsText) {
+                        Text("Show Message Text")
+                        Text("Show the reply, question or command on the Lock Screen.")
+                    }
+                    Toggle(isOn: $push.preferences.liveActivity) {
+                        Text("Live Activity")
+                        Text(Self.lockScreen.liveActivity)
+                    }
+                } header: {
+                    Text("Lock Screen")
+                } footer: {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(Self.lockScreen.footer)
+                        if push.preferences.liveActivity, !ActivityAuthorizationInfo().areActivitiesEnabled {
+                            Text("Live Activities are off for Hermes in iOS Settings, so none show.")
+                        } else if let error = push.activityError {
+                            Text("The last Live Activity didn't start: \(error)")
+                        }
+                        if let settings = URL(string: UIApplication.openNotificationSettingsURLString) {
+                            Link("Notification Settings", destination: settings)
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(Theme.ink)
+                        }
+                    }
+                }
+                #endif
+            }
+            #endif
+
+            Section {
+                Toggle(isOn: $chatSounds) {
+                    Text("Chat sounds")
+                    Text("Play a soft sound when you send and receive messages.")
+                }
+                Toggle(isOn: $talkSounds) {
+                    Text("Talk sounds")
+                    Text("Play tones when Talk starts listening, sends and ends.")
+                }
+                #if os(iOS)
+                Toggle(isOn: $haptics) {
+                    Text("Haptics")
+                    Text("Play subtle taps for key chat interactions.")
+                }
+                #endif
+                #if HERMES_PUSH
+                Picker(selection: $push.badgeMode) {
+                    Text("Unread Chats").tag(PushShared.BadgeMode.unreadChats)
+                    Text("Needs You").tag(PushShared.BadgeMode.needsYou)
+                } label: {
+                    Text(Self.badgeTitle)
+                    Text("What the badge count on the app icon represents.")
+                }
+                #endif
+            } header: {
+                #if HERMES_PUSH
+                Text("Sounds & Badge")
+                #else
+                Text("Sounds")
+                #endif
+            }
+
+            #if HERMES_PUSH
+            if !push.isDenied, !app.bots.isEmpty {
+                Section {
+                    ForEach(app.bots) { bot in
+                        let state = push.gatewayStates[bot.id] ?? .unknown
+                        if state.isOn {
+                            NavigationLink {
+                                GatewayPushDetail(bot: bot)
+                                    .settingsPage(back: String(localized: "Notifications"))
+                            } label: {
+                                ServerPushRow(bot: bot, state: state) {}
+                            }
+                        } else {
+                            ServerPushRow(bot: bot, state: state) { setupServer = SetupServer(id: bot.id) }
+                        }
+                    }
+                } header: {
+                    Text("Servers")
+                } footer: {
+                    #if os(macOS)
+                    Text("Notifications are encrypted on the server; only your devices can read them. While Hermes is open, this Mac gets them over the live connection.")
+                    #else
+                    Text("Each server sends its own notifications through the Hermes app plugin. They are encrypted on the server; only this device can read them.")
+                    #endif
+                }
+            }
+            #endif
+        }
+        .formStyle(.grouped)
+        .navigationTitle("Notifications & Sounds")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        #if HERMES_PUSH
+        .sheet(item: $setupServer) { target in
+            PushSetupSheet(gatewayID: target.id)
+        }
+        .task {
+            await push.refreshAuthorization()
+            for workspace in app.workspaces.values { await push.check(workspace) }
+        }
+        .onDisappear { push.cancelChecksAgain() }
+        #endif
+    }
+
+    #if HERMES_PUSH
+    private var deniedCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "bell.fill")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 30, height: 30)
+                    .background(Theme.warning, in: .rect(cornerRadius: 7))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Notifications are off")
+                        .foregroundStyle(Theme.primaryText)
+                    Text("Hermes can’t reach you when it needs an answer. Turn them on in \(NotificationSettingsView.systemSettingsName).")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.secondaryText)
+                }
+            }
+            Divider()
+            Button("Open \(NotificationSettingsView.systemSettingsName)") { push.openSystemSettings() }
+                .foregroundStyle(Theme.ink)
+        }
+        .padding(.vertical, 4)
+    }
+
+    #if os(iOS)
+    private static let lockScreen: LockScreenWording = {
+        let context = LAContext()
+        let canUseBiometrics = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+        let unlock: LockScreenWording.Unlock = switch canUseBiometrics ? context.biometryType : LABiometryType.none {
+        case .faceID: .faceID
+        case .touchID: .touchID
+        default: .passcode
+        }
+        return LockScreenWording(device: UIDevice.current.userInterfaceIdiom == .pad ? .iPad : .iPhone, unlock: unlock)
+    }()
+    #endif
+    #endif
+}
+
+#if HERMES_PUSH
+/// One server's push notification status without legacy Bot Mode wording.
+private struct ServerPushRow: View {
+    let bot: BotConfiguration
+    let state: PushCenter.GatewayState
+    let setUp: () -> Void
+    @State private var editingSignIn = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        Group {
+            if wraps {
+                VStack(alignment: .leading, spacing: 8) {
+                    #if os(iOS)
+                    BotAvatar(bot: bot, size: 34)
+                    #endif
+                    texts
+                    trailing
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                HStack(spacing: 12) {
+                    #if os(iOS)
+                    BotAvatar(bot: bot, size: 34)
+                    #endif
+                    texts
+                    Spacer(minLength: 8)
+                    trailing
+                }
+            }
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    private var wraps: Bool {
+        #if os(iOS)
+        typeSize.isAccessibilitySize && hasCapsule
+        #else
+        false
+        #endif
+    }
+
+    private var hasCapsule: Bool {
+        switch state {
+        case .on, .unknown: false
+        case .checking: PushCenter.shared.checkingAgain.contains(bot.id)
+        default: true
+        }
+    }
+
+    private var texts: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(bot.name)
+                .foregroundStyle(Theme.primaryText)
+            if let detail {
+                Text(detail)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.secondaryText)
+            }
+        }
+    }
+
+    @ViewBuilder private var trailing: some View {
+        switch state {
+        case .on:
+            #if os(macOS)
+            Text("Push on").foregroundStyle(Theme.secondaryText)
+            #else
+            StatusDot(color: Theme.success)
+            #endif
+        case .notInstalled, .needsBackend, .stopped:
+            Button("Set Up…", action: setUp)
+                #if os(macOS)
+                .buttonStyle(.bordered)
+                #else
+                .cardButton()
+                #endif
+        case .needsSignIn:
+            Button("Edit Sign-In…") { editingSignIn = true }
+                #if os(macOS)
+                .buttonStyle(.bordered)
+                #else
+                .cardButton()
+                #endif
+                .sheet(isPresented: $editingSignIn) {
+                    NavigationStack {
+                        BotEditorView(mode: .edit(bot)) { editingSignIn = false }
+                    }
+                    #if os(macOS)
+                    .frame(width: 520).frame(minHeight: 420, idealHeight: 540)
+                    #endif
+                }
+        case .checking where PushCenter.shared.checkingAgain.contains(bot.id):
+            checkAgainButton
+                .hidden()
+                .overlay(alignment: wraps ? .leading : .trailing) { Spinner() }
+        case .checking, .unknown:
+            ProgressView().controlSize(.small)
+        case .offline, .failed, .notRegistered:
+            checkAgainButton
+        }
+    }
+
+    private var checkAgainButton: some View {
+        Button("Check Again") { PushCenter.shared.checkAgain(bot.id) }
+            #if os(macOS)
+            .buttonStyle(.bordered)
+            #else
+            .cardButton()
+            #endif
+    }
+
+    private var detail: String? {
+        switch state {
+        case .on(let relay?):
+            String(localized: "Push on · the relay isn’t answering: \(relay)")
+        case .on:
+            #if os(macOS)
+            nil
+            #else
+            String(localized: "Push on")
+            #endif
+        case .notInstalled:
+            #if os(macOS)
+            String(localized: "Notifies this Mac while Hermes is open. The Hermes app plugin also reaches your iPhone and iPad.")
+            #else
+            String(localized: "Needs the Hermes app plugin to send notifications.")
+            #endif
+        case .needsBackend:
+            String(localized: "Connect to the Hermes server to manage push notifications.")
+        case .needsSignIn:
+            String(localized: "Sign in again to manage push notifications on this server.")
+        case .stopped:
+            String(localized: "You stopped notifications from this server.")
+        case .notRegistered(let reason):
+            reason
+        case .offline:
+            String(localized: "Offline")
+        case .failed(let message):
+            message
+        case .checking, .unknown:
+            String(localized: "Checking…")
+        }
+    }
+}
+#endif
+
+// MARK: - Server Diagnostics
+
+/// Server-scoped health diagnostics opened from `Servers → Diagnostics…`: excludes device-local
+/// permissions (now in `General → Device Permissions`) and removed Bot Mode rows.
+struct ServerDiagnosticsView: View {
+    let workspace: BotWorkspace
+    @Environment(\.dismiss) private var dismiss
+    @State private var opened: String?
+    @State private var editing: BotConfiguration?
+    @State private var choosingProvider = false
+    @State private var inFront = false
+
+    private var setup: SetupCenter { workspace.setup }
+
+    private var serverStatuses: [SetupStatus] {
+        setup.hermesStatuses.filter { $0.id != GatewaySetup.ID.botMode }
+    }
+
+    private var featureStatuses: [SetupStatus] {
+        setup.featureStatuses.filter { $0.id != GatewaySetup.ID.botMode }
+    }
+
+    private var allServerStatuses: [SetupStatus] {
+        serverStatuses + featureStatuses + setup.deviceReachStatuses + workspace.voiceSetup.setupStatuses
+    }
+
+    private var fixes: SetupFixes {
+        SetupFixes(
+            workspace: workspace,
+            editGateway: { editing = workspace.bot },
+            chooseProvider: { choosingProvider = true }
+        )
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                HStack {
+                    Text(SetupSummary.text(allServerStatuses, hasChecked: setup.checkPhase != .firstCheck))
+                        .foregroundStyle(Theme.secondaryText)
+                    Spacer()
+                    checkAgainButton
+                }
+            }
+            Section(workspace.bot.name) {
+                ForEach(serverStatuses) { statusRow($0) }
+            }
+            Section("Features") {
+                ForEach(featureStatuses) { statusRow($0) }
+            }
+            Section("Reaching You") {
+                ForEach(setup.deviceReachStatuses) { statusRow($0) }
+            }
+            Section("Voice & Audio") {
+                ForEach(workspace.voiceSetup.setupStatuses) { statusRow($0) }
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle("Diagnostics")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        .refreshable { await setup.check() }
+        #endif
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Done") { dismiss() }
+            }
+        }
+        .onAppear { inFront = true }
+        .onDisappear { inFront = false }
+        .task(id: workspace.roster?.isConnected) { await setup.check() }
+        .sheet(item: $editing) { bot in
+            NavigationStack {
+                BotEditorView(mode: .edit(bot)) { editing = nil }
+            }
+            #if os(macOS)
+            .frame(width: 520).frame(minHeight: 420, idealHeight: 540)
+            #endif
+        }
+        .sheet(isPresented: $choosingProvider) {
+            SetupFlowView(workspace: workspace, startAt: .model, modelOnly: true) {
+                choosingProvider = false
+                Task { await setup.check() }
+            }
+            #if os(macOS)
+            .frame(width: 560, height: 680)
+            #endif
+        }
+        .alert(
+            "Couldn't Change It",
+            isPresented: Binding(get: { inFront && setup.fixError != nil }, set: { if !$0 { setup.fixError = nil } })
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(setup.fixError ?? "")
+        }
+        .navigationDestination(item: $opened) { id in
+            ZStack {
+                Color.clear
+                if let status = allServerStatuses.first(where: { $0.id == id }) {
+                    statusDestination(status)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var checkAgainButton: some View {
+        let spinning = setup.checkPhase.showsSpinner
+        let button = Button("Check Again", systemImage: "arrow.clockwise") {
+            Task { await setup.check() }
+        }
+        .disabled(!setup.checkPhase.canCheck)
+        #if os(macOS)
+        button
+            .cardButton()
+            .opacity(spinning ? 0 : 1)
+            .accessibilityHidden(spinning)
+            .overlay {
+                if spinning { Spinner().accessibilityLabel("Checking") }
+            }
+        #else
+        if spinning {
+            Spinner().accessibilityLabel("Checking")
+        } else {
+            button
+        }
+        #endif
+    }
+
+    private func statusRow(_ status: SetupStatus) -> some View {
+        SetupRow(
+            status,
+            symbol: SetupOverviewView.symbol(for: status.id),
+            fix: fixes.action(for: status),
+            confirm: fixes.confirmation(for: status),
+            open: { opened = status.id }
+        ) {
+            statusDestination(status)
+        }
+    }
+
+    @ViewBuilder private func statusDestination(_ status: SetupStatus) -> some View {
+        switch status.id {
+        #if HERMES_PUSH
+        case SetupCenter.notificationsID:
+            SettingsNotificationsView()
+        #endif
+        case SetupCenter.widgetsID:
+            AppPluginSetupPage(workspace: workspace, plugin: .widgets)
+        case let id where id.hasPrefix(VoiceSetupRules.prefix):
+            SettingsVoiceView(workspace: workspace)
+        default:
+            FeatureSetupPage(
+                status: status,
+                check: { await setup.check() },
+                fix: fixes.action(for: status)
+            )
+        }
+    }
+}
+
+// MARK: - Shared Rows & Sections
 
 /// Done (✓) on Settings' toolbar. Escape presses it from a hardware keyboard.
 private struct SettingsDoneButton: View {
@@ -429,91 +1321,8 @@ private struct SettingsDoneButton: View {
     }
 }
 
-#if os(iOS)
-/// Settings → Hermes on <gateway>: a page the app already has, with Setup's tile, title and
-/// summary line, pushed in on iPhone (`mockup-v2.html`, after Apps and Tools).
-private struct SettingsPageRow<Page: View>: View {
-    let symbol: String
-    let title: LocalizedStringKey
-    var summary: String?
-    let hint: LocalizedStringKey
-    @ViewBuilder let page: () -> Page
-
-    var body: some View {
-        NavigationLink {
-            page()
-        } label: {
-            SettingsRowLabel(symbol: symbol, title: title, summary: summary)
-        }
-        .accessibilityHint(hint)
-    }
-}
-
-/// Settings → Hermes on <gateway> → Skills: how many skills Hermes has, from the list the Skills
-/// page keeps, read once per gateway (`docs/inbox.md` §10).
-private struct SkillsSettingsRow: View {
-    let workspace: BotWorkspace
-
-    var body: some View {
-        SettingsPageRow(symbol: "book.closed", title: "Skills", summary: Self.summary(workspace),
-                        hint: "What this Hermes knows how to do") {
-            SkillsView(workspace: workspace)
-        }
-        .task(id: workspace.connection.isOnline || workspace.hasBackendSession) { await workspace.loadSkills() }
-    }
-
-    /// "104 skills", or why there's no count yet.
-    static func summary(_ workspace: BotWorkspace) -> String {
-        HermesPageSummary.skills(workspace.skillCatalog, from: workspace.skillsAddress,
-                                 isLoading: workspace.isLoadingSkills,
-                                 isOnline: workspace.connection.isOnline || workspace.hasBackendSession)
-    }
-}
-
-/// Settings → Hermes on <gateway> → Tasks: how many tasks there are and how many aren't paused.
-/// The row reads the list once, and again when the gateway comes online without one; the Tasks
-/// page it opens works on the same list, so a change there shows here on the way back. Nothing
-/// polls (`docs/inbox.md` §10).
-private struct TasksSettingsRow: View {
-    let workspace: BotWorkspace
-    @State private var model = TasksModel()
-
-    var body: some View {
-        SettingsPageRow(symbol: "calendar.badge.clock", title: "Tasks",
-                        summary: Self.summary(model, workspace: workspace),
-                        hint: "What this Hermes runs on a schedule") {
-            TasksView(workspace: workspace, model: model)
-        }
-        .task(id: Trigger(workspace: workspace, model: model)) { await Self.load(model, workspace: workspace) }
-    }
-
-    /// "5 tasks · 2 active", or why there's no count yet.
-    static func summary(_ model: TasksModel, workspace: BotWorkspace) -> String {
-        HermesPageSummary.tasks(model.hasLoaded ? model.jobs : nil, failed: model.loadError != nil,
-                                isOnline: workspace.connection.isOnline || workspace.hasBackendSession)
-    }
-
-    static func load(_ model: TasksModel, workspace: BotWorkspace) async {
-        guard workspace.connection.isOnline || workspace.hasBackendSession, !model.hasLoaded, !model.isLoading else { return }
-        await model.load(source: workspace.tasksSource)
-    }
-
-    /// What the row reads for: the list it counts (the iPad's arrives once Settings has made it)
-    /// and the gateway coming online.
-    struct Trigger: Equatable {
-        let model: ObjectIdentifier?
-        let isOnline: Bool
-
-        init(workspace: BotWorkspace, model: TasksModel?) {
-            self.model = model.map(ObjectIdentifier.init)
-            isOnline = workspace.connection.isOnline || workspace.hasBackendSession
-        }
-    }
-}
-#endif
-
-/// A Settings row's leading part: its ink tile, its title and, for Hermes on <gateway>, a one-line
-/// summary ("2 things to set up"). `compact` is the iPad sidebar's smaller summary.
+/// A Settings row's leading part: its ink tile, its title and an optional one-line summary.
+/// `compact` is the iPad sidebar's smaller summary.
 struct SettingsRowLabel: View {
     let symbol: String
     let title: Text
@@ -552,103 +1361,39 @@ struct SettingsRowLabel: View {
     }
 }
 
-/// Hermes Gateways: a row per gateway (Edit on tap), Add Gateway… and the Keychain footer.
-private struct GatewaysSection: View {
+/// Servers: a row per server (Edit on tap, Diagnostics in context menu), Add Server… and the
+/// Keychain footer.
+private struct ServersSection: View {
     @Environment(AppModel.self) private var app
     @Binding var editing: BotConfiguration?
     @Binding var isAddingBot: Bool
+    @Binding var diagnostics: BotWorkspace?
     var inSidebar = false
 
     var body: some View {
         Section {
             ForEach(app.bots) { bot in
+                let workspace = app.workspaces[bot.id]
                 Button {
                     editing = bot
                 } label: {
-                    GatewayRow(bot: bot, workspace: app.workspaces[bot.id], inSidebar: inSidebar)
+                    SettingsServerRow(bot: bot, workspace: workspace, inSidebar: inSidebar)
                 }
                 .buttonStyle(.plain)
+                .contextMenu {
+                    Button("Edit…") { editing = bot }
+                    if let workspace {
+                        Button("Diagnostics…") { diagnostics = workspace }
+                    }
+                }
             }
-            Button("Add Gateway…", systemImage: "plus") {
+            Button("Add Server…", systemImage: "plus") {
                 isAddingBot = true
             }
         } header: {
-            Text("Hermes Gateways")
+            Text("Servers")
         } footer: {
-            Text("API keys are stored in the Keychain on this device.")
-        }
-    }
-}
-
-/// Appearance: Theme as a segmented control, or a list of choices at the accessibility sizes
-/// (`settingsAX5`), where three segments can't fit their words.
-private struct AppearanceSection: View {
-    @AppStorage(PreferenceKey.appearance) private var appearance = AppearancePreference.system
-    @Environment(\.dynamicTypeSize) private var typeSize
-
-    var body: some View {
-        Section("Appearance") {
-            if typeSize.isAccessibilitySize {
-                Picker("Theme", selection: $appearance) { options }
-                    .pickerStyle(.inline)
-            } else {
-                // A segmented picker hides its label in a list; the design names the row.
-                HStack(spacing: 16) {
-                    Text("Theme")
-                    Picker("Theme", selection: $appearance) { options }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                }
-            }
-        }
-    }
-
-    @ViewBuilder private var options: some View {
-        ForEach(AppearancePreference.allCases) { option in
-            Text(option.title).tag(option)
-        }
-    }
-}
-
-/// Chat: how chats open, send and sound. iPad's Chat page draws it without the header.
-private struct ChatSettingsSection: View {
-    var showsHeader = true
-    @AppStorage(PreferenceKey.sendWithReturn) private var sendWithReturn = true
-    @AppStorage(PreferenceKey.expandAgentActivity) private var expandAgentActivity = false
-    @AppStorage(PreferenceKey.haptics) private var haptics = true
-    @AppStorage(PreferenceKey.showUsage) private var showUsage = false
-    @AppStorage(PreferenceKey.openChatsAt) private var openChatsAt = OpenChatsAt.firstUnread
-    @AppStorage(PreferenceKey.chatSounds) private var chatSounds = false
-    @AppStorage(PreferenceKey.keepChatAtBottom) private var keepChatAtBottom = SendScroll.keepsAtBottomByDefault
-    @AppStorage(PreferenceKey.showsBotMainChat) private var showsBotMainChat = true
-    #if os(macOS)
-    @AppStorage(PreferenceKey.railShowsNames) private var railShowsNames = true
-    #endif
-
-    var body: some View {
-        Section {
-            Toggle("Show Bot Main Chat", isOn: $showsBotMainChat)
-            #if os(macOS)
-            Toggle("Show Profile Names in Rail", isOn: $railShowsNames)
-            #endif
-            Toggle("Show agent steps while working", isOn: $expandAgentActivity)
-            FollowUpDefaultPicker()
-            Toggle("Show usage under replies", isOn: $showUsage)
-            Toggle("Send with Return", isOn: $sendWithReturn)
-            Picker("Open chats at", selection: $openChatsAt) {
-                ForEach(OpenChatsAt.allCases) { option in
-                    Text(option.title).tag(option)
-                }
-            }
-            Toggle("Keep chat at bottom when sending", isOn: $keepChatAtBottom)
-            #if os(iOS)
-            Toggle("Haptics", isOn: $haptics)
-            #endif
-            Toggle("Sounds", isOn: $chatSounds)
-        } header: {
-            if showsHeader { Text("Chat") }
-        } footer: {
-            Text("A chat with new messages opens at the first one, or at the latest. With Keep chat at bottom when sending on, the message you send stays at the bottom and the reply fills in below it. With Send with Return on, Shift-Return starts a new line on a hardware keyboard.")
+            Text("Sign-in credentials are stored in the Keychain on this device.")
         }
     }
 }
@@ -682,68 +1427,6 @@ struct YouSettingsSection: View {
     }
 }
 
-/// Settings → Chat → Profiles: which profiles the rail and the iPhone's strip show (`docs/inbox.md`
-/// §9). A preference of this device, kept per gateway; the chats themselves stay where they are.
-struct ProfilesSettingsSection: View {
-    let workspace: BotWorkspace
-    var showsHeader = true
-
-    var body: some View {
-        Section {
-            // Spelled out from `orderedProfiles` (hidden ones included): this is where a profile
-            // comes back after Hide from Rail.
-            ForEach(workspace.orderedProfiles, id: \.self) { profile in
-                Toggle(isOn: binding(for: profile)) {
-                    HStack(spacing: 10) {
-                        ChatProfileAvatar(profile: profile, workspace: workspace, size: 26)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(profile)
-                            if workspace.isHomeProfile(named: profile) {
-                                Text("This gateway's own")
-                                    .font(.caption)
-                                    .foregroundStyle(Theme.secondaryText)
-                            }
-                        }
-                    }
-                }
-                // The rail always keeps one profile: the last one showing can't be turned off.
-                .disabled(!workspace.isProfileHidden(profile) && !workspace.canHideProfile(profile))
-            }
-        } header: {
-            if showsHeader { Text("Profiles") }
-        } footer: {
-            Text("A profile turned off here leaves the rail, the iPhone's strip and New Chat on this device only. Its chats stay on \(workspace.bot.name).")
-        }
-    }
-
-    private func binding(for profile: String) -> Binding<Bool> {
-        Binding(
-            get: { !workspace.isProfileHidden(profile) },
-            set: { shows in
-                if shows { workspace.showProfile(profile) } else { workspace.hideProfile(profile) }
-            }
-        )
-    }
-}
-
-/// About: the version and the links that leave the app, each ending in an arrow.
-private struct AboutSection: View {
-    var body: some View {
-        Section {
-            AboutVersionRow(version: SettingsView.versionString)
-            AboutLinkRow(title: "Source code on GitHub", symbol: "curlybraces", url: URL(string: "https://github.com/vburojevic/hermes")!)
-            AboutLinkRow(title: "Hermes Agent documentation", symbol: "book", url: URL(string: "https://hermes-agent.nousresearch.com/docs/")!)
-            AboutLinkRow(
-                title: "Hermes Agent on GitHub", symbol: "chevron.left.forwardslash.chevron.right",
-                url: URL(string: "https://github.com/NousResearch/hermes-agent")!)
-        } header: {
-            Text("About")
-        } footer: {
-            Text("An independent app by Caffeinated Code for Hermes Agent, the open-source agent by Nous Research. Not affiliated with Nous Research.")
-        }
-    }
-}
-
 /// A link that leaves the app: its ink tile, its title and ↗ at the end.
 private struct AboutLinkRow: View {
     let title: LocalizedStringKey
@@ -766,8 +1449,12 @@ private struct AboutLinkRow: View {
 }
 
 private extension View {
-    /// Add Gateway and a gateway's editor, over Settings.
-    func gatewaySheets(editing: Binding<BotConfiguration?>, isAddingBot: Binding<Bool>) -> some View {
+    /// Add Server, Edit Server, and Server Diagnostics sheets over Settings.
+    func serverSheets(
+        editing: Binding<BotConfiguration?>,
+        isAddingBot: Binding<Bool>,
+        diagnostics: Binding<BotWorkspace?>
+    ) -> some View {
         sheet(isPresented: isAddingBot) {
             NavigationStack {
                 BotEditorView(mode: .add) { isAddingBot.wrappedValue = false }
@@ -784,20 +1471,29 @@ private extension View {
             .frame(width: 520).frame(minHeight: 420, idealHeight: 540)
             #endif
         }
+        .sheet(item: diagnostics) { workspace in
+            NavigationStack {
+                ServerDiagnosticsView(workspace: workspace)
+            }
+            #if os(macOS)
+            .frame(width: 560, height: 600)
+            #endif
+        }
     }
 }
 
-/// A gateway in Settings (`settings`): its name, its address with the Hermes version, and a status
-/// dot with one short word, so nothing is cut off. The status is the sidebar's, Bot Mode's in Bots
-/// mode. At the accessibility text sizes (`settingsAX5`) and in iPad's sidebar
-/// (`ipadSettingsPortrait`) the version and the status go under the address, which wraps but
-/// never inside its port. VoiceOver reads "Studio Mac, Connected, Hermes 0.9.2".
-private struct GatewayRow: View {
+/// A server in Settings: its name, its address with the Hermes version, and a status dot with one
+/// short word.
+private struct SettingsServerRow: View {
     let bot: BotConfiguration
     let workspace: BotWorkspace?
     /// iPad's sidebar: the avatar beside the lines, and no chevron (the row opens a sheet).
     var inSidebar = false
     @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var signInStopped: Bool {
+        workspace?.roster?.stop == .refused || workspace?.roster?.stop == .tokenWithheld
+    }
 
     var body: some View {
         let status = workspace.map(ConnectionStatus.init)
@@ -843,14 +1539,13 @@ private struct GatewayRow: View {
         .accessibilityLabel(spokenLabel(status))
     }
 
-    /// The name, then the address, version and status one under the other.
     private func stackedLines(_ status: ConnectionStatus?) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(bot.name)
                 .foregroundStyle(Theme.primaryText)
             Group {
-                if let stopped = workspace?.botModeStopLine {
-                    Text(stopped)
+                if signInStopped {
+                    Text("Sign-in required")
                         .foregroundStyle(Theme.warning)
                 } else {
                     Text(bot.wrappingDisplayAddress)
@@ -870,14 +1565,10 @@ private struct GatewayRow: View {
     }
 
     @ViewBuilder private func addressLines(_ status: ConnectionStatus?) -> some View {
-        if let stopped = workspace?.botModeStopLine {
-            // Bot Mode's sign-in was refused: that, in place of the address, until it's fixed
-            // (`docs/setup.md` §4.1).
-            Text(stopped)
+        if signInStopped {
+            Text("Sign-in required")
                 .foregroundStyle(Theme.warning)
         } else {
-            // The address and version share a line when they fit; otherwise the version moves
-            // under the address, so neither is cut short.
             ViewThatFits(in: .horizontal) {
                 Text(([bot.displayAddress] + [status?.detail].compactMap(\.self)).joined(separator: " · "))
                 VStack(alignment: .leading, spacing: 2) {
@@ -907,14 +1598,13 @@ private struct GatewayRow: View {
     }
 
     private func spokenLabel(_ status: ConnectionStatus?) -> String {
-        [bot.name, workspace?.botModeStopLine ?? status?.title, status?.detail]
+        [bot.name, signInStopped ? String(localized: "Sign-in required") : status?.title, status?.detail]
             .compactMap(\.self)
             .joined(separator: ", ")
     }
 }
 
-/// Settings → About's version row, tagged Beta while Hermes is in public beta. Drop the tag here
-/// when it leaves the beta.
+/// Settings → General → About's version row, tagged Beta while Hermes is in public beta.
 struct AboutVersionRow: View {
     let version: String
 
@@ -929,23 +1619,7 @@ struct AboutVersionRow: View {
     }
 }
 
-/// `-HERMES_MEMORY …`: Memory with a model of its own (screenshots).
-private struct DebugMemoryPage: View {
-    @State private var model: MemoryModel
-
-    init(workspace: BotWorkspace) {
-        let route = DebugFlags.memory ?? ""
-        let scope: MemoryModel.Scope = route.hasPrefix("bot:") ? .bot(String(route.dropFirst(4))) : .hermes
-        _model = State(initialValue: MemoryModel(workspace: workspace, scope: scope, newInChat: workspace.currentConversation.memorySaves))
-    }
-
-    var body: some View {
-        MemoryView(model: model)
-    }
-}
-
-/// Settings → Hermes on <gateway> → Memory: "6 things about you · 14 notes · 2 to review". The
-/// page it opens shares this row's model, made when Settings opens and dropped with it.
+/// Retained for non-Settings callers (`BotSheet`, `SetupOverviewView`). Not shown in Settings.
 struct MemorySettingsRow: View {
     let workspace: BotWorkspace
     var scope: MemoryModel.Scope = .hermes
@@ -977,7 +1651,6 @@ struct MemorySettingsRow: View {
         }
         .onAppear {
             if model == nil {
-                // "New in this chat": what the open chat saved.
                 let saves: [String] = switch scope {
                 case .hermes: workspace.currentConversation.memorySaves
                 case .bot(let name): workspace.roster?.conversation(for: name).memorySaves ?? []
@@ -991,42 +1664,6 @@ struct MemorySettingsRow: View {
             if let model, model.isOnline, model.list == nil { Task { await model.load() } }
         }
         .accessibilityHint("What Hermes remembers about you and your setup")
-    }
-}
-
-/// Settings → Hermes on <gateway> → Apps and Tools: a count, plus "1 needs you" when something
-/// expired or failed.
-struct AppsAndToolsSettingsRow: View {
-    let model: AppsAndToolsModel
-
-    var body: some View {
-        NavigationLink {
-            AppsAndToolsView(model: model)
-        } label: {
-            HStack(spacing: 12) {
-                GlyphTile(symbol: "puzzlepiece.extension", ink: true, size: 30)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Apps and Tools").foregroundStyle(Theme.primaryText)
-                    Text(summary)
-                        .font(.caption)
-                        .foregroundStyle(Theme.secondaryText)
-                }
-            }
-        }
-        .task(id: model.isOnline) {
-            if model.isOnline, !model.hasLoaded { await model.load() }
-        }
-        .accessibilityHint("What Hermes can reach on this gateway")
-    }
-
-    private var summary: String { Self.summary(model) }
-
-    /// "4 apps · 4 MCP servers · 2 suggested": a suggestion is plain text, never a badge or ink
-    /// (`docs/plugins.md` §3.2).
-    static func summary(_ model: AppsAndToolsModel) -> String {
-        let suggested = model.workspace?.pluginHub.suggestedCount ?? 0
-        guard model.hasLoaded, suggested > 0 else { return model.summary }
-        return model.summary + " · " + String(localized: "\(suggested) suggested")
     }
 }
 
