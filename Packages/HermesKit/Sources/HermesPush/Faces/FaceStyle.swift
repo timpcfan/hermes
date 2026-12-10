@@ -183,13 +183,32 @@ public struct FaceInk: Hashable, Sendable {
     public static let sparkleOnDark = FaceInk(0, 0, 0, 0.6)
     /// `faces.sparkle-on-light`: `rgba(255, 255, 255, 0.85)`.
     public static let sparkleOnLight = FaceInk(1, 1, 1, 0.85)
+
+    /// The pupil every drawn face wears, on every body colour: `rgba(8, 10, 14, 0.92)`.
+    public static let pupil = FaceInk(8 / 255, 10 / 255, 14 / 255, 0.92)
+    /// The catchlight on that pupil: `rgba(255, 255, 255, 0.95)`.
+    public static let catchlightWhite = FaceInk(1, 1, 1, 0.95)
+    /// A white ring under the eyes, only where the body is too dark for a black pupil to read:
+    /// `rgba(255, 255, 255, 0.34)`.
+    public static let eyeHaloWhite = FaceInk(1, 1, 1, 0.34)
 }
 
 extension FaceColor {
-    /// The eyes, and the closed and happy strokes.
+    /// The eyes, and the closed and happy strokes: one dark pupil on every body — the face keeps
+    /// its expression instead of swapping inks. `eye`/`catchlight` stay for the monogram, which
+    /// needs contrast against the square rather than a pupil.
     public var eye: FaceInk { isDark ? .eyeOnDark : .eyeOnLight }
     /// The catchlight follows the pupil: a dark one on cream eyes, a white one on dark eyes.
     public var catchlight: FaceInk { isDark ? .sparkleOnDark : .sparkleOnLight }
+
+    /// The drawn face's pupil, the same ink on every colour.
+    public var pupil: FaceInk { .pupil }
+    /// The catchlight on that pupil, the same white on every colour.
+    public var pupilCatchlight: FaceInk { .catchlightWhite }
+
+    /// A black pupil reads down to about 2.6:1 against its body. Under that (the deep greens and
+    /// blues, near-black), the eyes get a white ring so they don't disappear.
+    public var needsEyeHalo: Bool { contrast(with: .black) < 2.6 }
 }
 
 /// How a Bot looks (Hermes `botAppearance`): its shape, colour and style.

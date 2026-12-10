@@ -202,29 +202,34 @@ struct BotSheet: View {
                         }
                     }
                     .padding(.vertical, 2)
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.isCompact ? 4 : 8), count: Self.isCompact ? 12 : 6), spacing: 10) {
-                        ForEach(BotDraft.hues, id: \.self) { hue in
-                            Button {
-                                withAnimation(Theme.snappy) { draft.hue = hue }
-                            } label: {
-                                Circle()
-                                    .fill(Color(hue: Double(hue) / 360, saturation: 0.68, lightness: 0.58))
-                                    .frame(width: Self.isCompact ? 20 : 28, height: Self.isCompact ? 20 : 28)
-                                    .background {
-                                        if hue == draft.hue {
-                                            Circle().strokeBorder(Theme.primaryText, lineWidth: 2).padding(-4)
-                                                .matchedGeometryEffect(id: "hue", in: picks)
+                    // Three finishes of the same twelve hues: standard, pale, deep.
+                    ForEach(Array(BotDraft.paletteRows.enumerated()), id: \.offset) { _, row in
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.isCompact ? 4 : 8), count: Self.isCompact ? 12 : 6), spacing: 10) {
+                            ForEach(row) { swatch in
+                                Button {
+                                    withAnimation(Theme.snappy) { draft.swatch = swatch }
+                                } label: {
+                                    Circle()
+                                        .fill(Color(hue: Double(swatch.hue) / 360,
+                                                    saturation: Double(swatch.saturation) / 100,
+                                                    lightness: Double(swatch.lightness) / 100))
+                                        .frame(width: Self.isCompact ? 20 : 28, height: Self.isCompact ? 20 : 28)
+                                        .background {
+                                            if swatch == draft.swatch {
+                                                Circle().strokeBorder(Theme.primaryText, lineWidth: 2).padding(-4)
+                                                    .matchedGeometryEffect(id: "hue", in: picks)
+                                            }
                                         }
-                                    }
-                                    .frame(maxWidth: .infinity, minHeight: Self.isCompact ? 30 : 40)
-                                    .contentShape(Rectangle())
+                                        .frame(maxWidth: .infinity, minHeight: Self.isCompact ? 30 : 40)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(PressableStyle())
+                                .accessibilityLabel(BotDraft.colorName(swatch))
+                                .accessibilityAddTraits(swatch == draft.swatch ? .isSelected : [])
                             }
-                            .buttonStyle(PressableStyle())
-                            .accessibilityLabel(BotDraft.colorName(hue))
-                            .accessibilityAddTraits(hue == draft.hue ? .isSelected : [])
                         }
+                        .padding(.vertical, 3)
                     }
-                    .padding(.vertical, 6)
                     // A Bot wearing a photo shows that photo everywhere, so picking a shape looked
                     // like it did nothing. Say what the pick does before it's made.
                     if let bot, bot.meta.imageKind == "photo" {
@@ -271,7 +276,7 @@ struct BotSheet: View {
             .onAppear(perform: populate)
             .onChange(of: draft.style) { delight() }
             .onChange(of: draft.shape) { delight() }
-            .onChange(of: draft.hue) { delight() }
+            .onChange(of: draft.swatch) { delight() }
             .interactiveDismissDisabled(isSaving)
         }
         #if os(iOS)
@@ -314,7 +319,7 @@ struct BotSheet: View {
             draft = BotDraft(bot: bot, appearance: roster.appearance(for: bot))
             originalRole = bot.role
         } else {
-            draft.hue = BotDraft.hues.randomElement() ?? 210
+            draft.swatch = BotDraft.swatches.randomElement() ?? BotSwatch(hue: 210)
             draft.shape = BotAppearance.Shape.allCases.randomElement() ?? .squircle
             draft.style = .classic
             focus = .name

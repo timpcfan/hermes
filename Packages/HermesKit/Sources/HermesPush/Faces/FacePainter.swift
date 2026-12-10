@@ -164,7 +164,8 @@ public enum FacePainter {
     }
 
     static func drawEyes(_ look: FaceLook, frame: FaceFrame, in context: inout GraphicsContext, pointSize: CGFloat) {
-        let eye = Color(look.color.eye)
+        let eye = Color(look.color.pupil)
+        let halo = look.color.needsEyeHalo ? Color(FaceInk.eyeHaloWhite) : nil
         let (anchor, range) = eyeAnchor(look.shape, style: look.style, morph: frame.morph)
         let gaze = range.clamp(x: frame.pose.gazeX, y: frame.pose.gazeY)
         let y = anchor.y + gaze.y
@@ -172,9 +173,14 @@ public enum FacePainter {
         let stroke = StrokeStyle(lineWidth: 2, lineCap: .round)
         switch frame.eyes {
         case .open(let height):
-            let sparkle = Color(look.color.catchlight)
+            let sparkle = Color(look.color.pupilCatchlight)
             let rx = FaceBody.eyeRadius
             for x in xs {
+                if let halo {
+                    let pad = 0.55
+                    context.fill(Path(ellipseIn: CGRect(x: x - rx - pad, y: y - height - pad,
+                                                        width: (rx + pad) * 2, height: (height + pad) * 2)), with: .color(halo))
+                }
                 context.fill(Path(ellipseIn: CGRect(x: x - rx, y: y - height, width: rx * 2, height: height * 2)), with: .color(eye))
                 // Catchlights only where they read, and only while the eye is open enough to hold one.
                 if pointSize >= 24, height > 1.4 {
@@ -187,6 +193,7 @@ public enum FacePainter {
                 path.move(to: CGPoint(x: x - 2.4, y: y))
                 path.addLine(to: CGPoint(x: x + 2.4, y: y))
             }
+            if let halo { context.stroke(path, with: .color(halo), style: StrokeStyle(lineWidth: 4, lineCap: .round)) }
             context.stroke(path, with: .color(eye), style: stroke)
         case .happy:
             var path = Path()
@@ -194,6 +201,7 @@ public enum FacePainter {
                 path.move(to: CGPoint(x: x - 2.6, y: y + 1))
                 path.addQuadCurve(to: CGPoint(x: x + 2.6, y: y + 1), control: CGPoint(x: x, y: y - 3.4))
             }
+            if let halo { context.stroke(path, with: .color(halo), style: StrokeStyle(lineWidth: 4.2, lineCap: .round)) }
             context.stroke(path, with: .color(eye), style: stroke)
         case .sleeping:
             var path = Path()
@@ -201,6 +209,7 @@ public enum FacePainter {
                 path.move(to: CGPoint(x: x - 2.4, y: y + 0.6))
                 path.addQuadCurve(to: CGPoint(x: x + 2.4, y: y + 0.6), control: CGPoint(x: x, y: y + 2.6))
             }
+            if let halo { context.stroke(path, with: .color(halo), style: StrokeStyle(lineWidth: 4, lineCap: .round)) }
             context.stroke(path, with: .color(eye.opacity(frame.bodyOpacity < 1 ? 0.9 : 1)), style: stroke)
         }
     }

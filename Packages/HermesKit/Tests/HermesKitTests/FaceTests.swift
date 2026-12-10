@@ -64,8 +64,15 @@ struct FaceTests {
         let cream = FaceColor.swatches.enumerated().filter { $0.element.isDark }.map { $0.offset * 30 }
         #expect(cream == [0, 240, 270])
         #expect(!FaceColor.defaultViolet.isDark)
+        // One dark pupil on every body; the old cream-eyed swap only survives on the monogram inks.
+        #expect(FaceColor.swatches.allSatisfy { $0.pupil == .pupil && $0.pupilCatchlight == .catchlightWhite })
         #expect(FaceColor.swatches[0].eye == .eyeOnDark && FaceColor.swatches[0].catchlight == .sparkleOnDark)
         #expect(FaceColor.swatches[2].eye == .eyeOnLight && FaceColor.swatches[2].catchlight == .sparkleOnLight)
+        // The halo rule: the twelve standard swatches all hold a black pupil (nothing in that set
+        // is near-black); the deep row of the app's palette is where the ring earns its keep.
+        #expect(FaceColor.swatches.allSatisfy { !$0.needsEyeHalo })
+        #expect(FaceColor(hue: 240, saturation: 0.62, lightness: 0.12).needsEyeHalo)
+        #expect(!FaceColor.hue(210).needsEyeHalo)
         // Stored forms.
         #expect(FaceColor(css: "hsl(240 68% 58%)") == FaceColor.hue(240))
         #expect(FaceColor(css: "hsl(240, 68%, 58%)") == FaceColor.hue(240))

@@ -72,7 +72,10 @@ final class FaceLayerView: FacePlatformView {
     private let styleInnerStroke = CAShapeLayer()
     private let styleInnerFill = CAShapeLayer()
     private let eyes = CALayer()
-    private let eyeLayers = (0..<2).map { _ in (open: CAShapeLayer(), sparkle: CAShapeLayer(), shut: CAShapeLayer()) }
+    private let eyeLayers = (0..<2).map { _ in
+        (open: CAShapeLayer(), sparkle: CAShapeLayer(), shut: CAShapeLayer(),
+         halo: CAShapeLayer(), haloShut: CAShapeLayer())
+    }
     private var shown: Shown?
     private var face: FaceLayers?
     private var outline: CGColor?
@@ -101,8 +104,12 @@ final class FaceLayerView: FacePlatformView {
         lean.addSublayer(eyes)
         for eye in eyeLayers {
             let group = CALayer()
+            // The white ring sits under the pupil: on near-black bodies a black pupil alone
+            // would vanish, so it gets a halo instead of the old cream-eyed swap.
+            group.addSublayer(eye.halo)
             group.addSublayer(eye.open)
             group.addSublayer(eye.sparkle)
+            group.addSublayer(eye.haloShut)
             group.addSublayer(eye.shut)
             eyes.addSublayer(group)
         }
@@ -284,7 +291,9 @@ final class FaceLayerView: FacePlatformView {
         // The eyes' midpoint is animated; each eye sits ±spread from it.
         eyes.bounds = .zero
         eyes.position = CGPoint(x: shown.loop.value(of: shown.loop.eyesX, at: 0) * s, y: shown.loop.value(of: shown.loop.eyesY, at: 0) * s)
-        let eyeColor = Self.cgColor(shown.look.color.eye)
+        let eyeColor = Self.cgColor(shown.look.color.pupil)
+        let haloColor = Self.cgColor(FaceInk.eyeHaloWhite)
+        let haloOn = shown.look.color.needsEyeHalo
         let rx = FaceBody.eyeRadius * s, ry = shown.loop.eyeHeight * s
         for (index, eye) in eyeLayers.enumerated() {
             let x = (index == 0 ? -FaceBody.eyeSpread : FaceBody.eyeSpread) * s
@@ -293,7 +302,12 @@ final class FaceLayerView: FacePlatformView {
             eye.open.fillColor = eyeColor
             let sparkle = 0.65 * s
             eye.sparkle.path = CGPath(ellipseIn: CGRect(x: -0.6 * s - sparkle, y: -0.7 * s - sparkle, width: sparkle * 2, height: sparkle * 2), transform: nil)
-            eye.sparkle.fillColor = Self.cgColor(shown.look.color.catchlight)
+            eye.sparkle.fillColor = Self.cgColor(shown.look.color.pupilCatchlight)
+            let pad = 0.55 * s
+            eye.halo.path = CGPath(ellipseIn: CGRect(x: -rx - pad, y: -ry - pad,
+                                                    width: (rx + pad) * 2, height: (ry + pad) * 2), transform: nil)
+            eye.halo.fillColor = haloColor
+            eye.halo.isHidden = !haloOn
             let line = CGMutablePath()
             line.move(to: CGPoint(x: -2.4 * s, y: 0))
             line.addLine(to: CGPoint(x: 2.4 * s, y: 0))
@@ -302,10 +316,16 @@ final class FaceLayerView: FacePlatformView {
             eye.shut.fillColor = nil
             eye.shut.lineWidth = 2 * s
             eye.shut.lineCap = .round
+            eye.haloShut.path = line.copy()
+            eye.haloShut.fillColor = nil
+            eye.haloShut.strokeColor = haloColor
+            eye.haloShut.lineWidth = 4.4 * s
+            eye.haloShut.lineCap = .round
+            eye.haloShut.isHidden = !haloOn
         }
 
         for shape in [outerHalo, outerStars, outerShape, bodyShape, detailMask, detailStroke, detailFill, styleInnerStroke, styleInnerFill]
-            + eyeLayers.flatMap({ [$0.open, $0.sparkle, $0.shut] }) {
+            + eyeLayers.flatMap({ [$0.halo, $0.open, $0.sparkle, $0.haloShut, $0.shut] }) {
             shape.contentsScale = shown.scale
         }
     }
@@ -340,11 +360,17 @@ final class FaceLayerView: FacePlatformView {
         play(breathe, "transform.scale.y", loop.scaleY)
         play(eyes, "position.x", loop.eyesX) { $0 * s }
         play(eyes, "position.y", loop.eyesY) { $0 * s }
+        let haloOn = shown.look.color.needsEyeHalo
         for eye in eyeLayers {
             play(eye.open, "transform.scale.y", loop.lid) { max($0, 0.001) }
             play(eye.open, "opacity", loop.open, discrete: true)
             play(eye.sparkle, "opacity", loop.catchlight, discrete: true)
             play(eye.shut, "opacity", loop.open, discrete: true) { 1 - $0 }
+            if haloOn {
+                play(eye.halo, "transform.scale.y", loop.lid) { max($0, 0.001) }
+                play(eye.halo, "opacity", loop.open, discrete: true)
+                play(eye.haloShut, "opacity", loop.open, discrete: true) { 1 - $0 }
+            }
         }
     }
 

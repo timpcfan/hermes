@@ -1,0 +1,10 @@
+waiting for perf lock-free 21:40:51
+mac build start 21:40:51
+mac rc=0 21:41:19
+ios build start 21:41:19
+ios rc=0 21:41:55
+** BUILD SUCCEEDED **
+** BUILD SUCCEEDED **
+== our-code warnings (should be empty) ==
+/Users/timpcfan/workspace/hermesapp-master-lzt/App/Model/BotRoster.swift:2737:16: warning: value 'exact' was defined but never used; consider replacing with boolean test [#NoUsage]
+done 21:41:55

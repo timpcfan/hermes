@@ -2642,30 +2642,61 @@ final class BotRoster {
 }
 
 /// What the New Bot and Edit Bot sheets collect.
+/// One colour chip in the Look section: a hue at one of the palette's three finishes.
+struct BotSwatch: Hashable, Identifiable, Sendable {
+    var hue: Int
+    var saturation = 68
+    var lightness = 58
+
+    var id: String { "\(hue)-\(saturation)-\(lightness)" }
+    /// Desktop's format: `hsl(H S% L%)`.
+    var value: String { "hsl(\(hue) \(saturation)% \(lightness)%)" }
+}
+
 struct BotDraft: Equatable {
     var title = ""
     var role = ""
     var shape: BotAppearance.Shape = .squircle
     var style: FaceStyle = .classic
-    var hue = 210
+    var swatch = BotSwatch(hue: 210)
     /// The look the Bot had when Edit Bot opened (nil for a new Bot). Saving writes the colour,
     /// shape or style only when the person picked another one, so a colour between swatches, a hex
     /// colour or the one Hermes derives from the name stays as it was.
-    private(set) var startHue: Int?
+    private(set) var startSwatch: BotSwatch?
     private(set) var startShape: BotAppearance.Shape?
     private(set) var startStyle: FaceStyle?
 
-    var changesColor: Bool { hue != startHue }
+    var changesColor: Bool { swatch != startSwatch }
     var changesShape: Bool { shape != startShape }
     var changesStyle: Bool { style != startStyle }
 
-    /// Desktop's swatches: `hsl(H 68% 58%)` in 30° steps.
-    var colorValue: String { "hsl(\(hue) 68% 58%)" }
+    /// Desktop's format, at the picked finish.
+    var colorValue: String { swatch.value }
 
-    static let hues = Array(stride(from: 0, to: 360, by: 30))
+    /// Three rows of the same twelve hues: the standard finish, a pale one and a deep one —
+    /// 36 chips instead of 12, without leaving the `hsl(H S% L%)` format every client reads.
+    static let paletteRows: [[BotSwatch]] = {
+        let hues = Array(stride(from: 0, to: 360, by: 30))
+        return [
+            hues.map { BotSwatch(hue: $0) },
+            hues.map { BotSwatch(hue: $0, saturation: 52, lightness: 74) },
+            hues.map { BotSwatch(hue: $0, saturation: 62, lightness: 42) },
+        ]
+    }()
 
-    /// Spoken names for the swatches.
-    static func colorName(_ hue: Int) -> String {
+    static let swatches = paletteRows.flatMap { $0 }
+
+    /// Spoken names for the swatches: the hue, then the finish when it isn't the standard one.
+    static func colorName(_ swatch: BotSwatch) -> String {
+        let base = hueName(swatch.hue)
+        switch swatch.lightness {
+        case ..<50: return String(localized: "\(base), deep")
+        case 60...: return String(localized: "\(base), pale")
+        default: return base
+        }
+    }
+
+    static func hueName(_ hue: Int) -> String {
         switch hue {
         case 0: String(localized: "Red")
         case 30: String(localized: "Orange")
@@ -2689,23 +2720,33 @@ struct BotDraft: Equatable {
         role = bot.role ?? ""
         shape = appearance.shape
         style = appearance.style
-        hue = Self.hue(of: bot.meta.color) ?? Self.nearestSwatch(Double(BotAppearance.stringHash(bot.name) % 360))
-        startHue = hue
+        swatch = Self.swatch(of: bot.meta.color)
+            ?? Self.nearestSwatch(Double(BotAppearance.stringHash(bot.name) % 360), in: Self.paletteRows[0])
+        startSwatch = swatch
         startShape = shape
         startStyle = style
     }
 
-    /// The hue of an `hsl(...)` value, at its nearest swatch.
-    static func hue(of color: String?) -> Int? {
-        guard let color, color.lowercased().hasPrefix("hsl("),
-              let first = color.dropFirst(4).split(whereSeparator: { " ,".contains($0) }).first, let value = Double(first)
-        else { return nil }
-        return nearestSwatch(value)
+    /// The swatch an `hsl(...)` value lands on: an exact chip if it is one, else the closest by
+    /// finish and hue, so a stored colour always has a highlight to sit on.
+    static func swatch(of color: String?) -> BotSwatch? {
+        guard let color, color.lowercased().hasPrefix("hsl(") else { return nil }
+        let parts = color.dropFirst(4).drop(while: { $0 == " " }).split(whereSeparator: { " ,/".contains($0) })
+        guard let first = parts.first, let hue = Double(first), let percent = parts.count > 2 ? Double(parts[2]) : 58 else { return nil }
+        let lightness = Int(percent.rounded())
+        if let exact = swatches.first(where: { $0.lightness == lightness }) {
+            return nearestSwatch(hue, in: swatches.filter { $0.lightness == lightness })
+        }
+        let finish = paletteRows.min { abs($0[0].lightness - lightness) < abs($1[0].lightness - lightness) } ?? paletteRows[0]
+        return nearestSwatch(hue, in: finish)
     }
 
-    /// 345° is red (0°), not pink (330°): the nearest swatch, not the one below.
-    static func nearestSwatch(_ hue: Double) -> Int {
-        let degrees = (Int(hue.rounded()) % 360 + 360) % 360
-        return (degrees + 15) / 30 * 30 % 360
+    static func nearestSwatch(_ hue: Double, in row: [BotSwatch] = paletteRows[0]) -> BotSwatch {
+        row.min { a, b in
+            let da = min(abs(Double(a.hue) - hue), 360 - abs(Double(a.hue) - hue))
+            let db = min(abs(Double(b.hue) - hue), 360 - abs(Double(b.hue) - hue))
+            return da < db
+        } ?? BotSwatch(hue: 210)
     }
+
 }

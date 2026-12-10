@@ -225,7 +225,9 @@ struct ProfileAvatarView: View {
             BotFace(
                 appearance: appearance,
                 size: size,
-                mood: state.isOffline ? .sleeping : .idle,
+                // A profile with a turn running wears the thinking face in the rail too, so the
+                // rail says what the dotted pill says without reading it.
+                mood: state.isOffline ? .sleeping : (state.work == .working ? .thinking : .idle),
                 needsYou: false,
                 dots: false
             )
