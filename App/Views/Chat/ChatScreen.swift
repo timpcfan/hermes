@@ -1132,6 +1132,7 @@ struct ConnectionBanner: View {
     @Environment(\.openSettings) private var openSettings
     #endif
     @State private var signsIn = false
+    @State private var showsBackendAccessGuidance = false
 
     var body: some View {
         if case .failed(let error) = workspace.connection, let refusal = error.accessRefusal {
@@ -1198,9 +1199,15 @@ struct ConnectionBanner: View {
             .accessibilityElement(children: .combine)
             Spacer(minLength: 8)
             if refusal.isSignIn, workspace.bot.access?.method == .browserSignIn {
-                Button("Sign In…") { signsIn = true }
-                    .inkFilledButton()
-                    .controlSize(.small)
+                Button("Sign In…") {
+                    if workspace.bot.baseURL != nil {
+                        signsIn = true
+                    } else {
+                        showsBackendAccessGuidance = true
+                    }
+                }
+                .inkFilledButton()
+                .controlSize(.small)
             } else {
                 Button("Access") {
                     router?.sheet = .editGateway(workspace.bot)
@@ -1214,7 +1221,14 @@ struct ConnectionBanner: View {
         .padding(.horizontal, 12)
         .padding(.top, 4)
         .frame(maxWidth: Theme.readableWidth + 40)
-        .accessSignIn(isPresented: $signsIn, gateway: workspace.bot.baseURL, identity: app.clientIdentity(for: workspace.bot)) { session in
+        .accessSignIn(
+            isPresented: Binding(
+                get: { signsIn && workspace.bot.baseURL != nil },
+                set: { signsIn = $0 }
+            ),
+            gateway: workspace.bot.baseURL,
+            identity: app.clientIdentity(for: workspace.bot)
+        ) { session in
             let bot = workspace.bot
             guard let session else {
                 // The page closed without a sign-in: look again, so the banner says what's true.
@@ -1225,6 +1239,11 @@ struct ConnectionBanner: View {
                 try app.saveAccessSession(session, for: bot.id)
             } catch {
                 ConnectionLog.logger.error("access: couldn't keep the sign-in: \((error as NSError).domain, privacy: .public) \((error as NSError).code)")
+            }
+        }
+        .sheet(isPresented: $showsBackendAccessGuidance) {
+            ServerWebAccessGuidanceSheet(workspace: workspace, refusal: refusal) {
+                router?.sheet = .editGateway(workspace.bot)
             }
         }
     }
