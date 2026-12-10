@@ -581,10 +581,25 @@ final class KeptListScroll {
     }
 }
 
+/// Overlay scrollers for the whole app, set once at launch (`HermesApp.init`): they float over
+/// the content and take no width, whatever the system's "Show scroll bars" setting or a connected
+/// mouse asks for. AppKit reads `AppleShowScrollBars` from the app's own defaults before the
+/// system's, so this makes `NSScroller.preferredScrollerStyle` `.overlay` for this app alone,
+/// and every `NSScrollView` the app makes (the sidebar's lists, the transcript, the inspector)
+/// follows it. Without it a Mac whose system prefers legacy scrollers gives the sidebar's rows
+/// and the transcript's text 17 pt less width, and the width jumps when the preference changes.
+enum OverlayScrollers {
+    static func enforce() {
+        UserDefaults.standard.set("WhenScrolling", forKey: "AppleShowScrollBars")
+    }
+}
+
 /// Persistent overlay-scroller lock (`F-P0-2`) placed in the outer `.background` of a `List` or
 /// `ScrollView` (`KeptList`, `TranscriptView`). Listens for system scroller style changes
 /// (`NSScroller.preferredScrollerStyleDidChangeNotification`, e.g. connecting a mouse or toggling
 /// "Always show scroll bars") and restores `.overlay` asynchronously so row widths never jump.
+/// `OverlayScrollers` already asks for overlay scrollers app-wide; this keeps the two lists on
+/// it should a scroll view ever be set to legacy by hand.
 struct OverlayScrollerLock: NSViewRepresentable {
     var onAttach: ((NSScrollView) -> Void)?
     var onScrollStart: (() -> Void)?

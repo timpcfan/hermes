@@ -21,8 +21,13 @@ struct HermesApp: App {
     #endif
     #endif
 
-    #if DEBUG
     init() {
+        #if os(macOS)
+        // Before any window exists: overlay scrollers everywhere, so the sidebar's rows and the
+        // transcript keep their full width whatever the system asks for.
+        OverlayScrollers.enforce()
+        #endif
+        #if DEBUG
         // Debug logs (`-HERMES_SCROLL_LOG` and the like) reach a file a line at a time: written to
         // a file, stdout otherwise holds 4 KB, and loses it when the app is stopped.
         setvbuf(stdout, nil, _IOLBF, 0)
@@ -70,8 +75,8 @@ struct HermesApp: App {
             }
         }
         #endif
+        #endif
     }
-    #endif
 
     var body: some Scene {
         WindowGroup(id: Self.mainWindow) {

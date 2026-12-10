@@ -52,7 +52,9 @@ import HermesPush
 /// `window` logs whether the chats window is on screen, which a run needs to mean anything.
 /// `sidebarlists` logs each of the sidebar's lists: hidden or shown, its rows, where it's scrolled,
 /// whether Tab, a click or VoiceOver can reach it; `sidebarat <points>` scrolls the shown one to
-/// that far from its top.
+/// that far from its top. `scrollers` logs every scroll view of every visible window: its style,
+/// the style the system asks for, and whether its clip view is narrower than the scroll view (a
+/// scroller that takes width).
 @MainActor
 enum MacDebugDriver {
     static func runIfAsked(router: WindowRouter, app: AppModel, workspace: () -> BotWorkspace?) async {
@@ -127,6 +129,8 @@ enum MacDebugDriver {
                 result = await scroll(argument)
             case "sidebarlists":
                 result = sidebarLists()
+            case "scrollers":
+                result = scrollersDump()
             case "sidebarat":
                 result = sidebarAt(argument)
             case "search":
@@ -846,6 +850,41 @@ enum MacDebugDriver {
         clip.scroll(to: NSPoint(x: clip.bounds.minX, y: top))
         scroll.reflectScrolledClipView(clip)
         return "at \(Int(clip.bounds.minY))"
+    }
+
+    /// `scrollers`: every scroll view in the chats window, with what decides whether its scroller
+    /// takes width: the style it is set to, the one the system asks for, and whether the clip
+    /// view (what the content gets) is narrower than the scroll view.
+    private static func scrollersDump() -> String {
+        var lines: [String] = []
+        func visit(_ view: NSView, depth: Int) {
+            if let scroll = view as? NSScrollView {
+                let frame = scroll.convert(scroll.bounds, to: nil)
+                let clip = scroll.contentView
+                let scroller = scroll.verticalScroller
+                let style = scroll.scrollerStyle == .overlay ? "overlay" : "legacy"
+                let system = NSScroller.preferredScrollerStyle == .overlay ? "overlay" : "legacy"
+                lines.append(
+                    "\(String(describing: type(of: scroll))) at (\(Int(frame.minX)),\(Int(frame.minY))) "
+                    + "\(Int(frame.width))x\(Int(frame.height)) clip \(Int(clip.bounds.width))x\(Int(clip.bounds.height)) "
+                    + "doc \(scroll.documentView.map { String(describing: type(of: $0)) } ?? "none") "
+                    + "style \(style) system \(system) hasVS \(scroll.hasVerticalScroller) "
+                    + "vsWidth \(scroller.map { String(format: "%.1f", $0.frame.width) } ?? "-") "
+                    + "vsHidden \(scroller?.isHidden ?? true) autohides \(scroll.autohidesScrollers) "
+                    + "hidden \(scroll.isHiddenOrHasHiddenAncestor) depth \(depth)"
+                )
+            }
+            view.subviews.forEach { visit($0, depth: depth + 1) }
+        }
+        for window in NSApp.windows where window.isVisible {
+            guard let content = window.contentView else { continue }
+            let before = lines.count
+            visit(content, depth: 0)
+            if lines.count > before {
+                lines[before] = "window \"\(window.title)\" \(Int(window.frame.width))x\(Int(window.frame.height)) :: " + lines[before]
+            }
+        }
+        return lines.isEmpty ? "no scroll views" : lines.joined(separator: " | ")
     }
 
     private static func log(_ line: String) {

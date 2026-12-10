@@ -603,8 +603,11 @@ The design also gives ⌥⌘↓ to "next mention"; in group chats the mention pi
   no search results in it (entering Bots clears the search). The top-right `SidebarModeMenu` stays
   visible in both modes, so switching doesn't touch the window toolbar. iPhone and iPad
   keep one list for every mode. The lists use overlay scrollers: they float over the rows and
-  take no width, and `KeptListScroll` keeps that style even when the system asks for legacy
-  scrollers.
+  take no width. `OverlayScrollers` asks for them app-wide at launch, by writing
+  `AppleShowScrollBars` in the app's own defaults (AppKit reads it before the system's, so
+  `NSScroller.preferredScrollerStyle` is `.overlay` for this app whatever the system setting or a
+  connected mouse asks for), and `OverlayScrollerLock` keeps a list on it should its scroll view
+  ever be set to legacy by hand.
 - **Mark All as Read** at the end of the Unread list and in `SidebarModeMenu` (compact iOS: the
   filter menu): every badge clears at
   once, and the gateway hears of them 4 calls at a time. A mark this device set holds over the
