@@ -21,8 +21,6 @@ struct PairingSheet: View {
     private struct Content {
         let link: PairingLink?
         let matrix: QRMatrix?
-        /// The Bot Mode backend left out because only this machine can reach it.
-        let localBackend: BackendLink?
     }
 
     private var bot: BotConfiguration? { app.bots.first { $0.id == botID } }
@@ -35,7 +33,7 @@ struct PairingSheet: View {
                         header(instructions: true)
                             .padding(.bottom, 24)
                         code(matrix, link: link)
-                        details(link, localBackend: content.localBackend)
+                        details(link)
                             .padding(.top, 22)
                     } else {
                         header(instructions: false)
@@ -67,7 +65,7 @@ struct PairingSheet: View {
         }
         .background(Theme.canvas)
         .task(id: botID) { await load() }
-        // The code holds the API key: leaving the app (the switcher's snapshot, the Mac's
+        // The code may hold a session token: leaving the app (the switcher's snapshot, the Mac's
         // window behind others) hides it again.
         .onChange(of: scenePhase) { _, phase in
             guard phase != .active, isRevealed else { return }
@@ -88,13 +86,11 @@ struct PairingSheet: View {
     }
 
     private func load() async {
-        let full = app.pairingLink(for: botID)
-        let link = full?.forOtherDevices
+        let link = app.pairingLink(for: botID)
         let text = link.flatMap { $0.isReachableFromOtherDevices ? $0.url.absoluteString : nil }
         let matrix = await Task.detached(priority: .userInitiated) { text.flatMap(QRMatrix.init) }.value
-        let localBackend = full?.backend != nil && link?.backend == nil ? full?.backend : nil
         withAnimation(reduceMotion ? nil : .smooth(duration: 0.3)) {
-            content = Content(link: matrix == nil ? nil : link, matrix: matrix, localBackend: localBackend)
+            content = Content(link: matrix == nil ? nil : link, matrix: matrix)
         }
     }
 
@@ -148,13 +144,10 @@ struct PairingSheet: View {
     }
 
     private func codeAccessibilityHint(for link: PairingLink) -> LocalizedStringKey {
-        if link.isBackendOnly {
-            if link.backendToken != nil {
-                return "The code holds your backend address and session token. Show it when you're ready to scan."
-            }
-            return "The code holds your backend address. Show it when you're ready to scan."
+        if link.backendToken != nil {
+            return "The code holds your server address and session token. Show it when you're ready to scan."
         }
-        return "The code holds your API key. Show it when you're ready to scan."
+        return "The code holds your server address. Show it when you're ready to scan."
     }
 
     private func showCode() {
@@ -167,21 +160,7 @@ struct PairingSheet: View {
         focusesCode = true
     }
 
-    private func displayAddress(for link: PairingLink, bot: BotConfiguration) -> String {
-        if link.isBackendOnly, let backend = link.backend {
-            return backend.displayAddress
-        }
-        if let gateway = link.gateway {
-            var text = gateway.host() ?? gateway.absoluteString
-            if let port = gateway.port { text += ":\(port)" }
-            let path = gateway.path(percentEncoded: false)
-            if !path.isEmpty, path != "/" { text += path }
-            return text
-        }
-        return bot.displayAddress
-    }
-
-    private func details(_ link: PairingLink, localBackend: BackendLink?) -> some View {
+    private func details(_ link: PairingLink) -> some View {
         VStack(spacing: 10) {
             if let bot {
                 HStack(spacing: 10) {
@@ -190,7 +169,7 @@ struct PairingSheet: View {
                         Text(bot.name)
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(Theme.primaryText)
-                        Text(displayAddress(for: link, bot: bot))
+                        Text(link.backend.displayAddress)
                             .font(.caption)
                             .foregroundStyle(Theme.secondaryText)
                             .lineLimit(1)
@@ -198,47 +177,27 @@ struct PairingSheet: View {
                     }
                 }
             }
-            if link.isBackendOnly {
-                if link.backend?.signIn == .password {
-                    Label("Backend connection · asks for the password", systemImage: "face.smiling")
-                        .font(.caption)
-                        .foregroundStyle(Theme.secondaryText)
-                } else if link.backendToken != nil {
-                    Label("Backend connection · includes session token", systemImage: "face.smiling")
-                        .font(.caption)
-                        .foregroundStyle(Theme.secondaryText)
-                } else {
-                    Label("Backend connection", systemImage: "face.smiling")
-                        .font(.caption)
-                        .foregroundStyle(Theme.secondaryText)
-                }
-                Text(link.backend?.signIn == .password
-                    ? "Your password isn't in this code. The new device will ask for it when connecting."
-                    : "Anyone who scans this code can connect to your Hermes. Show it only to devices you own.")
+            if link.backend.signIn == .password {
+                Label("Hermes server · asks for the password", systemImage: "server.rack")
                     .font(.caption)
                     .foregroundStyle(Theme.secondaryText)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 4)
+            } else if link.backendToken != nil {
+                Label("Hermes server · includes session token", systemImage: "server.rack")
+                    .font(.caption)
+                    .foregroundStyle(Theme.secondaryText)
             } else {
-                if link.backend != nil {
-                    Label(link.backend?.signIn == .password ? "Bot Mode included · asks for the password" : "Bot Mode included", systemImage: "face.smiling")
-                        .font(.caption)
-                        .foregroundStyle(Theme.secondaryText)
-                } else if let localBackend {
-                    Label("Bot Mode stays on this device: its backend (\(localBackend.displayAddress)) is a local address.", systemImage: "face.dashed")
-                        .font(.caption)
-                        .foregroundStyle(Theme.secondaryText)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Text("Anyone who scans this code can use your Hermes. Show it only to devices you own.")
+                Label("Hermes server", systemImage: "server.rack")
                     .font(.caption)
                     .foregroundStyle(Theme.secondaryText)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 4)
             }
+            Text(link.backend.signIn == .password
+                ? "Your password isn't in this code. The new device will ask for it when connecting."
+                : "Anyone who scans this code can connect to your Hermes server. Show it only to devices you own.")
+                .font(.caption)
+                .foregroundStyle(Theme.secondaryText)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 4)
         }
     }
 
@@ -252,13 +211,13 @@ struct PairingSheet: View {
                 .font(.headline)
                 .foregroundStyle(Theme.primaryText)
                 .multilineTextAlignment(.center)
-            Text("\(bot?.displayAddress ?? "This gateway") only works on this machine. Give the gateway an address your iPhone can reach, such as its Tailscale name or network address, then pair.")
+            Text("\(bot?.displayAddress ?? "This server") only works on this machine. Give the server an address your iPhone can reach, such as its Tailscale name or network address, then pair.")
                 .font(.subheadline)
                 .foregroundStyle(Theme.secondaryText)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             if let bot, router != nil {
-                Button("Edit Gateway…") {
+                Button("Edit Server…") {
                     router?.sheet = .editGateway(bot)
                 }
                 .glassButton()

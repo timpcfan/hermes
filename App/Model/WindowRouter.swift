@@ -36,7 +36,7 @@ enum WindowSheet: Identifiable {
         case .skills: "skills"
         case .monitoring: "monitoring"
         case .pairing(let botID): "pairing-\(botID)"
-        case .connect(let link, _): "connect-\(link.primaryURL?.absoluteString ?? link.name)"
+        case .connect(let link, _): "connect-\(link.primaryURL.absoluteString)"
         case .scanner: "scanner"
         case .quickOpen: "quick-open"
         }
@@ -192,6 +192,9 @@ final class WindowRouter {
     /// Tools for the Settings window, which has no router.
     var pluginInstallRequest: String?
 
+    /// Explicit upgrade guidance when a removed `v=1` pairing link is opened via Camera or URL.
+    var legacyPairingNotice: String?
+
     /// Opens `hermesapp://connect` and `hermesapp://plugin/install?catalog=<name>` links; ignores
     /// everything else.
     @discardableResult
@@ -207,9 +210,16 @@ final class WindowRouter {
             #endif
             return true
         }
-        guard let link = PairingLink(url: url) else { return false }
-        sheet = .connect(link, rightAway: false)
-        return true
+        do {
+            let link = try PairingLink.parse(url)
+            sheet = .connect(link, rightAway: false)
+            return true
+        } catch PairingLink.ParseError.legacyVersion {
+            legacyPairingNotice = PairingLink.ParseError.legacyVersion.errorDescription
+            return true
+        } catch {
+            return false
+        }
     }
 }
 

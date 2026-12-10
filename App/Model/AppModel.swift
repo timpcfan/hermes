@@ -694,44 +694,30 @@ final class AppModel {
 
     // MARK: - Pairing
 
-    /// What another device needs to connect to this Hermes, for its pairing QR code.
-    /// Pure-backend and dual-legacy records with a reachable backend emit `v=2` (never carrying an
-    /// API server key); legacy-only records or dual records whose backend is local-only emit `v=1`.
+    /// What another device needs to connect to this Hermes server (`v=2` backend-only pairing link).
+    /// Returns nil when this server has no backend URL configured yet.
     func pairingLink(for botID: UUID) -> PairingLink? {
-        guard let bot = bots.first(where: { $0.id == botID }) else { return nil }
+        guard let bot = bots.first(where: { $0.id == botID }), let backend = bot.backend else { return nil }
         var token: String?
-        if bot.backend?.signIn == .token, case .sessionToken(let value)? = backendCredential(for: bot) {
+        if backend.signIn == .token, case .sessionToken(let value)? = backendCredential(for: bot) {
             token = value
         }
-        if let backend = bot.backend {
-            if bot.baseURL == nil || !PairingLink.isLoopback(backend.url) {
-                return PairingLink(name: bot.name, backend: backend, backendToken: token, profile: bot.profileName)
-            }
-            if let gateway = bot.baseURL, let key = apiKey(for: bot) {
-                return PairingLink(
-                    name: bot.name, gateway: gateway, apiKey: key,
-                    backend: backend, backendToken: token, profile: bot.profileName
-                )
-            }
-            return PairingLink(name: bot.name, backend: backend, backendToken: token, profile: bot.profileName)
-        }
-        guard let gateway = bot.baseURL, let key = apiKey(for: bot) else { return nil }
-        return PairingLink(name: bot.name, gateway: gateway, apiKey: key, profile: bot.profileName)
+        return PairingLink(name: bot.name, backend: backend, backendToken: token, profile: bot.profileName)
     }
 
-    /// The connection already saved for this backend or legacy gateway address, if any.
+    /// The connection already saved for this backend address and profile, if any.
     func existingBot(backendURL: URL? = nil, gatewayURL: URL? = nil, profile: String? = nil) -> BotConfiguration? {
         bots.first { $0.matches(backendURL: backendURL, gatewayURL: gatewayURL, profile: profile) }
     }
 
-    /// The gateway already saved for this link's address, if any.
+    /// The server already saved for this pairing link's address, if any.
     func existingBot(for link: PairingLink) -> BotConfiguration? {
-        existingBot(backendURL: link.backend?.url, gatewayURL: link.gateway, profile: link.profile)
+        existingBot(backendURL: link.backend.url, profile: link.profile)
     }
 
     /// The step a pairing connect is on, for progress and for explaining a failure.
     enum PairingStep: Sendable {
-        case backend, gateway, botMode
+        case backend
     }
 
     /// A pairing connect that failed at `step`.
@@ -743,106 +729,38 @@ final class AppModel {
     /// What a successful pairing check found, ready to save.
     struct VerifiedPairing: Sendable {
         let link: PairingLink
-        let backend: BackendLink?
+        let backend: BackendLink
         let credential: BackendCredential?
-        let includeGateway: Bool
         /// The Access settings the check passed with, when pairing set them
-        /// (`docs/connecting-and-voice.md` §11.5); nil leaves a saved gateway's as they are.
+        /// (`docs/connecting-and-voice.md` §11.5); nil leaves a saved server's as they are.
         var access: GatewayAccessDraft?
     }
 
-    /// Checks a paired connection before saving anything. `v=2` codes probe only the backend (zero
-    /// 8642 API server traffic); `v=1` codes probe the gateway and optional Bot Mode backend.
+    /// Checks a paired backend connection before saving anything.
     /// `access`, the Access settings pairing shows, stands in for any saved ones while it checks.
     func verifyPairing(
         _ link: PairingLink, password: String = "", token: String = "",
-        includingBotMode: Bool = true, includingGateway: Bool = true,
         access: GatewayAccessDraft? = nil, progress: (PairingStep) -> Void = { _ in }
     ) async throws -> VerifiedPairing {
         guard let access else {
-            return try await checkPairing(
-                link, password: password, token: token,
-                includingBotMode: includingBotMode, includingGateway: includingGateway, progress: progress
-            )
+            return try await checkPairing(link, password: password, token: token, progress: progress)
         }
         let savedSecret = existingBot(for: link).flatMap(accessSecret(for:))
-        let addresses = [
-            includingGateway ? link.gateway : nil,
-            (link.isBackendOnly || includingBotMode) ? link.backend?.url : nil,
-        ].compactMap(\.self)
-        var pairing = try await GatewayAccessRegistry.shared.trying(access.credentials(savedSecret: savedSecret), at: addresses) {
-            try await checkPairing(
-                link, password: password, token: token,
-                includingBotMode: includingBotMode, includingGateway: includingGateway, progress: progress
-            )
+        var pairing = try await GatewayAccessRegistry.shared.trying(access.credentials(savedSecret: savedSecret), at: [link.backend.url]) {
+            try await checkPairing(link, password: password, token: token, progress: progress)
         }
         pairing.access = access
         return pairing
     }
 
     private func checkPairing(
-        _ link: PairingLink, password: String, token: String,
-        includingBotMode: Bool, includingGateway: Bool, progress: (PairingStep) -> Void
+        _ link: PairingLink, password: String, token: String, progress: (PairingStep) -> Void
     ) async throws -> VerifiedPairing {
         let effectiveToken = token.isEmpty ? (link.backendToken ?? "") : token
-        if link.isBackendOnly {
-            guard let backend = link.backend else {
-                throw PairingFailure(step: .backend, underlying: PairingLink.ParseError.missingBackend)
-            }
-            progress(.backend)
-            let credential: BackendCredential?
-            do {
-                do {
-                    credential = try await Self.withDeadline(seconds: 20) {
-                        try await Self.probeBackend(
-                            url: backend.url, signIn: backend.signIn, token: effectiveToken,
-                            username: backend.username ?? "", password: password, existing: nil
-                        ).credential
-                    }
-                } catch where Self.failedFast(error) {
-                    // iOS asks for Local Network access on the first try and fails it; try once more.
-                    try await Task.sleep(for: .seconds(1.5))
-                    credential = try await Self.withDeadline(seconds: 20) {
-                        try await Self.probeBackend(
-                            url: backend.url, signIn: backend.signIn, token: effectiveToken,
-                            username: backend.username ?? "", password: password, existing: nil
-                        ).credential
-                    }
-                }
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                throw PairingFailure(step: .backend, underlying: error)
-            }
-            try Task.checkCancellation()
-            return VerifiedPairing(link: link, backend: backend, credential: credential, includeGateway: false)
-        }
-
-        if includingGateway {
-            guard let gateway = link.gateway, let apiKey = link.apiKey else {
-                throw PairingFailure(step: .gateway, underlying: PairingLink.ParseError.missingGateway)
-            }
-            progress(.gateway)
-            do {
-                do {
-                    _ = try await Self.withDeadline(seconds: 12) { try await Self.probe(baseURL: gateway, apiKey: apiKey) }
-                } catch where Self.failedFast(error) {
-                    // iOS asks for Local Network access on the first try and fails it; try once more.
-                    try await Task.sleep(for: .seconds(1.5))
-                    _ = try await Self.withDeadline(seconds: 12) { try await Self.probe(baseURL: gateway, apiKey: apiKey) }
-                }
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                throw PairingFailure(step: .gateway, underlying: error)
-            }
-        }
-
-        let backend = includingBotMode ? link.backend : nil
-        var credential: BackendCredential?
-        if let backend {
-            let step: PairingStep = includingGateway ? .botMode : .backend
-            progress(step)
+        let backend = link.backend
+        progress(.backend)
+        let credential: BackendCredential?
+        do {
             do {
                 credential = try await Self.withDeadline(seconds: 20) {
                     try await Self.probeBackend(
@@ -850,33 +768,39 @@ final class AppModel {
                         username: backend.username ?? "", password: password, existing: nil
                     ).credential
                 }
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                throw PairingFailure(step: step, underlying: error)
+            } catch where Self.failedFast(error) {
+                // iOS asks for Local Network access on the first try and fails it; try once more.
+                try await Task.sleep(for: .seconds(1.5))
+                credential = try await Self.withDeadline(seconds: 20) {
+                    try await Self.probeBackend(
+                        url: backend.url, signIn: backend.signIn, token: effectiveToken,
+                        username: backend.username ?? "", password: password, existing: nil
+                    ).credential
+                }
             }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw PairingFailure(step: .backend, underlying: error)
         }
         try Task.checkCancellation()
-        return VerifiedPairing(link: link, backend: backend, credential: credential, includeGateway: includingGateway)
+        return VerifiedPairing(link: link, backend: backend, credential: credential)
     }
 
-    /// Saves a verified pairing: a new connection, or the one already saved for this address
-    /// (keeping its Bot Mode when a legacy code has none). Makes it the current gateway.
+    /// Saves a verified pairing: a new server, or the one already saved for this address.
+    /// Makes it the current server.
     @discardableResult
     func save(_ pairing: VerifiedPairing) throws -> BotConfiguration {
         let link = pairing.link
-        let gatewayURL = pairing.includeGateway ? link.gateway : nil
-        let apiKey = pairing.includeGateway ? link.apiKey : nil
         if var bot = existingBot(for: link) {
-            if let backend = pairing.backend { bot.backend = backend }
+            bot.backend = pairing.backend
+            bot.baseURL = nil
+            bot.legacy = false
+            bot.needsBackendMigration = nil
             if let access = pairing.access { bot.access = access.access }
             if let profile = link.profile { bot.profile = profile }
-            if let gatewayURL {
-                bot.baseURL = gatewayURL
-                bot.legacy = true
-            }
             try updateBot(
-                bot, apiKey: apiKey, backendCredential: pairing.credential,
+                bot, apiKey: nil, clearLegacyAPIKey: true, backendCredential: pairing.credential,
                 accessSecret: pairing.access?.typedSecret, certificate: pairing.access?.identity,
                 accessSession: pairing.access.map { .set($0.savedSession) } ?? .keep
             )
@@ -884,11 +808,11 @@ final class AppModel {
             return bot
         }
         return try addBot(
-            name: link.name, baseURL: gatewayURL, apiKey: apiKey, accent: .gold,
+            name: link.name, accent: .gold,
             backend: pairing.backend, backendCredential: pairing.credential,
             access: pairing.access?.access, accessSecret: pairing.access?.typedSecret,
             certificate: pairing.access?.identity, accessSession: pairing.access?.savedSession,
-            profile: link.profile, legacy: gatewayURL != nil
+            profile: link.profile, legacy: false
         )
     }
 

@@ -12,7 +12,6 @@ struct PairingLinkTests {
         )
         let autoURL = auto.url
         #expect(auto.version == 2)
-        #expect(auto.isBackendOnly)
         #expect(autoURL.scheme == "https" && autoURL.host() == "hermesapp.dev" && autoURL.path() == "/connect")
         #expect(autoURL.query() == nil)
         let autoFragment = try #require(autoURL.fragment(percentEncoded: true))
@@ -46,9 +45,7 @@ struct PairingLinkTests {
         #expect(!passwordFragment.contains("key="))
         let decodedPassword = try PairingLink.parse(passwordWithProfile.url)
         #expect(decodedPassword == passwordWithProfile)
-        #expect(decodedPassword.gateway == nil)
-        #expect(decodedPassword.apiKey == nil)
-        #expect(decodedPassword.backend?.username == "admin+1")
+        #expect(decodedPassword.backend.username == "admin+1")
         #expect(decodedPassword.backendToken == nil)
         #expect(decodedPassword.profile == "research")
     }
@@ -131,68 +128,43 @@ struct PairingLinkTests {
         #expect(PairingLink(url: newerVersion) == nil)
     }
 
-    @Test func roundTripsAGatewayWithBotMode() throws {
-        let link = PairingLink(
-            name: "MacBook Pro",
-            gateway: try #require(URL(string: "https://mac.tail0.ts.net:8642")),
-            apiKey: "k3y+with&odd=chars/and spaces",
-            backend: BackendLink(url: try #require(URL(string: "https://mac.tail0.ts.net")), signIn: .automatic)
-        )
-        let url = link.url
-        // A universal link only Hermes opens; the details in the fragment, which no browser sends.
-        #expect(link.version == 1)
-        #expect(!link.isBackendOnly)
-        #expect(url.scheme == "https" && url.host() == "hermesapp.dev" && url.path() == "/connect")
-        #expect(url.query() == nil)
-        #expect(url.fragment(percentEncoded: true)?.contains("key=") == true)
-        #expect(PairingLink(url: url) == link)
-        #expect(link.isReachableFromOtherDevices)
-    }
+    @Test func legacyV1CodesFailWithExplicitUpgradeGuidance() throws {
+        let v1Universal = try #require(URL(string: "https://hermesapp.dev/connect#v=1&name=MacBook%20Pro&gateway=https%3A%2F%2Fmac.tail0.ts.net%3A8642&key=k"))
+        #expect(PairingLink.isConnectURL(v1Universal))
+        #expect(throws: PairingLink.ParseError.legacyVersion) {
+            try PairingLink.parse(v1Universal)
+        }
+        #expect(PairingLink(url: v1Universal) == nil)
 
-    @Test func olderCodesStillConnect() {
-        let old = URL(string: "hermesapp://connect?v=1&name=Home&gateway=http%3A%2F%2Fmac.local%3A8642&key=k%2B1")!
-        let parsed = PairingLink(url: old)
-        #expect(parsed?.version == 1)
-        #expect(parsed?.apiKey == "k+1")
-        #expect(PairingLink(url: URL(string: "https://evil.example/connect#v=1&gateway=mac.local:8642&key=k")!) == nil)
-        #expect(PairingLink(url: URL(string: "https://hermesapp.dev/other#v=1&gateway=mac.local:8642&key=k")!) == nil)
-    }
+        let v1Custom = try #require(URL(string: "hermesapp://connect?v=1&name=Home&gateway=http%3A%2F%2Fmac.local%3A8642&key=k%2B1"))
+        #expect(PairingLink.isConnectURL(v1Custom))
+        #expect(throws: PairingLink.ParseError.legacyVersion) {
+            try PairingLink.parse(v1Custom)
+        }
 
-    @Test func carriesOnlyTheCredentialItsSignInNeeds() throws {
-        let gateway = try #require(URL(string: "http://192.168.1.20:8642"))
-        let backend = try #require(URL(string: "http://192.168.1.20:9119"))
-        let token = PairingLink(name: "Home", gateway: gateway, apiKey: "k", backend: BackendLink(url: backend, signIn: .token), backendToken: "t0k")
-        #expect(PairingLink(url: token.url)?.backendToken == "t0k")
-        let password = PairingLink(
-            name: "Home", gateway: gateway, apiKey: "k",
-            backend: BackendLink(url: backend, signIn: .password, username: "admin"), backendToken: "ignored"
-        )
-        let decoded = try #require(PairingLink(url: password.url))
-        #expect(decoded.backendToken == nil)
-        #expect(decoded.backend?.username == "admin")
-        #expect(!password.url.absoluteString.contains("ignored"))
+        let v1Dev = try #require(URL(string: "hermesapp-dev://connect?v=1&gateway=mac.local:8642&key=k"))
+        #expect(throws: PairingLink.ParseError.legacyVersion) {
+            try PairingLink.parse(v1Dev)
+        }
+
+        let description = try #require(PairingLink.ParseError.legacyVersion.errorDescription)
+        #expect(description.contains("backend"))
+        #expect(description.contains("new pairing code"))
     }
 
     @Test func rejectsForeignOrIncompleteLinks() {
-        #expect(PairingLink(url: URL(string: "https://hermesapp.dev/connect?v=1&gateway=x&key=y")!) == nil)
-        #expect(PairingLink(url: URL(string: "hermesapp://connect?v=1&gateway=mac.local:8642")!) == nil)
-        #expect(throws: PairingLink.ParseError.missingAPIKey) {
-            try PairingLink.parse(URL(string: "hermesapp://connect?v=1&gateway=mac.local:8642")!)
-        }
+        #expect(PairingLink(url: URL(string: "https://evil.example/connect#v=2&backend=https%3A%2F%2Fmac.tail0.ts.net&signin=automatic")!) == nil)
+        #expect(PairingLink(url: URL(string: "https://hermesapp.dev/other#v=2&backend=https%3A%2F%2Fmac.tail0.ts.net&signin=automatic")!) == nil)
+        #expect(PairingLink(url: URL(string: "https://hermesapp.dev/connect?v=2&backend=https%3A%2F%2Fmac.tail0.ts.net&signin=automatic")!) == nil)
         #expect(PairingLink(url: URL(string: "hermesapp://connect?v=2&gateway=mac.local:8642&key=k")!) == nil)
-        #expect(PairingLink(url: URL(string: "hermesapp-dev://connect?v=1&gateway=mac.local:8642&key=k")!)?.gateway?.port == 8642)
     }
 
     @Test func loopbackAddressesCannotPairAnotherDevice() throws {
-        let localV1 = PairingLink(name: "This Mac", gateway: try #require(URL(string: "http://127.0.0.1:8642")), apiKey: "k")
-        #expect(!localV1.isReachableFromOtherDevices)
-
         let localV2 = PairingLink(
             name: "This Mac",
             backend: BackendLink(url: try #require(URL(string: "http://127.0.0.1:9119")), signIn: .automatic)
         )
         #expect(!localV2.isReachableFromOtherDevices)
-        #expect(localV2.forOtherDevices == localV2)
 
         let ipv6LocalV2 = PairingLink(
             name: "This Mac",
@@ -206,20 +178,5 @@ struct PairingLinkTests {
             profile: "research"
         )
         #expect(remoteV2.isReachableFromOtherDevices)
-        #expect(remoteV2.forOtherDevices == remoteV2)
-
-        // A local-only Bot Mode backend doesn't block v1 pairing: the code just leaves it out.
-        let mixed = PairingLink(
-            name: "Mixed", gateway: try #require(URL(string: "https://mac.tail0.ts.net:8642")), apiKey: "k",
-            backend: BackendLink(url: try #require(URL(string: "http://localhost:9119")), signIn: .automatic)
-        )
-        #expect(mixed.isReachableFromOtherDevices)
-        #expect(mixed.forOtherDevices.backend == nil)
-        #expect(mixed.forOtherDevices.apiKey == "k")
-        let shared = PairingLink(
-            name: "Shared", gateway: try #require(URL(string: "https://mac.tail0.ts.net:8642")), apiKey: "k",
-            backend: BackendLink(url: try #require(URL(string: "https://mac.tail0.ts.net")), signIn: .automatic)
-        )
-        #expect(shared.forOtherDevices == shared)
     }
 }

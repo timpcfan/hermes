@@ -187,6 +187,14 @@ struct RootView: View {
         } message: {
             Text(app.storageError ?? "")
         }
+        .alert(
+            "Old Pairing Code",
+            isPresented: Binding(get: { router.legacyPairingNotice != nil }, set: { if !$0 { router.legacyPairingNotice = nil } })
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(router.legacyPairingNotice ?? "")
+        }
         .onOpenURL { url in
             #if os(iOS)
             if !openChatLink(url), !openShareLink(url), !ignoresBoardLink(url) { router.open(url) }

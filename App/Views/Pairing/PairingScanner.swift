@@ -16,6 +16,8 @@ struct PairingScannerSheet: View {
     @State private var connecting: PairingLink?
     @State private var problem: ScanProblem?
     @State private var problems = 0
+    /// Explicit upgrade guidance when a removed `v=1` pairing code is scanned.
+    @State private var legacyCodeNotice: String?
 
     private enum ScanProblem: Equatable {
         case notHermes
@@ -52,6 +54,14 @@ struct PairingScannerSheet: View {
         }
         .sensoryFeedback(.success, trigger: found != nil)
         .sensoryFeedback(.warning, trigger: problems)
+        .alert(
+            "Old Pairing Code",
+            isPresented: Binding(get: { legacyCodeNotice != nil }, set: { if !$0 { legacyCodeNotice = nil } })
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(legacyCodeNotice ?? "")
+        }
         .task {
             // Only ask for the camera where VisionKit can actually scan.
             if DataScannerViewController.isSupported, access == .notDetermined {
@@ -144,7 +154,7 @@ struct PairingScannerSheet: View {
                 } else if found != nil {
                     Text("Got it")
                 } else {
-                    Text("On your Mac, open the gateway menu and choose Pair a Device.")
+                    Text("On your Mac, open the server menu and choose Pair a Device.")
                 }
             }
             .font(.subheadline.weight(.medium))
@@ -180,9 +190,14 @@ struct PairingScannerSheet: View {
             }
         } catch let error as PairingLink.ParseError {
             switch error {
+            case .legacyVersion:
+                let message = error.errorDescription ?? String(localized: "This pairing code is from an older Hermes. Update Hermes on that computer, connect it to the Hermes backend, then generate a new pairing code.")
+                legacyCodeNotice = message
+                problems += 1
+                AccessibilityNotification.Announcement(message).post()
             case .unsupportedVersion:
                 flag(.newerVersion)
-            case .missingBackend, .invalidSignIn, .missingGateway, .missingAPIKey:
+            case .missingBackend, .invalidSignIn:
                 flag(.invalid(error.localizedDescription))
             case .notPairingLink:
                 let isAcceptedScheme = url.scheme.map { PairingLink.acceptedSchemes.contains($0.lowercased()) } == true

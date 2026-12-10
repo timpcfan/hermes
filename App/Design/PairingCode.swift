@@ -122,7 +122,7 @@ struct PairingCodeView: View {
 }
 
 #Preview {
-    if let matrix = QRMatrix("hermesapp://connect?v=1&name=MacBook%20Pro&gateway=https%3A%2F%2Fmac.tail0.ts.net%3A8642&key=0123456789abcdef0123456789abcdef0123456789abcdef") {
+    if let matrix = QRMatrix("https://hermesapp.dev/connect#v=2&name=MacBook%20Pro&backend=https%3A%2F%2Fmac.tail0.ts.net%3A9119&signin=automatic") {
         PairingCodeView(matrix: matrix)
             .frame(width: 280)
             .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))

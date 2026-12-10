@@ -696,7 +696,7 @@ struct BackendIntegrationTests {
         _ = try await client.rest("api/mock/app-plugins", method: "POST", body: .object(["state": .string("current")]))
     }
 
-    @Test func v2PairingConnectsWithoutAPIKeyAndV1StillParses() async throws {
+    @Test func v2PairingConnectsWithoutAPIKeyAndV1ShowsUpgradeError() async throws {
         // 1. Generate a v2 backend-only QR link and verify it carries no legacy gateway or secrets.
         let generated = PairingLink(
             name: "Smoke Mac",
@@ -715,10 +715,7 @@ struct BackendIntegrationTests {
         // 2. Parse the v2 link back and connect to the mock backend without any API key.
         let parsed = try PairingLink.parse(url)
         #expect(parsed == generated)
-        #expect(parsed.isBackendOnly)
-        #expect(parsed.gateway == nil)
-        #expect(parsed.apiKey == nil)
-        let backend = try #require(parsed.backend)
+        let backend = parsed.backend
 
         let client = BackendClient(baseURL: backend.url, credential: nil, signInMode: backend.signIn)
         let status = try await client.status()
@@ -737,14 +734,16 @@ struct BackendIntegrationTests {
         let page = try await client.sessionPage(limit: 5, offset: 0, profile: nil)
         #expect(!page.sessions.isEmpty)
 
-        // 3. Verify legacy v1 links (universal and custom scheme) still parse, while v3 fails explicitly.
+        // 3. Verify legacy v1 links fail with explicit upgrade guidance, while v3 fails as unsupported.
         let v1Universal = try #require(URL(string: "https://hermesapp.dev/connect#v=1&name=Legacy&gateway=https%3A%2F%2Fmac.tail0.ts.net%3A8642&key=k1"))
-        let parsedV1 = try PairingLink.parse(v1Universal)
-        #expect(parsedV1.version == 1)
-        #expect(parsedV1.apiKey == "k1")
+        #expect(throws: PairingLink.ParseError.legacyVersion) {
+            try PairingLink.parse(v1Universal)
+        }
 
         let v1Custom = try #require(URL(string: "hermesapp://connect?v=1&name=Old&gateway=http%3A%2F%2Fmac.local%3A8642&key=k2"))
-        #expect(try PairingLink.parse(v1Custom).apiKey == "k2")
+        #expect(throws: PairingLink.ParseError.legacyVersion) {
+            try PairingLink.parse(v1Custom)
+        }
 
         let v3Future = try #require(URL(string: "https://hermesapp.dev/connect#v=3&backend=https%3A%2F%2Fmac.tail0.ts.net&signin=automatic"))
         #expect(throws: PairingLink.ParseError.unsupportedVersion("3")) {
