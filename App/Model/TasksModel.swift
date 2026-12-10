@@ -16,6 +16,23 @@ nonisolated enum TasksSource: Sendable {
     case unavailable(BackendCapabilities.Failure)
     case none
 
+    /// The backend profile this source targets, if it routes through the backend.
+    var profile: String? {
+        if case .backend(_, let profile, _) = self { return profile }
+        return nil
+    }
+
+    /// Returns a copy targeting `profile` when backed by `BackendClient`, preserving legacy and
+    /// unavailable states unchanged.
+    func withProfile(_ profile: String?) -> TasksSource {
+        switch self {
+        case .backend(let client, _, let onFailure):
+            return .backend(client, profile: profile, onFailure: onFailure)
+        case .legacy, .unavailable, .none:
+            return self
+        }
+    }
+
     func jobs() async throws -> [CronJob] {
         try await perform(
             backend: { try await $0.cronJobs(profile: $1) },
@@ -89,6 +106,13 @@ nonisolated enum TasksSource: Sendable {
 @MainActor
 @Observable
 final class TasksModel {
+    /// Optional profile pinned by the caller (e.g., View Agent's locked target profile). When
+    /// set, every read and write rebinds its `TasksSource` to this profile so rail switches
+    /// cannot drift an open panel.
+    let targetProfile: String?
+    /// The backend profile whose jobs are currently held in `gatewayJobs`, so switching profiles
+    /// clears stale rows instead of mixing another profile's tasks.
+    private var loadedProfile: String?
     /// What the gateway last said.
     private var gatewayJobs: [CronJob] = []
     private var pending = PendingChanges<CronJob>()
@@ -113,6 +137,18 @@ final class TasksModel {
     /// A new task the gateway refused, kept so New Task can open with it again.
     var refusedDraft: TaskPrefill?
 
+    init(profile: String? = nil) {
+        let trimmed = profile?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = (trimmed?.isEmpty == false) ? trimmed : nil
+        self.targetProfile = normalized
+        self.loadedProfile = normalized
+    }
+
+    private func scoped(_ source: TasksSource) -> TasksSource {
+        guard let targetProfile else { return source }
+        return source.withProfile(targetProfile)
+    }
+
     /// The tasks with every change still on its way: active first by next run, paused last.
     var jobs: [CronJob] {
         pending.applied(to: gatewayJobs).sorted(by: Self.order)
@@ -131,13 +167,25 @@ final class TasksModel {
 
     /// Reads the list. A read cancels the one still on its way, so the newest answer stands.
     func load(source: TasksSource) async {
+        let source = scoped(source)
         switch source {
         case .none:
             return
         case .unavailable(let failure):
             loadError = .invalidResponse(failure.localizedDescription)
             return
-        case .backend, .legacy:
+        case .backend(_, let incomingProfile, _):
+            if loadedProfile != incomingProfile {
+                loadedProfile = incomingProfile
+                gatewayJobs = []
+                pending = PendingChanges<CronJob>()
+                starting = []
+                askedRuns = [:]
+                madeIDs = [:]
+                hasLoaded = false
+                loadError = nil
+            }
+        case .legacy:
             break
         }
         isLoading = true
@@ -160,6 +208,7 @@ final class TasksModel {
 
     /// New Task: the row shows now, and the gateway's job replaces it.
     func create(_ draft: NewCronJob, source: TasksSource) async {
+        let source = scoped(source)
         switch source {
         case .none:
             // New Task has closed: keep what was typed.
@@ -192,6 +241,7 @@ final class TasksModel {
 
     func setPaused(_ job: CronJob, _ paused: Bool, source: TasksSource) async {
         guard !isAdding(job) else { return }
+        let source = scoped(source)
         switch source {
         case .none:
             return
@@ -225,6 +275,7 @@ final class TasksModel {
     /// reads the list until the run shows (`refreshInterval`) or `runWait` has passed.
     func runNow(_ job: CronJob, source: TasksSource) async {
         guard !isAdding(job), !starting.contains(job.id) else { return }
+        let source = scoped(source)
         switch source {
         case .none:
             return
@@ -265,6 +316,7 @@ final class TasksModel {
     /// Delete, once Tasks has asked: the row goes now, and comes back if the gateway refuses (§1).
     func remove(_ job: CronJob, source: TasksSource) async {
         guard !isAdding(job) else { return }
+        let source = scoped(source)
         switch source {
         case .none:
             return
@@ -308,13 +360,15 @@ final class TasksModel {
 }
 
 extension BotWorkspace {
-    /// Active transport for scheduled jobs (`BackendDomain.cron`), with atomic whole-domain
-    /// fallback on unrouted 404 for dual-configured records.
-    var tasksSource: TasksSource {
+    /// Active transport for scheduled jobs (`BackendDomain.cron`) scoped to `profile`
+    /// (defaulting to `selectedProfile`, never hardcoded to `backendProfile`), with atomic
+    /// whole-domain fallback on unrouted 404 for dual-configured records.
+    func tasksSource(for profile: String?) -> TasksSource {
+        let targetProfile = resolvedTasksProfile(profile)
         switch route(.cron) {
         case .backend:
             guard let backend = roster?.backendClient else { return .none }
-            return .backend(backend, profile: backendProfile) { [weak self] error in
+            return .backend(backend, profile: targetProfile) { [weak self] error in
                 guard let self else { return .fail(error) }
                 switch self.recordBackendFailure(error, for: .cron) {
                 case .legacy:
@@ -342,5 +396,18 @@ extension BotWorkspace {
             }
             return .none
         }
+    }
+
+    /// Active transport for scheduled jobs in the currently selected profile (`selectedProfile`),
+    /// rather than the connection record's fixed `backendProfile`.
+    var tasksSource: TasksSource {
+        tasksSource(for: selectedProfile)
+    }
+
+    private func resolvedTasksProfile(_ profile: String?) -> String {
+        if let trimmed = profile?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty {
+            return trimmed
+        }
+        return selectedProfile
     }
 }
