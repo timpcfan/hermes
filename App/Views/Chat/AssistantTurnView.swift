@@ -557,7 +557,10 @@ struct WorkSummaryView: View, Equatable {
     /// The header shows whether the answer has begun, never its words: while they stream in it
     /// holds still (`.equatable()` in the reply). What `onToggle` acts on is compared here too.
     static func == (lhs: Self, rhs: Self) -> Bool {
-        guard lhs.status == rhs.status, lhs.statusWaits == rhs.statusWaits, lhs.waitsForAnswer == rhs.waitsForAnswer,
+        // The cheapest signs the turn isn't the same come first: a step was added or removed, or
+        // its state changed, before any of it is compared.
+        guard lhs.turn.steps.count == rhs.turn.steps.count, lhs.turn.state == rhs.turn.state,
+              lhs.status == rhs.status, lhs.statusWaits == rhs.statusWaits, lhs.waitsForAnswer == rhs.waitsForAnswer,
               lhs.isStopping == rhs.isStopping, lhs.helpers == rhs.helpers,
               lhs.isExpanded == rhs.isExpanded, lhs.turn.answer.isEmpty == rhs.turn.answer.isEmpty else { return false }
         var left = lhs.turn, right = rhs.turn

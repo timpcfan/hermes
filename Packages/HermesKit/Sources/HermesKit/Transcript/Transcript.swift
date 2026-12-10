@@ -179,6 +179,17 @@ public struct AssistantTurn: Identifiable, Hashable, Sendable {
         self.finishedAt = finishedAt
     }
 
+    /// Compared by hand, in the order a reply streams in: a view asks whether its turn is the same
+    /// on every frame, and by then only the answer has changed, so it is compared before the
+    /// steps. Every stored property is compared, as the compiler's own comparison would have.
+    public static func == (lhs: AssistantTurn, rhs: AssistantTurn) -> Bool {
+        guard lhs.id == rhs.id, lhs.state == rhs.state, lhs.answer == rhs.answer, lhs.steps == rhs.steps else { return false }
+        return lhs.startedAt == rhs.startedAt && lhs.finishedAt == rhs.finishedAt && lhs.plan == rhs.plan && lhs.usage == rhs.usage
+            && lhs.warning == rhs.warning && lhs.models == rhs.models && lhs.steers == rhs.steers && lhs.audio == rhs.audio
+            && lhs.attachments == rhs.attachments && lhs.providerProblem == rhs.providerProblem && lhs.review == rhs.review
+            && lhs.keptQuiet == rhs.keptQuiet && lhs.questions == rhs.questions
+    }
+
     /// The turn as a chat's list places it, without its words: its id, state and times, and the
     /// helpers it started (`delegate_task`). A running reply's outline changes as it starts
     /// helpers and as it ends, not with each streamed word.
