@@ -2923,6 +2923,7 @@ struct VoiceOverLandingEnds: ViewModifier {
 struct VoiceOverLandingTarget: ViewModifier {
     /// Whether this element is the last of its part (only the row's last element asks).
     var isLast = true
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.voiceOverLandingEnds) private var ends
     @Environment(\.voiceOverLanding) private var cue
     @State private var bound: Bound?
@@ -2941,7 +2942,7 @@ struct VoiceOverLandingTarget: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        if ends && isLast {
+        if voiceOver && ends && isLast {
             content
                 .accessibilityFocused(bound?.focus ?? $unbound, equals: .row(bound?.key ?? ""))
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(TranscriptView.contentSpace)).minY } action: { [top] in
