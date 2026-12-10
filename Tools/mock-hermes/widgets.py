@@ -94,7 +94,7 @@ from datetime import date, datetime, timedelta
 
 HERE = pathlib.Path(__file__).resolve().parent
 EXAMPLES = HERE.parent.parent / "Packages/HermesKit/Sources/HermesKit/Widgets/Spec/examples"
-VERSION = "1.6.0"
+VERSION = "1.6.1"
 PLUGIN = {"version": VERSION, "tolerant": False}  # the installed plugin's version: "1.5.0" plays one without `client`;
 # `tolerant` plays this repository's plugin, which leaves out render values it doesn't know
 # `/app-widgets client` (docs/widgets.md §11), as the plugin's core.py checks it.
