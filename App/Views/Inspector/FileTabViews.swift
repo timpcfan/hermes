@@ -211,12 +211,14 @@ private struct FileEditorView: View {
         let pathParts = InspectorCodeLayout.splitRelativePath(relativePath)
         return HStack(spacing: 8) {
             if canToggleTree {
+                // The button looks the same whether the tree is showing or not: the tree beside
+                // it is the state, and a filled button here read as a second, unrelated control.
                 Button(action: onToggleTree) {
                     Image(systemName: "list.bullet.indent")
                         .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(showsTree ? Theme.inkForeground : Theme.primaryText)
+                        .foregroundStyle(Theme.primaryText)
                         .frame(width: 28, height: 28)
-                        .background(showsTree ? Theme.ink : Theme.controlFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .background(Theme.controlFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)

@@ -436,23 +436,8 @@ struct InspectorPillLabel: View {
     }
 }
 
-/// Ink glass while the Inspector is open (the design's filled toolbar circle).
-private struct OpenProminence: ViewModifier {
-    let isOpen: Bool
-
-    func body(content: Content) -> some View {
-        if isOpen {
-            content
-                .buttonStyle(.glassProminent)
-                .tint(Theme.ink)
-                .foregroundStyle(Theme.inkForeground)
-        } else {
-            content
-        }
-    }
-}
-
-/// The toolbar's Inspector button (Mac, iPad): ink while the panel or separate window is open.
+/// The toolbar's Inspector button (Mac, iPad): the same glyph in both states. The panel or window
+/// beside it is the state; a filled button here read as a second, unrelated control.
 struct InspectorToolbarButton: View {
     let inspector: InspectorModel
 
@@ -510,7 +495,6 @@ struct InspectorToolbarButton: View {
         } label: {
             Image(systemName: "sidebar.right")
         }
-        .modifier(OpenProminence(isOpen: isOpen))
         .accessibilityLabel(accessibilityTitle)
         .help(helpText)
     }

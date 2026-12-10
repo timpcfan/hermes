@@ -82,9 +82,10 @@ follows its behaviour where this doc is silent.
       collapse its left sidebar when the Inspector window is open.
     - Starts at the normal window level; a **Keep Window on Top** (`pin` / `pin.fill`) toolbar
       button toggles `.floating` vs. `.normal` level at runtime.
-    - The toolbar's Inspector button stays ink-filled while the window is open and opens or brings
-      the window forward on click. ⌥⌘I opens or closes the window, ⌘L opens/fronts it with Open
-      Address…, ⌥⌘P opens/fronts it on Terminal, ⌥⌘1–9 switches tabs and opens/fronts it, ⌘W closes
+    - The toolbar's Inspector button keeps the same look whether the window is open or not, and
+      opens or brings the window forward on click. ⌥⌘I opens or closes the window, ⌘L opens/fronts
+      it with Open Address…, ⌥⌘P opens/fronts it on Terminal, ⌥⌘1–9 switches tabs and opens/fronts
+      it, ⌘W closes
       the selected tab when one is open (or closes the window when no tabs remain), and Esc never
       closes the window.
     - When Hermes opens content (`preview.open`, `pane.reveal`, `desktop_preview`), the window opens
@@ -109,7 +110,7 @@ follows its behaviour where this doc is silent.
     other.
   - When Hermes opens something, the sheet doesn't rise over the chat: the tab waits behind the
     pill. On the Mac and iPad landscape the panel opens.
-- **Toolbar** (Mac, iPad): an Inspector button, ink-filled while the panel is open.
+- **Toolbar** (Mac, iPad): an Inspector button, the same glyph whether the panel is open or not.
 - **Tabs** (`inspectorTab`, `InspectorTabChip`): a kind glyph and a short title (capped at 160 pt
   with middle truncation when multiple tabs are open, 260 pt when alone) inside a 36 pt glass strip.
   - The selected tab shows ✕ (on the Mac, any tab under the pointer does).
