@@ -225,6 +225,13 @@ struct BotSheet: View {
                         }
                     }
                     .padding(.vertical, 6)
+                    // A Bot wearing a photo shows that photo everywhere, so picking a shape looked
+                    // like it did nothing. Say what the pick does before it's made.
+                    if let bot, bot.meta.imageKind == "photo" {
+                        Label("This Bot wears a photo. Saving a shape or colour puts a drawn face back and removes its photo.", systemImage: "photo")
+                            .font(.footnote)
+                            .foregroundStyle(Theme.secondaryText)
+                    }
                 }
 
                 if editingName == nil {

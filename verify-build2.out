@@ -1,0 +1,9 @@
+waiting for perf lock-free 21:13:33
+mac build start 21:13:33
+mac rc=0 21:13:55
+ios build start 21:13:55
+ios rc=0 21:14:16
+** BUILD SUCCEEDED **
+** BUILD SUCCEEDED **
+== our-code warnings (should be empty) ==
+done 21:14:16

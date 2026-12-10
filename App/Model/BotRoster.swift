@@ -2519,6 +2519,10 @@ final class BotRoster {
 
     func updateBot(_ name: String, draft: BotDraft, originalRole: String?) async throws {
         let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lookChanged = draft.changesShape || draft.changesStyle || draft.changesColor
+        // A photo is a file beside the profile, not just a flag: the flag alone leaves it in place
+        // and every drawn pick stays invisible. Picking a look in this sheet means "drawn face".
+        let dropsPhoto = lookChanged && bot(named: name)?.meta.imageKind == "photo"
         try await saveMeta(for: name) { meta in
             var meta = meta
             meta["title"] = title.isEmpty ? nil : .string(title)
@@ -2528,9 +2532,18 @@ final class BotRoster {
             if draft.changesColor { meta["color"] = .string(draft.colorValue) }
             if draft.changesShape || draft.changesStyle || draft.changesColor {
                 meta["custom"] = .bool(true)
-                if meta["imageKind"]?.stringValue != "photo" { meta["imageKind"] = .string("shape") }
+                // Picking a drawn look replaces a photo, it doesn't sit behind one: keeping
+                // `imageKind = "photo"` left every shape and style change invisible, with no way
+                // back to a drawn face in this app.
+                meta["imageKind"] = .string("shape")
             }
             return meta
+        }
+        if dropsPhoto {
+            _ = try? await request("profiles.set_asset", [
+                "name": .string(name), "asset": .string("avatar"), "clear": .bool(true),
+            ])
+            await refresh()
         }
         let role = draft.role.trimmingCharacters(in: .whitespacesAndNewlines)
         if role != (originalRole ?? "") {
