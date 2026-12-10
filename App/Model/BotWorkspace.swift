@@ -450,6 +450,10 @@ final class BotWorkspace: Identifiable {
     /// What each profile's chat window last showed (`docs/inbox.md` §9): switching profile in the
     /// rail brings that profile's chat back, where it was left.
     @ObservationIgnored private var profileSessions: ProfileSessionMemory
+    /// The profiles this device keeps out of the rail and the iPhone's strip (`docs/inbox.md` §9).
+    /// A device preference, never the gateway's own hidden flag (`BotMeta.isHidden`), which folds
+    /// a Bot away in the Bots list and changes what unread counts.
+    @ObservationIgnored private var railHiddenProfiles: HiddenProfiles
     /// Each profile's new-chat draft, so a half-written message survives a switch. `draft` is the
     /// one the profile on screen uses.
     @ObservationIgnored private var draftsByProfile: [String: ConversationModel] = [:]
@@ -702,6 +706,7 @@ final class BotWorkspace: Identifiable {
         preferredEffort = defaults.string(forKey: "effort.\(bot.id.uuidString)").flatMap(ReasoningEffort.init(rawValue:))
         preferredNewChatProfile = defaults.string(forKey: "newChatProfile.\(bot.id.uuidString)")
         profileSessions = ProfileSessionMemory.load(gatewayID: bot.id)
+        railHiddenProfiles = HiddenProfiles.load(gatewayID: bot.id)
         draft = ConversationModel(workspace: self)
         draftsByProfile[home] = draft
         projects = ProjectsModel(workspace: self)
@@ -1107,13 +1112,50 @@ final class BotWorkspace: Identifiable {
     }
 
     /// The single selected profile for the rail and chat list. Never empty; falls back to the
-    /// gateway's home profile if unset or no longer available.
+    /// gateway's home profile — or the first profile still showing — when unset, no longer
+    /// available, or hidden on this device.
     var selectedProfile: String {
-        let available = orderedProfiles
+        let available = visibleProfiles
         if let stored = storedSelectedProfile, !stored.isEmpty, available.contains(stored) {
             return stored
         }
-        return homeProfileName
+        return available.contains(homeProfileName) ? homeProfileName : (available.first ?? homeProfileName)
+    }
+
+    /// The profiles the rail shows: `orderedProfiles` without the ones hidden on this device. The
+    /// order, and the numbers of the profiles still shown, come from `orderedProfiles`.
+    var visibleProfiles: [String] {
+        railHiddenProfiles.visible(in: orderedProfiles)
+    }
+
+    /// Whether this device keeps `profile` out of the rail (`docs/inbox.md` §9).
+    func isProfileHidden(_ profile: String) -> Bool {
+        railHiddenProfiles.contains(profile)
+    }
+
+    /// Whether `profile` may be hidden: the rail always keeps one profile, so the last one
+    /// showing can't go.
+    func canHideProfile(_ profile: String) -> Bool {
+        railHiddenProfiles.canHide(profile, in: orderedProfiles)
+    }
+
+    /// Keeps `profile` out of the rail, the iPhone's strip and the New Chat menu. On this device
+    /// only; the gateway isn't told (`BotMeta.isHidden` is a different thing).
+    func hideProfile(_ profile: String) {
+        guard canHideProfile(profile), railHiddenProfiles.hide(profile) else { return }
+        railHiddenProfiles.save(gatewayID: id)
+        // The rail keeps a row selected: move to one still showing, with its chat.
+        if storedSelectedProfile == profile {
+            selectProfile(selectedProfile)
+        } else {
+            reconcileSelectedProfile()
+        }
+    }
+
+    /// Shows `profile` in the rail again.
+    func showProfile(_ profile: String) {
+        guard railHiddenProfiles.show(profile) else { return }
+        railHiddenProfiles.save(gatewayID: id)
     }
 
     /// Switches the selected profile in the rail, updates persistence and `inboxScope.profile`,
@@ -1123,8 +1165,8 @@ final class BotWorkspace: Identifiable {
     /// Project — stay where they are.
     func selectProfile(_ name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let available = orderedProfiles
-        let target = (!trimmed.isEmpty && available.contains(trimmed)) ? trimmed : homeProfileName
+        let available = visibleProfiles
+        let target = (!trimmed.isEmpty && available.contains(trimmed)) ? trimmed : selectedProfile
         // The screen on show belongs to the profile it runs in, which isn't always the rail's
         // selection: a chat opened from search or a notice runs in its own profile.
         let showing = selectionOwner
@@ -1226,9 +1268,9 @@ final class BotWorkspace: Identifiable {
         draftsByProfile[profile] = conversation
     }
 
-    /// Switches to the `index`-th profile (1...9) in `orderedProfiles` without touching `selection`.
+    /// Switches to the `index`-th profile (1...9) the rail shows: a hidden profile takes no slot.
     func selectProfile(atShortcut index: Int) {
-        guard let target = ProfileRailOrder.profile(atShortcut: index, in: orderedProfiles) else { return }
+        guard let target = ProfileRailOrder.profile(atShortcut: index, in: visibleProfiles) else { return }
         selectProfile(target)
     }
 
@@ -1240,13 +1282,18 @@ final class BotWorkspace: Identifiable {
         saveProfileRailOrder(updated)
     }
 
-    /// Moves the profile at `sourceIndex` to `destinationIndex` in `orderedProfiles` and persists
-    /// the custom order.
+    /// Moves the profile at `sourceIndex` to `destinationIndex` among the profiles the rail shows,
+    /// keeping the hidden ones in their places in the saved order.
     func moveProfile(from sourceIndex: Int, to destinationIndex: Int) {
-        let current = orderedProfiles
-        let updated = ProfileRailOrder.moving(current, from: sourceIndex, to: destinationIndex)
-        guard updated != current else { return }
-        saveProfileRailOrder(updated)
+        let visible = visibleProfiles
+        let updated = ProfileRailOrder.moving(visible, from: sourceIndex, to: destinationIndex)
+        guard updated != visible else { return }
+        var next = updated.makeIterator()
+        let merged = orderedProfiles.map { profile -> String in
+            guard !railHiddenProfiles.contains(profile) else { return profile }
+            return next.next() ?? profile
+        }
+        saveProfileRailOrder(merged)
     }
 
     /// Whether this gateway has a user-customized profile rail order persisted.
@@ -1271,6 +1318,10 @@ final class BotWorkspace: Identifiable {
     /// disappeared after a fresh list or gateway change.
     func reconcileSelectedProfile() {
         let resolved = selectedProfile
+        if storedSelectedProfile != resolved {
+            storedSelectedProfile = resolved
+            UserDefaults.standard.set(resolved, forKey: Self.selectedProfileKey(id))
+        }
         if inboxScope.profile != resolved {
             inboxScope.profile = resolved
         }
@@ -1414,8 +1465,9 @@ final class BotWorkspace: Identifiable {
         }
         let bots = own + roster.visibleBots.filter { !isOwn($0) }
         guard bots.count > 1 else { return [] }
+        let shown = bots.filter { !railHiddenProfiles.contains($0.name) }
         let order = ProfileRows.newChatMenuOrder(bots.map(\.name), rows: allSessions, home: home)
-        return order.compactMap { name in bots.first { $0.name == name } }
+        return order.compactMap { name in shown.first { $0.name == name } }
     }
 
     /// Whether `profile` is the gateway's own (nil, its address's profile, or the main one).

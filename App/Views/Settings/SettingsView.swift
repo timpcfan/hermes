@@ -80,6 +80,9 @@ private struct SettingsList: View {
 
                 AppearanceSection()
                 ChatSettingsSection()
+                if let workspace = app.currentWorkspace {
+                    ProfilesSettingsSection(workspace: workspace)
+                }
 
                 // The Xunxin monitor link is the app's own, so it's here even with no gateway
                 // (`docs/monitoring.md` §5).
@@ -376,7 +379,12 @@ private struct SettingsSplitView: View {
         case (.browser, let workspace?):
             if let pages, pages.botID == workspace.bot.id { BrowserSettingsView(model: pages.browser) }
         case (.chat, _):
-            Form { ChatSettingsSection(showsHeader: false) }
+            Form {
+                ChatSettingsSection(showsHeader: false)
+                if let workspace = app.currentWorkspace {
+                    ProfilesSettingsSection(workspace: workspace, showsHeader: false)
+                }
+            }
                 .formStyle(.grouped)
                 .navigationTitle("Chat")
                 .navigationBarTitleDisplayMode(.inline)
@@ -640,6 +648,50 @@ private struct ChatSettingsSection: View {
         } footer: {
             Text("A chat with new messages opens at the first one, or at the latest. With Keep chat at bottom when sending on, the message you send stays at the bottom and the reply fills in below it. With Send with Return on, Shift-Return starts a new line on a hardware keyboard.")
         }
+    }
+}
+
+/// Settings → Chat → Profiles: which profiles the rail and the iPhone's strip show (`docs/inbox.md`
+/// §9). A preference of this device, kept per gateway; the chats themselves stay where they are.
+struct ProfilesSettingsSection: View {
+    let workspace: BotWorkspace
+    var showsHeader = true
+
+    var body: some View {
+        Section {
+            // Spelled out from `orderedProfiles` (hidden ones included): this is where a profile
+            // comes back after Hide from Rail.
+            ForEach(workspace.orderedProfiles, id: \.self) { profile in
+                Toggle(isOn: binding(for: profile)) {
+                    HStack(spacing: 10) {
+                        ChatProfileAvatar(profile: profile, workspace: workspace, size: 26)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(profile)
+                            if workspace.isHomeProfile(named: profile) {
+                                Text("This gateway's own")
+                                    .font(.caption)
+                                    .foregroundStyle(Theme.secondaryText)
+                            }
+                        }
+                    }
+                }
+                // The rail always keeps one profile: the last one showing can't be turned off.
+                .disabled(!workspace.isProfileHidden(profile) && !workspace.canHideProfile(profile))
+            }
+        } header: {
+            if showsHeader { Text("Profiles") }
+        } footer: {
+            Text("A profile turned off here leaves the rail, the iPhone's strip and New Chat on this device only. Its chats stay on \(workspace.bot.name).")
+        }
+    }
+
+    private func binding(for profile: String) -> Binding<Bool> {
+        Binding(
+            get: { !workspace.isProfileHidden(profile) },
+            set: { shows in
+                if shows { workspace.showProfile(profile) } else { workspace.hideProfile(profile) }
+            }
+        )
     }
 }
 

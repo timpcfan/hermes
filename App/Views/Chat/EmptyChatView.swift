@@ -1,7 +1,7 @@
 import HermesKit
 import SwiftUI
 
-/// A new chat: the mark, a greeting and a few things to try.
+/// A new chat: whose chat it is (the profile's own face and name), a greeting and a few things to try.
 struct EmptyChatView: View {
     let workspace: BotWorkspace
     @Bindable var conversation: ConversationModel
@@ -16,6 +16,31 @@ struct EmptyChatView: View {
 
     /// The getting-started checklist (`firstChat`) until it's dismissed or done.
     private var showsChecklist: Bool { !WelcomeProgress.shared.checklistHidden }
+
+    /// The profile this chat will run in: `newChatProfile` is nil for the gateway's own, and New
+    /// Chat can start in any profile (`docs/inbox.md` §9). Reading it — not the rail's selection —
+    /// is what makes the empty chat say where this chat starts.
+    private var profileName: String {
+        ProfileRows.profileName(conversation.newChatProfile, home: workspace.bot.profileName)
+    }
+
+    /// The face the rail shows for the profile — its photo, its drawn face, or the monogram in its
+    /// colour — with the profile's name under it.
+    private var profileMark: some View {
+        VStack(spacing: 10) {
+            ChatProfileAvatar(profile: profileName, workspace: workspace, size: centersComposer ? 76 : 64)
+                .scaleEffect(appeared ? 1 : 0.85)
+                .opacity(appeared ? 1 : 0)
+                .accessibilityHidden(true)
+            Text(profileName)
+                .font(.system(.title3, design: .default, weight: .semibold))
+                .foregroundStyle(Theme.primaryText)
+                .lineLimit(1)
+                .opacity(appeared ? 1 : 0)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(Text("New chat in \(profileName)"))
+    }
 
     private var generalHome: some View {
         // Short spaces (landscape with the keyboard up) drop the greeting, then everything.
@@ -43,7 +68,8 @@ struct EmptyChatView: View {
     /// The first chat (`firstChat`): the greeting with their name and the checklist.
     private var firstChat: some View {
         VStack(alignment: centersComposer ? .center : .leading, spacing: 16) {
-            if !centersComposer { Spacer().frame(height: 108) } else { Spacer(minLength: 24) }
+            if !centersComposer { Spacer().frame(height: 92) } else { Spacer(minLength: 24) }
+            profileMark
             Text(greeting)
                 .font(.system(.title, design: .default, weight: .semibold))
                 .foregroundStyle(Theme.primaryText)
@@ -67,17 +93,15 @@ struct EmptyChatView: View {
     private var full: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 24)
-            VStack(spacing: 18) {
-                HermesMarkView()
-                    .frame(width: centersComposer ? 64 : 56)
-                    .scaleEffect(appeared ? 1 : 0.85)
-                    .opacity(appeared ? 1 : 0)
+            VStack(spacing: 16) {
+                profileMark
                 Text(greeting)
                     .font(.system(.title, design: .default, weight: .semibold))
                     .foregroundStyle(Theme.primaryText)
                     .multilineTextAlignment(.center)
                     .opacity(appeared ? 1 : 0)
                     .offset(y: appeared ? 0 : 6)
+                    .accessibilityAddTraits(.isHeader)
             }
             // Centred on iPad and Mac: the greeting sits right above the composer, which the chat
             // screen lifts to the middle (and glides down on the first send).

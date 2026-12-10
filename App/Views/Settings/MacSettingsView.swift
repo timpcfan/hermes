@@ -465,6 +465,7 @@ private struct GatewayListRow: View {
 
 /// `macSettingsChat`: how chats behave.
 private struct ChatPane: View {
+    @Environment(AppModel.self) private var app
     @AppStorage(PreferenceKey.sendWithReturn) private var sendWithReturn = true
     @AppStorage(PreferenceKey.expandAgentActivity) private var expandAgentActivity = false
     @AppStorage(PreferenceKey.showUsage) private var showUsage = false
@@ -488,6 +489,9 @@ private struct ChatPane: View {
                     Text("Show Profile Names in Rail")
                     Text("Show profile names under avatars in the left rail instead of a compact icon strip.")
                 }
+            }
+            if let workspace = app.currentWorkspace {
+                ProfilesSettingsSection(workspace: workspace)
             }
             Section {
                 Picker(selection: $openChatsAt) {

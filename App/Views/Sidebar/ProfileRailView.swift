@@ -34,7 +34,7 @@ struct ProfileRailView: View {
     }
 
     var body: some View {
-        let profiles = workspace.orderedProfiles
+        let profiles = workspace.visibleProfiles
         let selected = workspace.selectedProfile
         VStack(spacing: 0) {
             ScrollView(.vertical, showsIndicators: false) {
@@ -278,6 +278,12 @@ private struct ProfileRailItem: View {
             workspace.selectProfile(profile)
             workspace.startNewChat()
         }
+        // Keeps this profile out of the rail on this device (`docs/inbox.md` §9). The rail always
+        // keeps one, so the last one showing has nothing to hide to.
+        Button("Hide \(profile) from Rail", systemImage: "eye.slash") {
+            workspace.hideProfile(profile)
+        }
+        .disabled(!workspace.canHideProfile(profile))
         if let roster = workspace.roster, let bot = roster.bot(named: profile) {
             Button("Open Bot Chat", systemImage: "bubble.left") {
                 workspace.selectProfile(profile)

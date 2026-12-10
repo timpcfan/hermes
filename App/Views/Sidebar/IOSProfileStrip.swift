@@ -19,7 +19,7 @@ struct IOSProfileStrip: View {
     @State private var selectionTick = 0
 
     var body: some View {
-        let profiles = workspace.orderedProfiles
+        let profiles = workspace.visibleProfiles
         let selectedProfile = workspace.selectedProfile
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 10) {
@@ -125,6 +125,13 @@ struct IOSProfileStrip: View {
                 }
             }
         }
+        // Keeps this profile out of the strip on this device (`docs/inbox.md` §9); it comes back
+        // from Settings → Chat → Profiles.
+        Divider()
+        Button("Hide from Strip", systemImage: "eye.slash") {
+            workspace.hideProfile(profile)
+        }
+        .disabled(!workspace.canHideProfile(profile))
     }
 }
 
