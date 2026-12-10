@@ -73,13 +73,21 @@ struct InspectorPresentation: ViewModifier {
             .onChange(of: inspectorMode) { oldMode, newMode in
                 handleModeSwitch(from: oldMode, to: newMode)
             }
-            .onChange(of: inspector.presentRequest) { _, request in
-                guard inspectorMode == .window, let request else { return }
-                presentSeparateWindow(stealFocus: request.stealFocus)
-            }
-            .onChange(of: inspector.hideRequestCount) { _, _ in
-                guard inspectorMode == .window else { return }
-                closeSeparateWindow()
+            .onChange(of: InspectorWindowRouting.RequestSignal(
+                chat: conversation.id,
+                presentID: inspector.presentRequest?.id,
+                hideCount: inspector.hideRequestCount
+            )) { old, new in
+                // Switching chats swaps the whole InspectorModel, so the next chat's pending request
+                // differs from the previous one's without anyone asking: opening the window then
+                // would pop it up on every switch to a chat that ever showed its Inspector.
+                guard inspectorMode == .window,
+                      InspectorWindowRouting.isNewRequest(from: old, to: new) else { return }
+                if new.presentID != old.presentID, let request = inspector.presentRequest {
+                    presentSeparateWindow(stealFocus: request.stealFocus)
+                } else if new.hideCount != old.hideCount {
+                    closeSeparateWindow()
+                }
             }
             #endif
             .inspector(isPresented: Binding(

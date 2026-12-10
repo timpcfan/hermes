@@ -318,4 +318,27 @@ struct InspectorTests {
         // Default 860 pt popup exceeds the 760 pt auto file-tree threshold for two-column reading.
         #expect(InspectorCodeLayout.showsFileTree(panelWidth: InspectorWindowRouting.defaultWindowWidth, manualOverride: nil))
     }
+
+    @Test("Switching chats is not a new Inspector request")
+    func inspectorRequestSignalIgnoresChatSwitches() {
+        let chatA = UUID()
+        let chatB = UUID()
+        let staleRequest = UUID()
+
+        // Switching chats swaps the whole InspectorModel: the next chat's pending request differs
+        // from the previous one's without anyone asking, and must not open or close the window.
+        let onA = InspectorWindowRouting.RequestSignal(chat: chatA, presentID: staleRequest, hideCount: 0)
+        let onB = InspectorWindowRouting.RequestSignal(chat: chatB, presentID: staleRequest, hideCount: 0)
+        #expect(!InspectorWindowRouting.isNewRequest(from: onA, to: onB))
+
+        // A chat whose Inspector was hidden before still carries that count; arriving at it is not a hide.
+        let hiddenBefore = InspectorWindowRouting.RequestSignal(chat: chatA, presentID: nil, hideCount: 3)
+        #expect(!InspectorWindowRouting.isNewRequest(from: onB, to: hiddenBefore))
+        #expect(!InspectorWindowRouting.isNewRequest(from: onA, to: onA))
+
+        // A real request inside the same chat still opens the window.
+        let asked = InspectorWindowRouting.RequestSignal(chat: chatA, presentID: UUID(), hideCount: 0)
+        #expect(InspectorWindowRouting.isNewRequest(from: onA, to: asked))
+        #expect(InspectorWindowRouting.isNewRequest(from: hiddenBefore, to: InspectorWindowRouting.RequestSignal(chat: chatA, presentID: nil, hideCount: 4)))
+    }
 }

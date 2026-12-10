@@ -301,6 +301,26 @@ public enum InspectorWindowRouting {
     public static func popupWindowIsVisible(isOpen: Bool, isMinimized: Bool) -> Bool {
         isOpen && !isMinimized
     }
+
+    /// One reading of a chat's Inspector requests: the chat they belong to, plus the requests.
+    public struct RequestSignal: Sendable, Equatable {
+        public var chat: UUID
+        public var presentID: UUID?
+        public var hideCount: Int
+
+        public init(chat: UUID, presentID: UUID?, hideCount: Int) {
+            self.chat = chat
+            self.presentID = presentID
+            self.hideCount = hideCount
+        }
+    }
+
+    /// Whether a change between two readings is a request to act on. Switching chats swaps the whole
+    /// `InspectorModel`, so the next chat's pending request differs from the previous one's without
+    /// anyone asking: that is not a new request, and must not open or close the separate window.
+    public static func isNewRequest(from old: RequestSignal, to new: RequestSignal) -> Bool {
+        old.chat == new.chat && (old.presentID != new.presentID || old.hideCount != new.hideCount)
+    }
 }
 
 /// Pure layout and sizing helpers for the Inspector's code editor and file panel
