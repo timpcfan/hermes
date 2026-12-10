@@ -1421,6 +1421,8 @@ private struct ProcessStepLine: View {
 
     @Environment(\.inspectorModel) private var inspector
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Only VoiceOver reads the step's words (`spoken`); nothing else needs them put together.
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
 
     private var conversation: ConversationModel? { inspector?.conversation }
     private var process: BackgroundProcess? { conversation?.processes.first { $0.id == processID } }
@@ -1436,7 +1438,9 @@ private struct ProcessStepLine: View {
     /// The answer to a message: the reply Hermes carried back when its delivery finished, else the
     /// Bot's own message in this chat after it.
     private var answer: (text: String, failed: Bool)? {
-        guard let message, let rows = conversation?.rows else { return nil }
+        // The list rows, not `rows`: this step's turn is long done, and must not rebuild the chat
+        // for every word of a later reply streaming in.
+        guard let message, let rows = conversation?.listRows else { return nil }
         switch TranscriptBuilder.finished(process: processID, in: rows)?.answer {
         case .replied(let text)?: return (text, false)
         case .failed(let reason)?: return (reason, true)
@@ -1487,7 +1491,9 @@ private struct ProcessStepLine: View {
         .contextMenu { menu }
         .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: state)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(spoken))
+        // The words are put together for VoiceOver alone; whoever else names the step (Voice
+        // Control) gets its title, which the title row has already paid for.
+        .accessibilityLabel(voiceOver ? Text(spoken) : Text(name))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction(named: Text("Show Output")) { inspector?.openTerminal(processID) }
         .accessibilityAction(named: Text("Copy Command")) { Pasteboard.copy(command) }
