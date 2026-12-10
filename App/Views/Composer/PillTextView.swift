@@ -491,6 +491,18 @@ final class PillNSTextView: NSTextView {
         onLayout?()
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshCapsuleColor()
+    }
+
+    /// Re-resolves the query capsule's layer fill for the current appearance (Light, Dark, Increase Contrast).
+    func refreshCapsuleColor() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            capsule.layer?.backgroundColor = NSColor(Theme.controlFill).cgColor
+        }
+    }
+
     // The text view reports a change only once a word is chosen; a cancelled one (Escape, or
     // the input source switched) ends here without one.
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
@@ -1505,7 +1517,7 @@ extension PillTextView: NSViewRepresentable {
         textView.setAccessibilityLabel(String(localized: "Message"))
 
         textView.capsule.wantsLayer = true
-        textView.capsule.layer?.backgroundColor = NSColor(Theme.controlFill).cgColor
+        textView.refreshCapsuleColor()
         textView.capsule.layer?.cornerRadius = 6
         textView.capsule.layer?.cornerCurve = .continuous
         textView.capsule.isHidden = true
