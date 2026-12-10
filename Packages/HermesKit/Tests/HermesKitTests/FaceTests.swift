@@ -76,21 +76,62 @@ struct FaceTests {
         #expect(FaceLook(profile: "writer").color == FaceColor.forName("writer"))
     }
 
+    @Test func eighteenShapesAndSquareFrame() {
+        #expect(FacePainter.height(forWidth: 40) == 40)
+        #expect(FaceShape.allCases.count == 18)
+        let extended: [FaceShape] = [.blob, .pebble, .heart, .gem, .shield, .leaf, .flower, .star, .moon, .chip, .gear]
+        for shape in extended {
+            let ring = FaceGeometry.ring(shape)
+            #expect(ring.count == 52, "\(shape) ring count \(ring.count)")
+            for pt in ring {
+                #expect(pt.x >= 0 && pt.x <= 40 && pt.y >= 0 && pt.y <= 40, "\(shape) point outside 40x40: \(pt)")
+            }
+        }
+        for shape in FaceShape.allCases {
+            let resampled = FaceGeometry.resample(FaceGeometry.ring(shape), count: FaceGeometry.hermesSteps)
+            #expect(resampled.count == 52)
+            let body = FaceBody.of(shape)
+            #expect(body.bounds.minX >= 0 && body.bounds.maxX <= 40, "\(shape) x bounds \(body.bounds)")
+            #expect(body.bounds.minY >= 0 && body.bounds.maxY <= 40, "\(shape) y bounds \(body.bounds)")
+            #expect(body.bounds.width <= 36 && body.bounds.height <= 36, "\(shape) size \(body.bounds.size)")
+            #expect(abs(body.bounds.midX - 20) < 1 && abs(body.bounds.midY - 20) < 1, "\(shape) center (\(body.bounds.midX), \(body.bounds.midY))")
+        }
+    }
+
     @Test func everyShapeFitsWholeWithRoomToMove() {
         for shape in FaceShape.allCases {
             let body = FaceBody.of(shape)
-            // Inside the face box with room for a lean and a breath, and clear of the dots (y 40).
+            // Inside the 40 × 40 face box with room for a lean and a breath.
             #expect(body.bounds.minX >= 3 && body.bounds.maxX <= 37, "\(shape) \(body.bounds)")
             #expect(body.bounds.minY >= 3 && body.bounds.maxY <= 37, "\(shape) \(body.bounds)")
             // About the same weight: no shape looms over another.
             let area = FaceBody.area(body.points)
-            #expect(area > 520 && area < 700, "\(shape) area \(area)")
-            // Leaning 4° and breathing in, still inside the 40 × 44 canvas.
+            #expect(area > 500 && area < 700, "\(shape) area \(area)")
+            // Leaning 4° and breathing in, still inside the 40 × 40 canvas.
             let base = body.bounds.maxY, angle = 4.0 * .pi / 180
             for point in body.points {
                 let dx = point.x - 20, dy = (point.y - base) * 1.03
                 let x = 20 + dx * cos(angle) - dy * sin(angle), y = base + dx * sin(angle) + dy * cos(angle)
-                #expect(x > 0.5 && x < 39.5 && y > 0.5, "\(shape) leaves the canvas at \(x), \(y)")
+                #expect(x > 0.5 && x < 39.5 && y > 0.5 && y < 39.5, "\(shape) leaves the canvas at \(x), \(y)")
+            }
+        }
+    }
+
+    @Test func eyeSafetyZoneContainedWithMargin() {
+        let margin = 1.5
+        let rx = FaceBody.eyeRadius
+        let ry = max(2.3, 2.6 * 0.74)
+        for shape in FaceShape.allCases {
+            let body = FaceBody.of(shape)
+            for side in [-FaceBody.eyeSpread, FaceBody.eyeSpread] {
+                let cx = body.eyes.x + side
+                let cy = body.eyes.y
+                for dx in [-(rx + margin), 0, rx + margin] {
+                    for dy in [-(ry + margin), 0, ry + margin] {
+                        let pt = CGPoint(x: cx + dx, y: cy + dy)
+                        #expect(body.path.contains(pt), "\(shape) misses eye safety point \(pt) around (\(cx), \(cy))")
+                    }
+                }
             }
         }
     }
@@ -143,15 +184,28 @@ struct FaceTests {
         #expect(FaceFrame(mood: .sleeping, pose: .rest).bodyOpacity == 0.45)
     }
 
-    @Test func busyMoodsWaveTheirDotsAndLookTheirPart() {
+    @Test func busyMoodsDropDotsAndThinkingDimsWithNarrowedUpwardGaze() {
         let think = FacePose.of(.thinking, at: 2, seed: 5)
-        #expect(think.gazeY < -1) // up
+        #expect(think.gazeY <= -2.3) // eyes raised high
+        #expect(think.lid <= 0.74 + 1e-9) // narrowed 26% (or blinking lower)
+        #expect(think.tint == 1)
+        #expect(abs(think.lean) <= 2.0 + 1e-9)
         let work = (0..<100).map { FacePose.of(.working, at: Double($0) * 0.05, seed: 5) }
-        #expect(work.allSatisfy { $0.gazeY > 0.5 }) // down, on the work
+        #expect(work.allSatisfy { $0.gazeY > 0.5 && $0.tint == 0 }) // down, on the work
         #expect(work.contains { $0.gazeX < -1 } && work.contains { $0.gazeX > 1 }) // reading along
-        #expect(FacePose.of(.idle, at: 2).dots == (0, 0, 0))
-        #expect(think.dots.0 >= 0.2 && think.dots.0 <= 1)
+        // Dots are retained on FacePose for source compatibility, always (0, 0, 0).
+        for mood in FaceMood.allCases {
+            let pose = FacePose.of(mood, at: 2, seed: 5)
+            #expect(pose.dots == (0, 0, 0), "\(mood) dots should stay zero")
+            #expect(pose.tint == (mood == .thinking ? 1 : 0))
+        }
         #expect(FacePose.of(.sleeping, at: 2).lid == 0)
+        // Thinking dim lowers S by 8% and L by 5% in HSL; eye & catchlight inks stay untouched.
+        let base = FaceColor.hue(210)
+        let dimmed = base.dimmed(by: 1)
+        #expect(abs(dimmed.hsl.saturation - base.hsl.saturation * 0.92) < 1e-6)
+        #expect(abs(dimmed.hsl.lightness - base.hsl.lightness * 0.95) < 1e-6)
+        #expect(base.dimmed(by: 0) == base)
     }
 
     @Test func moodChangesBlendOverFourTenthsWithEaseOut() {
@@ -159,10 +213,13 @@ struct FaceTests {
         let from = transition.pose(at: 10)
         transition.change(to: FaceTarget(mood: .thinking, seed: 3), at: 10)
         #expect(abs(transition.pose(at: 10).lean - from.lean) < 1e-9)
+        #expect(transition.pose(at: 10).tint == 0)
         let half = transition.pose(at: 10.2), think = FacePose.of(.thinking, at: 10.2, seed: 3)
         // 1 − (1 − 0.5)² = 0.75 of the way.
         #expect(abs(half.lean - (from.lean + (think.lean - from.lean) * 0.75)) < 1e-9)
+        #expect(abs(half.tint - 0.75) < 1e-9)
         #expect(transition.pose(at: 10.4) == FacePose.of(.thinking, at: 10.4, seed: 3))
+        #expect(transition.pose(at: 10.4).tint == 1)
         // Looking at something: up to ±3.2.
         #expect(FaceTarget(mood: .idle, look: CGVector(dx: -2, dy: 0.5)).pose(at: 1).gazeX == -3.2)
     }
