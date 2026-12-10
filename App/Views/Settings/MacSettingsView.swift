@@ -70,7 +70,7 @@ struct MacSettingsView: View {
             }
             Tab("Chat", systemImage: "bubble.left", value: "chat") {
                 ChatPane()
-                    .frame(width: width(Self.paneWidth))
+                    .frame(width: width(Self.paneWidth), height: 680)
             }
             Tab("Voice & Audio", systemImage: "waveform", value: "voice") {
                 MacVoicePane()
@@ -550,8 +550,6 @@ private struct ChatPane: View {
             }
         }
         .formStyle(.grouped)
-        .scrollDisabled(true)
-        .fixedSize(horizontal: false, vertical: true)
     }
 }
 #endif

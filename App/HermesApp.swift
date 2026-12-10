@@ -209,7 +209,7 @@ struct HermesCommands: Commands {
     /// to a focused Inspector window, or the most recently active main window).
     private var targetMainWindowID: UUID? {
         #if os(macOS)
-        router?.windowID ?? focusedInspectorMainWindowID ?? model.mostRecentMainWindowID
+        router?.windowID ?? focusedInspectorMainWindowID ?? model.mostRecentMainWindowID ?? model.openInspectorWindows.first
         #else
         router?.windowID
         #endif

@@ -30,6 +30,7 @@ struct InspectorPanelWindow: View {
 
     @State private var isMinimized = false
     @State private var isOpen = true
+    @State private var isPinnedOnTop = false
     @State private var shownInspector: InspectorModel?
 
     private var workspace: BotWorkspace? { app.workspace(in: ref.mainWindowID) }
@@ -75,7 +76,21 @@ struct InspectorPanelWindow: View {
         .background(Theme.canvas)
         .preferredColorScheme(appearance.colorScheme)
         .navigationTitle(windowTitle)
-        .focusedValue(\.inspectorMainWindowID, ref.mainWindowID)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    isPinnedOnTop.toggle()
+                } label: {
+                    Image(systemName: isPinnedOnTop ? "pin.fill" : "pin")
+                }
+                .modifier(PinOnTopProminence(isPinned: isPinnedOnTop))
+                .help(isPinnedOnTop ? "Unpin Window from Top" : "Keep Window on Top")
+                .accessibilityLabel(isPinnedOnTop ? "Unpin Window from Top" : "Keep Window on Top")
+                .accessibilityValue(isPinnedOnTop ? Text("On") : Text("Off"))
+                .accessibilityAddTraits(.isToggle)
+            }
+        }
+        .focusedSceneValue(\.inspectorMainWindowID, ref.mainWindowID)
         .background(WindowMiniaturizeProbe { minimized in
             isMinimized = minimized
             app.setInspectorWindowMinimized(minimized, for: ref.mainWindowID)
@@ -84,7 +99,7 @@ struct InspectorPanelWindow: View {
         .background(InspectorPanelWindowProbe(
             mainWindowID: ref.mainWindowID,
             app: app,
-            isPinnedOnTop: false,
+            isPinnedOnTop: isPinnedOnTop,
             onWillClose: {
                 isOpen = false
                 clearPlacement()
@@ -125,6 +140,22 @@ struct InspectorPanelWindow: View {
         shownInspector?.placement = .hidden
         inspector?.placement = .hidden
         shownInspector = nil
+    }
+}
+
+/// Ink glass while the separate Inspector window is pinned above other windows.
+private struct PinOnTopProminence: ViewModifier {
+    let isPinned: Bool
+
+    func body(content: Content) -> some View {
+        if isPinned {
+            content
+                .buttonStyle(.glassProminent)
+                .tint(Theme.ink)
+                .foregroundStyle(Theme.inkForeground)
+        } else {
+            content
+        }
     }
 }
 

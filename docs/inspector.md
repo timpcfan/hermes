@@ -71,6 +71,27 @@ follows its behaviour where this doc is silent.
   - A tab dragged out of the strip and dropped outside any window, or **Open in New Window** from
     the strip's … menu, gets its own window (`InspectorTabWindow`). Closing that window puts the tab
     back in the chat's Inspector.
+  - **Separate window mode** (`InspectorPanelWindow`, **Settings → Chat → Inspector → Inspector
+    opens in**: `Beside chat` by default, or `Separate window`, hot-switched without restarting):
+    - Opens the full Inspector (`InspectorPanel(style: .window, onlyTab: nil)`) in its own
+      non-modal Mac window (`860 × 700 pt` default, `480 × 360 pt` minimum), bound 1:1 to its main
+      window. Switching chats or profiles in the main window keeps the Inspector window open and
+      switches its content to the newly selected chat's Inspector (showing the Open grid when that
+      chat has no tabs); closing the main window closes its bound Inspector window.
+    - The main window does not mount the docked `.inspector` or narrow overlay, and does not
+      collapse its left sidebar when the Inspector window is open.
+    - Starts at the normal window level; a **Keep Window on Top** (`pin` / `pin.fill`) toolbar
+      button toggles `.floating` vs. `.normal` level at runtime.
+    - The toolbar's Inspector button stays ink-filled while the window is open and opens or brings
+      the window forward on click. ⌥⌘I opens or closes the window, ⌘L opens/fronts it with Open
+      Address…, ⌥⌘P opens/fronts it on Terminal, ⌥⌘1–9 switches tabs and opens/fronts it, ⌘W closes
+      the selected tab when one is open (or closes the window when no tabs remain), and Esc never
+      closes the window.
+    - When Hermes opens content (`preview.open`, `pane.reveal`, `desktop_preview`), the window opens
+      or comes forward while keeping typing focus in the main window's composer. While open and not
+      minimized, `placement` is `.visible` so Hermes bridge requests (`preview.read`, `preview.act`,
+      `terminal.read`) answer normally; closing or minimizing sets `placement` to `.hidden` (4404).
+    - Coexists orthogonally with dragging a single tab out into `InspectorTabWindow`.
 - **iPad:**
   - In landscape with a regular width of at least 700 pt, the panel sits beside the chat with the
     same widths as on the Mac, and the sidebar hides while it's open (the toolbar's sidebar button
