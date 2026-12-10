@@ -64,6 +64,9 @@ final class AppsAndToolsModel {
     /// Weak: the workspace owns this model (`BotWorkspace.appsAndTools`), and a strong
     /// reference back kept a removed gateway's whole graph alive.
     @ObservationIgnored private(set) weak var workspace: BotWorkspace?
+    /// Explicit profile override when opened for a specific agent (e.g. View Agent's locked
+    /// `targetProfile`). Nil falls back to `workspace?.bot.profileName` for existing callers.
+    @ObservationIgnored private let explicitProfile: String?
 
     // MARK: State
 
@@ -141,8 +144,10 @@ final class AppsAndToolsModel {
     var consent: UpdateConsent?
     var pluginNotes: PluginNotes?
 
-    init(workspace: BotWorkspace) {
+    init(workspace: BotWorkspace, profile: String? = nil) {
         self.workspace = workspace
+        let trimmed = profile?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.explicitProfile = (trimmed?.isEmpty == false) ? trimmed : nil
     }
 
     // MARK: Gateway
@@ -153,7 +158,7 @@ final class AppsAndToolsModel {
     var isOnline: Bool { roster?.isConnected ?? false }
     var needsBotMode: Bool { roster == nil }
     var gatewayName: String { workspace?.bot.name ?? "" }
-    private var profileName: String? { workspace?.bot.profileName }
+    private var profileName: String? { explicitProfile ?? workspace?.bot.profileName }
 
     private var client: ConnectionsClient? {
         guard let roster, roster.isConnected else { return nil }
@@ -273,7 +278,7 @@ final class AppsAndToolsModel {
     /// Turned off, signed in without apps in the plan, or not signed in: each has its own fix.
     private func readAppsBlock() async {
         guard let backend = roster?.backendClient else { return }
-        let profile = workspace?.bot.profileName
+        let profile = profileName
         if (try? await backend.appsTurnedOn(profile: profile)) == false {
             appsBlock = .turnedOff
         } else if (try? await backend.signedInToNous(profile: profile)) == true {
@@ -289,7 +294,7 @@ final class AppsAndToolsModel {
         busy.insert("apps")
         defer { busy.remove("apps") }
         do {
-            try await backend.updateConfig(.object(["tools": .object(["connectors": .object(["enabled": .bool(true)])])]), profile: workspace?.bot.profileName)
+            try await backend.updateConfig(.object(["tools": .object(["connectors": .object(["enabled": .bool(true)])])]), profile: profileName)
         } catch {
             message = error.localizedDescription
         }
@@ -340,7 +345,7 @@ final class AppsAndToolsModel {
         }
         // Over REST: `toolsets.list` doesn't say which have their keys.
         if let backend = roster?.backendClient,
-           let missing = try? await backend.toolsetsWithoutKeys(profile: workspace?.bot.profileName) {
+           let missing = try? await backend.toolsetsWithoutKeys(profile: profileName) {
             toolsetsWithoutKeys = missing
         }
     }
@@ -348,7 +353,7 @@ final class AppsAndToolsModel {
     /// A toolset's providers and whether their keys are set, for Add a Key (`docs/setup.md` §4.5).
     func toolsetKeys(_ name: String) async throws -> ToolsetKeys {
         guard let backend = roster?.backendClient else { throw HermesError.invalidResponse(String(localized: "\(gatewayName) isn't connected.")) }
-        return try await backend.toolsetKeys(name, profile: workspace?.bot.profileName)
+        return try await backend.toolsetKeys(name, profile: profileName)
     }
 
     /// Saves a toolset's keys on the gateway and makes `provider` the one it uses; then reads
@@ -361,7 +366,7 @@ final class AppsAndToolsModel {
         }
         let wasMissing = toolsetsWithoutKeys.remove(name) != nil
         do {
-            try await backend.saveToolsetKeys(name, provider: provider, keys: keys, profile: workspace?.bot.profileName)
+            try await backend.saveToolsetKeys(name, provider: provider, keys: keys, profile: profileName)
         } catch {
             if wasMissing { toolsetsWithoutKeys.insert(name) }
             let note = RefusedChange(String(localized: "Couldn't save the key for \(name)"),
@@ -369,7 +374,7 @@ final class AppsAndToolsModel {
             refusal = note
             AccessibilityNotification.Announcement("\(note.title). \(note.message)").post()
         }
-        if let missing = try? await backend.toolsetsWithoutKeys(profile: workspace?.bot.profileName) {
+        if let missing = try? await backend.toolsetsWithoutKeys(profile: profileName) {
             toolsetsWithoutKeys = missing
         }
     }

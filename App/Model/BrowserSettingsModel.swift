@@ -9,6 +9,9 @@ import Observation
 @Observable
 final class BrowserSettingsModel {
     let workspace: BotWorkspace
+    /// Explicit profile override when opened for a specific agent (e.g. View Agent's locked
+    /// `targetProfile`). Nil falls back to `workspace.bot.profileName` for existing callers.
+    @ObservationIgnored private let explicitProfile: String?
 
     private(set) var settings: BrowserSettings?
     private(set) var connection: BrowserConnection?
@@ -24,15 +27,26 @@ final class BrowserSettingsModel {
     /// Set after a change: open chats keep the browser they started with.
     private(set) var changedThisVisit = false
 
-    init(workspace: BotWorkspace) {
+    init(workspace: BotWorkspace, profile: String? = nil) {
         self.workspace = workspace
+        let trimmed = profile?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.explicitProfile = (trimmed?.isEmpty == false) ? trimmed : nil
     }
 
     private var roster: BotRoster? { workspace.roster }
     var isOnline: Bool { roster?.isConnected ?? false }
     var needsBotMode: Bool { roster == nil }
     var gatewayName: String { workspace.bot.name }
-    private var profile: String? { workspace.bot.profileName }
+    private var profile: String? { explicitProfile ?? workspace.bot.profileName }
+
+    /// True when this model manages the connection's own default profile rather than another agent.
+    private var targetsConnectionDefaultProfile: Bool {
+        guard let explicitProfile else { return true }
+        if let connectionProfile = workspace.bot.profileName {
+            return explicitProfile == connectionProfile
+        }
+        return workspace.isHomeProfile(named: explicitProfile)
+    }
 
     var place: BrowserPlace? { settings.map { BrowserPlace.current($0, connection) } }
 
@@ -54,7 +68,7 @@ final class BrowserSettingsModel {
         do {
             let settings = BrowserSettings(config: try await config)
             self.settings = settings
-            workspace.inAppBrowser.read(settings)
+            workspace.inAppBrowser.read(settings, profile: profile)
             loadError = nil
             hasLoaded = true
         } catch {
@@ -100,7 +114,11 @@ final class BrowserSettingsModel {
                 if let profile, !profile.isEmpty, let roster {
                     try await roster.backendClient.updateConfig(BrowserSettings.controllersAllowedPatch, profile: nil)
                 }
-                workspace.inAppBrowser.turnedOn()
+                if targetsConnectionDefaultProfile {
+                    workspace.inAppBrowser.turnedOn()
+                } else {
+                    workspace.inAppBrowser.refusal = nil
+                }
             case .window:
                 connectNotes = []
                 let result = try await manage(["action": .string("connect")], timeout: .seconds(60))
@@ -111,11 +129,11 @@ final class BrowserSettingsModel {
                     return
                 }
                 try await write(BrowserSettings.windowPatch)
-                workspace.inAppBrowser.turnedOff()
+                if targetsConnectionDefaultProfile { workspace.inAppBrowser.turnedOff() }
             case .cleanBrowser, .withYourLogins:
                 try await leaveWindow()
                 try await write(place == .cleanBrowser ? BrowserSettings.cleanBrowserPatch : BrowserSettings.withYourLoginsPatch)
-                workspace.inAppBrowser.turnedOff()
+                if targetsConnectionDefaultProfile { workspace.inAppBrowser.turnedOff() }
             case .cloud:
                 return
             }
@@ -134,7 +152,7 @@ final class BrowserSettingsModel {
         do {
             try await leaveWindow()
             try await write(BrowserSettings.cloudPatch)
-            workspace.inAppBrowser.turnedOff()
+            if targetsConnectionDefaultProfile { workspace.inAppBrowser.turnedOff() }
             changedThisVisit = true
         } catch {
             message = BrowserCopy.failure(error, gateway: gatewayName)

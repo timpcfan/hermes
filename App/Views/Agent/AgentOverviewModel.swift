@@ -75,11 +75,9 @@ final class AgentOverviewModel {
             self.routines = nil
         }
 
-        // TODO(profile-binding): pass `profile: targetProfile` once AppsAndToolsModel,
-        // PasswordsModel, and BrowserSettingsModel accept an explicit profile parameter.
-        self.appsAndTools = AppsAndToolsModel(workspace: workspace)
-        self.passwords = PasswordsModel(workspace: workspace)
-        self.browser = BrowserSettingsModel(workspace: workspace)
+        self.appsAndTools = AppsAndToolsModel(workspace: workspace, profile: targetProfile)
+        self.passwords = PasswordsModel(workspace: workspace, profile: targetProfile)
+        self.browser = BrowserSettingsModel(workspace: workspace, profile: targetProfile)
         self.tasks = TasksModel()
     }
 

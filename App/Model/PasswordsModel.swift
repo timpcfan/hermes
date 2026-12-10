@@ -11,6 +11,9 @@ import Observation
 @Observable
 final class PasswordsModel {
     let workspace: BotWorkspace
+    /// Explicit profile override when opened for a specific agent (e.g. View Agent's locked
+    /// `targetProfile`). Nil falls back to `workspace.bot.profileName` for existing callers.
+    @ObservationIgnored private let explicitProfile: String?
 
     private(set) var sources: [VaultSource] = []
     private(set) var items: [VaultItem] = []
@@ -25,8 +28,10 @@ final class PasswordsModel {
     var message: String?
     var search = ""
 
-    init(workspace: BotWorkspace) {
+    init(workspace: BotWorkspace, profile: String? = nil) {
         self.workspace = workspace
+        let trimmed = profile?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.explicitProfile = (trimmed?.isEmpty == false) ? trimmed : nil
     }
 
     private var roster: BotRoster? { workspace.roster }
@@ -35,7 +40,7 @@ final class PasswordsModel {
     var isOnline: Bool { roster?.isConnected ?? false }
     var needsBotMode: Bool { roster == nil }
     var gatewayName: String { workspace.bot.name }
-    private var profile: String? { workspace.bot.profileName }
+    private var profile: String? { explicitProfile ?? workspace.bot.profileName }
 
     private var client: VaultClient? {
         guard let roster, roster.isConnected else { return nil }
