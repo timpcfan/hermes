@@ -11,7 +11,8 @@ import SwiftUI
 @MainActor
 @Observable
 final class MemoryModel {
-    /// Whose memory: Hermes on the gateway, or a Bot (its own profile).
+    /// Whose memory: the connection's default profile (`.hermes`, a peer profile alongside other
+    /// profiles — not a cross-profile global layer), or another named profile (`.bot(name)`).
     enum Scope: Hashable {
         case hermes
         case bot(String)
@@ -60,6 +61,29 @@ final class MemoryModel {
         self.newInChat = newInChat
     }
 
+    /// Creates a model pinned to an explicit profile (for example View Agent's locked
+    /// `targetProfile`). A nil, blank, or home/default profile resolves to `.hermes` (the default
+    /// profile, a peer profile alongside other profiles rather than a cross-profile global layer);
+    /// any other profile resolves to `.bot(name)`.
+    convenience init(workspace: BotWorkspace, profile: String?, newInChat: [String] = []) {
+        self.init(
+            workspace: workspace,
+            scope: Self.scope(for: profile, in: workspace),
+            newInChat: newInChat
+        )
+    }
+
+    /// Maps an explicit profile name to `Scope`: the connection's default/home profile (or
+    /// nil/blank) maps to `.hermes`, and any other profile maps to `.bot(name)`.
+    static func scope(for profile: String?, in workspace: BotWorkspace) -> Scope {
+        guard let trimmed = profile?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty,
+              !workspace.isHomeProfile(named: trimmed) else {
+            return .hermes
+        }
+        return .bot(trimmed)
+    }
+
     // MARK: Gateway
 
     private var roster: BotRoster? { workspace.roster }
@@ -69,12 +93,20 @@ final class MemoryModel {
     var needsBotMode: Bool { roster == nil }
     var gatewayName: String { workspace.bot.name }
 
-    /// The profile every call names: the Bot's, or the gateway's own.
+    /// The profile every call names: the default profile (`.hermes`, resolving to
+    /// `workspace.bot.profileName` — a peer profile, not a cross-profile global layer), or the
+    /// named profile (`.bot(name)`).
     var profile: String? {
         switch scope {
         case .hermes: workspace.bot.profileName
         case .bot(let name): name
         }
+    }
+
+    /// Concrete profile name for display or caching (`profile`, or `workspace.homeProfileName`
+    /// when `.hermes` targets a connection whose `profileName` is unset).
+    var resolvedProfile: String {
+        profile ?? workspace.homeProfileName
     }
 
     var bot: BotProfile? {
