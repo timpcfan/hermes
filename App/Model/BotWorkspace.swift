@@ -1,6 +1,9 @@
 import Foundation
 import HermesKit
 import Observation
+#if os(iOS)
+import UIKit
+#endif
 
 /// Everything the app knows about one Hermes gateway.
 @MainActor
@@ -731,6 +734,14 @@ final class BotWorkspace: Identifiable {
     private(set) var preferredNewChatProfile: String?
 
     @ObservationIgnored private var conversations: [String: ConversationModel] = [:]
+    /// When each chat was last asked for here, so the one asked for longest ago is the first to go.
+    @ObservationIgnored private var conversationAskedAt: [String: Date] = [:]
+    /// The chats let go this launch, by key: what they kept on the device is still there, and
+    /// goes with the gateway's when it's removed (`forgetLocalData`).
+    @ObservationIgnored private var releasedConversationKeys: Set<String> = []
+    /// The iOS memory warning's observer, and the Mac's memory pressure source.
+    @ObservationIgnored private var memoryWarningObserver: (any NSObjectProtocol)?
+    @ObservationIgnored private var memoryPressureSource: (any DispatchSourceMemoryPressure)?
     /// Chats with the person's own turn running (`ownTurnChanged`, `ownTurnCutOff`).
     @ObservationIgnored private var ownTurns = BusySignal.OwnTurns<ConversationModel>()
     @ObservationIgnored private var titleRefreshTasks: [String: Task<Void, Never>] = [:]
@@ -793,6 +804,7 @@ final class BotWorkspace: Identifiable {
         restoreCachedModels()
         restoreWaitingChats()
         restoreReturns()
+        observeMemoryPressure()
     }
 
     /// The model list this device saw last: the model picker opens on it instead of "Loading
@@ -849,6 +861,8 @@ final class BotWorkspace: Identifiable {
         if bot.primaryURL != previous.primaryURL || profileChanged || (bot.backend == nil && legacyEndpointChanged) {
             conversations.values.forEach { $0.cancelAll() }
             conversations = [:]
+            conversationAskedAt = [:]
+            releasedConversationKeys = []
             closeSelection()
             // Another gateway's chats: what each profile showed there means nothing here.
             profileSessions = ProfileSessionMemory()
@@ -1023,13 +1037,16 @@ final class BotWorkspace: Identifiable {
     }
 
     func conversation(forKey key: String) -> ConversationModel {
-        if let existing = conversations[key] { return existing }
+        if let existing = conversations[key] {
+            conversationAskedAt[key] = .now
+            return existing
+        }
         // A waiting chat that's gone (sent, or deleted) has no chat to load under its key.
         if WaitingChat.isKey(key) { return draft }
         let session = allSessions.first { $0.stableID == key } ?? settled.session(forKey: key)
             ?? snoozed.session(forKey: key) ?? HermesSession.placeholder(forKey: key)
         let conversation = ConversationModel(workspace: self, session: session)
-        conversations[key] = conversation
+        hold(conversation, forKey: key)
         return conversation
     }
 
@@ -1084,6 +1101,109 @@ final class BotWorkspace: Identifiable {
         if let open = conversations.values.first(where: { $0.sessionID == chat }) { return open }
         guard let session = allSessions.first(where: { $0.id == chat || $0.stableID == chat }) else { return nil }
         return conversation(forKey: session.stableID)
+    }
+
+    // MARK: Letting chats go
+
+    /// How many chats stay held at once. Each keeps its transcript, its images and its folded
+    /// rows in memory for as long as it's held, so one more than this lets the longest unopened
+    /// go.
+    private static let conversationsKept = 10
+
+    /// Holds a chat under its key. The one held last is the last let go.
+    private func hold(_ conversation: ConversationModel, forKey key: String) {
+        conversations[key] = conversation
+        conversationAskedAt[key] = .now
+        releasedConversationKeys.remove(key)
+        // The check that follows reads every other chat's rows and state. Whoever asked for this
+        // chat may be drawing right now, and would then redraw for each of their changes, so the
+        // check waits for the next turn of the main actor.
+        Task { @MainActor [weak self] in self?.releaseIdleConversations() }
+    }
+
+    /// Whether a chat that isn't the one on screen can be let go: nothing of the person's is in
+    /// it and nothing is running in it. A chat with anything under way keeps its rows, because
+    /// it's about to show them again.
+    private func canRelease(_ conversation: ConversationModel) -> Bool {
+        // A tab of it in its own window (Mac) is showing it.
+        var windowed = false
+        #if os(macOS)
+        windowed = conversation.inspectorIfLoaded?.detachedTabs.isEmpty == false
+        #endif
+        return !windowed
+            && !conversation.isBotChat
+            // Nothing running in it and nothing waiting on the person: no turn, no approval, no
+            // request, no queue, no helper, no process.
+            && conversation.isQuiet
+            && !conversation.isStopping
+            && conversation.deliveryNote == nil && !conversation.waitsForChat && conversation.waitingChat == nil
+            && conversation.loadState != .loading
+            // Nothing of the person's is in the composer.
+            && !conversation.hasDraftText && conversation.draftReferences.isEmpty && conversation.draftCommand == nil
+            && conversation.attachments.isEmpty && conversation.files.isEmpty && conversation.skills.isEmpty
+            && conversation.replyingTo.isEmpty && conversation.editing == nil
+            && !conversation.isDictating && !conversation.isRecordingVoice
+    }
+
+    /// Whether a chat's rows hold what only this launch has: command cards, notes and receipts are
+    /// made here and put back whenever its transcript is rebuilt, never fetched with it. Letting
+    /// such a chat go would show it with less when it's opened again, so the count alone leaves
+    /// it; under memory pressure it goes too.
+    private func holdsLocalRows(_ conversation: ConversationModel) -> Bool {
+        conversation.items.contains { item in
+            switch item {
+            case .command, .notice: true
+            default: false
+            }
+        }
+    }
+
+    /// Lets the chats that are idle and out of sight go, the one asked for longest ago first,
+    /// while more than `conversationsKept` are held; `all` (the device is short of memory) lets
+    /// every one of them go. The chat on screen, the Bots' own chats, and anything with
+    /// something of the person's in it (a draft, a message on its way, a turn running or waiting
+    /// for an answer) stay, and so do the chats with rows only this launch has, unless memory is
+    /// short. A chat that goes is read again from the copy this device kept when it's next opened
+    /// (`loadIfNeeded`).
+    private func releaseIdleConversations(all: Bool = false) {
+        var selected: String?
+        if case .session(let key) = selection { selected = key }
+        let idle = conversations.keys
+            .filter { key in
+                guard key != selected, let conversation = conversations[key], canRelease(conversation) else { return false }
+                return all || !holdsLocalRows(conversation)
+            }
+            .sorted { conversationAskedAt[$0, default: .distantPast] < conversationAskedAt[$1, default: .distantPast] }
+        let going = all ? idle.count : max(0, conversations.count - Self.conversationsKept)
+        for key in idle.prefix(going) {
+            conversations[key]?.cancelAll()
+            conversations[key] = nil
+            conversationAskedAt[key] = nil
+            releasedConversationKeys.insert(key)
+        }
+    }
+
+    /// The device is short of memory: the chats that are idle and out of sight go, with their
+    /// transcripts, their images and their folded rows (`releaseIdleConversations`). Those rows
+    /// are private to each chat, so trimming a chat while keeping the chat itself would mean
+    /// teaching it to let its rows go; letting the chat go does the same job for now. What only
+    /// this launch had goes with it: the alternative is the app being killed, which loses the
+    /// chat on screen as well.
+    private func observeMemoryPressure() {
+        #if os(iOS)
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.releaseIdleConversations(all: true) }
+        }
+        #else
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        source.setEventHandler { [weak self] in
+            MainActor.assumeIsolated { self?.releaseIdleConversations(all: true) }
+        }
+        source.resume()
+        memoryPressureSource = source
+        #endif
     }
 
     func session(forKey key: String) -> HermesSession? {
@@ -1683,7 +1803,8 @@ final class BotWorkspace: Identifiable {
             reselect(.session(session.stableID))
         }
         conversations = conversations.filter { !WaitingChat.isKey($0.key) || $0.value !== conversation }
-        conversations[session.stableID] = conversation
+        conversationAskedAt = conversationAskedAt.filter { conversations[$0.key] != nil }
+        hold(conversation, forKey: session.stableID)
         // Filed under its session now: the background list no longer needs to hold it.
         backgroundChats.removeAll { $0 === conversation }
         if !allSessions.contains(where: { $0.stableID == session.stableID }) {
@@ -1718,7 +1839,7 @@ final class BotWorkspace: Identifiable {
             waitingChats.append(chat)
         }
         WaitingChatStore.save(waitingChats, gateway: id)
-        if conversations[chat.rowKey] !== conversation { conversations[chat.rowKey] = conversation }
+        if conversations[chat.rowKey] !== conversation { hold(conversation, forKey: chat.rowKey) }
         backgroundChats.removeAll { $0 === conversation }
         if conversation === draft {
             let sent = ProfileRows.profileName(draft.newChatProfile, home: bot.profileName)
@@ -1769,7 +1890,7 @@ final class BotWorkspace: Identifiable {
                     FollowUpQueueStore.save([], key: chat.outboxKey)
                 }
                 let conversation = ConversationModel(workspace: self, waiting: resent, queue: queue)
-                conversations[resent.rowKey] = conversation
+                hold(conversation, forKey: resent.rowKey)
                 restored.append(resent)
                 sends.append((conversation, message))
             case .lookFor:
@@ -1779,7 +1900,7 @@ final class BotWorkspace: Identifiable {
                 row.profile = chat.profile ?? row.profile
                 let conversation = conversations[chat.rowKey] ?? ConversationModel(workspace: self, session: row)
                 conversation.restoreWaiting(chat)
-                conversations[chat.rowKey] = conversation
+                hold(conversation, forKey: chat.rowKey)
                 restored.append(chat)
                 conversation.loadIfNeeded()
             }
@@ -1798,6 +1919,7 @@ final class BotWorkspace: Identifiable {
     private func discardWaiting(_ chat: WaitingChat) async {
         conversations[chat.rowKey]?.discardWaiting()
         conversations[chat.rowKey] = nil
+        conversationAskedAt[chat.rowKey] = nil
         forgetWaiting(chat)
         if selection == .session(chat.rowKey) { closeSelection() }
         if let sessionID = chat.sessionID {
@@ -3047,6 +3169,7 @@ final class BotWorkspace: Identifiable {
         if let shown = conversations[session.stableID]?.widgetFacts.shown { widgets.forgetViews(shown) }
         conversations[session.stableID]?.cancelAll()
         conversations[session.stableID] = nil
+        conversationAskedAt[session.stableID] = nil
         TranscriptCache.remove("\(bot.id.uuidString)-\(session.stableID)")
         KeptTurns().set(KeptTurn(), for: "\(bot.id.uuidString)-\(session.stableID)")
         // What waited to go in it goes with it.
@@ -3376,6 +3499,15 @@ final class BotWorkspace: Identifiable {
         widgets.forgetDevice()
         WidgetCache.removeAll(gateway: id)
         for conversation in conversations.values { conversation.forgetLocalData() }
+        // The chats let go this launch kept theirs on the device all the same (`ConversationModel`).
+        for key in releasedConversationKeys {
+            UserDefaults.standard.removeObject(forKey: "parts.\(key)")
+            UserDefaults.standard.removeObject(forKey: "goal.\(key)")
+            FollowUpQueueStore.save([], key: key)
+            FollowUpQueueStore.saveOutbox([], key: key)
+            KeptTurns().set(KeptTurn(), for: "\(id.uuidString)-\(key)")
+        }
+        releasedConversationKeys = []
         waitingChats = []
         WaitingChatStore.save([], gateway: id)
         UserDefaults.standard.removeObject(forKey: Self.selectedProfileKey(id))
@@ -3400,6 +3532,10 @@ final class BotWorkspace: Identifiable {
         for conversation in conversations.values {
             conversation.cancelAll()
         }
+        if let memoryWarningObserver { NotificationCenter.default.removeObserver(memoryWarningObserver) }
+        memoryWarningObserver = nil
+        memoryPressureSource?.cancel()
+        memoryPressureSource = nil
         // Chats not filed under a session yet: the draft, project drafts, background sends.
         draft.cancelAll()
         backgroundChats.forEach { $0.cancelAll() }
