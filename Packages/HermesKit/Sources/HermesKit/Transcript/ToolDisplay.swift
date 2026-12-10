@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// What a tool call shows besides its title: a diff, a command's output, search results.
@@ -198,24 +199,53 @@ enum ToolDisplayCache {
         init(_ value: Any?) { self.value = value }
     }
 
-    nonisolated(unsafe) private static let cache: NSCache<NSString, Box> = {
-        let cache = NSCache<NSString, Box>()
+    /// What a cached value is found by: a fixed-size digest of the text it was made from, and how
+    /// many bytes that text was. A key made of the text itself kept a second copy of every file
+    /// written, old content and new, in the cache, and hashed it all on every lookup.
+    private final class DigestKey: NSObject {
+        private let digest: Data
+        private let bytes: Int
+
+        init(_ text: String) {
+            let data = Data(text.utf8)
+            var hasher = SHA256()
+            var count = UInt64(data.count).littleEndian
+            withUnsafeBytes(of: &count) { hasher.update(bufferPointer: $0) }
+            hasher.update(data: data)
+            digest = Data(hasher.finalize())
+            bytes = data.count
+        }
+
+        override var hash: Int { digest.hashValue ^ bytes }
+        override func isEqual(_ object: Any?) -> Bool {
+            guard let other = object as? DigestKey else { return false }
+            return bytes == other.bytes && digest == other.digest
+        }
+    }
+
+    /// 32 MB, at most 300. A value is as large as the result it was made from, so a count alone
+    /// let a few whole-file writes take the memory of hundreds of small ones: each is charged the
+    /// bytes of what it holds.
+    nonisolated(unsafe) private static let cache: NSCache<DigestKey, Box> = {
+        let cache = NSCache<DigestKey, Box>()
         cache.countLimit = 300
+        cache.totalCostLimit = 32 * 1024 * 1024
         return cache
     }()
 
     static func value(for key: String, make: () -> String) -> String {
-        if let hit = cache.object(forKey: key as NSString)?.value as? String { return hit }
+        let key = DigestKey(key)
+        if let hit = cache.object(forKey: key)?.value as? String { return hit }
         let value = make()
-        cache.setObject(Box(value), forKey: key as NSString)
+        cache.setObject(Box(value), forKey: key, cost: value.utf8.count)
         return value
     }
 
     static func json(_ text: String) -> JSONValue? {
-        let key = "json\u{0}\(text)" as NSString
+        let key = DigestKey(text)
         if let hit = cache.object(forKey: key) { return hit.value as? JSONValue }
         let value = JSONValue.parse(text)
-        cache.setObject(Box(value), forKey: key)
+        cache.setObject(Box(value), forKey: key, cost: text.utf8.count)
         return value
     }
 }
