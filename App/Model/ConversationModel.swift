@@ -1274,7 +1274,7 @@ final class ConversationModel: Identifiable {
     var rows: [TranscriptItem] {
         var rows = items
         if let pendingUser = shownPendingUser { rows.append(.user(pendingUser)) }
-        rows += shownTurnReceipts
+        rows += shownTurnReceipts(hasLive: liveRow != nil)
         // A live notice of finished work joins the line just before it, as the stored chat folds it.
         rows = TranscriptBuilder.appending(redirectedParts, to: rows)
         if let liveTurn {
@@ -1292,7 +1292,7 @@ final class ConversationModel: Identifiable {
     var listRows: [TranscriptItem] {
         var rows = items
         if let pendingUser = shownPendingUser { rows.append(.user(pendingUser)) }
-        rows += shownTurnReceipts
+        rows += shownTurnReceipts(hasLive: liveOutline != nil)
         // A live notice of finished work joins the line just before it, as the stored chat folds it.
         rows = TranscriptBuilder.appending(redirectedParts, to: rows)
         if let liveOutline {
@@ -1303,9 +1303,11 @@ final class ConversationModel: Identifiable {
     }
 
     /// The running turn's receipts as rows: an answered question shows in the reply instead
-    /// (`liveTurn`), while there is one to show it in.
-    private var shownTurnReceipts: [TranscriptItem] {
-        guard liveRow != nil else { return turnReceipts }
+    /// (`liveTurn`), while there is one to show it in. `listRows` passes `liveOutline != nil`
+    /// rather than reading `liveRow` (which touches `live`): `liveOutline` is synced from `live`
+    /// in `syncDerivedState()`, so nilness matches without subscribing the whole transcript to `live`.
+    private func shownTurnReceipts(hasLive: Bool) -> [TranscriptItem] {
+        guard hasLive else { return turnReceipts }
         return turnReceipts.filter { if case .notice(let notice) = $0 { notice.question == nil } else { true } }
     }
 
