@@ -143,6 +143,11 @@ public actor BackendClient {
     /// found and is no reason to read the page again. False at launch, so the first 401 still
     /// re-reads after a restart that rotated the token.
     private var rereadAwaitsSuccess = false
+    /// Cached result of `detectSurface()` for this connection (only conclusive `.webapp`/`.headless`
+    /// results are cached; `.unknown` retries on the next call).
+    private var cachedSurface: BackendSurface?
+    /// Single-flight surface probe so concurrent callers share one `GET /`.
+    private var surfaceProbe: Task<BackendSurface, Never>?
 
     /// How a signed-in request was turned away, for `send` to decide whether a rotated cookie or
     /// a re-read of the session token gets it one more try. Never leaves this type.
@@ -1480,6 +1485,94 @@ public actor BackendClient {
         credential = new
         isRefused = false
         onCredentialChange?(new)
+    }
+
+    // MARK: - Official Web App (Server Web)
+
+    /// Probes whether this backend serves the official Hermes Web App (`GET /`, unauthenticated,
+    /// `Accept: text/html`) and caches conclusive results for the lifetime of the connection.
+    public func detectSurface() async -> BackendSurface {
+        await detectSurface(forceRefresh: false)
+    }
+
+    /// Probes the backend's web surface, optionally bypassing the cached result (e.g. Check Again).
+    public func detectSurface(forceRefresh: Bool) async -> BackendSurface {
+        if !forceRefresh, let cachedSurface { return cachedSurface }
+        if !forceRefresh, let surfaceProbe { return await surfaceProbe.value }
+
+        let probe = Task { await self.performSurfaceProbe() }
+        surfaceProbe = probe
+        let result = await probe.value
+        surfaceProbe = nil
+        if result != .unknown {
+            cachedSurface = result
+        }
+        return result
+    }
+
+    private func performSurfaceProbe() async -> BackendSurface {
+        var request = URLRequest(url: BackendSurface.probeURL(for: baseURL))
+        request.httpMethod = "GET"
+        request.setValue("text/html", forHTTPHeaderField: "Accept")
+        GatewayAccessRegistry.shared.prepare(&request)
+
+        do {
+            let (data, response) = try await session.data(for: request, delegate: SurfaceProbeDelegate.shared)
+            guard let http = response as? HTTPURLResponse else { return .unknown }
+            return BackendSurface.classify(
+                statusCode: http.statusCode,
+                headers: http.allHeaderFields,
+                body: data,
+                finalURL: http.url,
+                baseURL: baseURL
+            )
+        } catch {
+            return .unknown
+        }
+    }
+
+    /// Reconstructs `HTTPCookie` values for `WKHTTPCookieStore` injection from this connection's
+    /// stored session cookies and any `GatewayAccess.browserSignIn` access cookies for `baseURL`.
+    public func webappCookies(for baseURL: URL) -> [HTTPCookie] {
+        webappCookies(for: baseURL, accessRegistry: .shared)
+    }
+
+    func webappCookies(for baseURL: URL, accessRegistry: GatewayAccessRegistry) -> [HTTPCookie] {
+        let sessionCookies: [String: String] = if case .cookies(let jar)? = credential { jar } else { [:] }
+        let accessCredentials = accessRegistry.credentials(for: baseURL)
+        let accessCookies = accessCredentials?.method == .browserSignIn ? (accessCredentials?.cookies ?? [:]) : [:]
+        return BackendSurface.webappCookies(from: sessionCookies, for: baseURL, accessCookies: accessCookies)
+    }
+
+    /// Builds a HashRouter deep-link URL for the official Web App (`{base}/#<path>[?<query>]`).
+    public nonisolated func webappURL(base: URL, path: String, query: [String: String] = [:]) -> URL {
+        BackendSurface.webappURL(base: base, path: path, query: query)
+    }
+
+    /// Builds a HashRouter deep-link URL for the official Web App (`{base}/#<path>[?<query>]`).
+    public nonisolated static func webappURL(base: URL, path: String, query: [String: String] = [:]) -> URL {
+        BackendSurface.webappURL(base: base, path: path, query: query)
+    }
+
+    /// Exchanges the current loopback session token for a 30-second one-time launch ticket
+    /// (`POST /api/webapp/window-ticket`, `hermes_cli/web_routers/webapp.py:157-164`).
+    public func requestWebappWindowTicket() async throws -> String {
+        let (data, _) = try await send(path: "api/webapp/window-ticket", method: "POST", body: .object([:]))
+        guard let ticket = JSONValue.parse(data)?["ticket"]?.stringValue, !ticket.isEmpty else {
+            throw Failure.signInRequired
+        }
+        return ticket
+    }
+
+    /// Syncs rotated or cleared Hermes session cookies observed from an in-app `WKWebView`
+    /// back into this client and Keychain callback (no-op unless currently cookie-authenticated).
+    public func absorbWebViewCookies(_ cookies: [HTTPCookie]) {
+        guard case .cookies(let saved)? = credential else { return }
+        let kept = cookies.filter { BackendSessionCookie.isKept($0.name) }
+        guard let updated = BackendSessionCookie.updated(saved, with: kept, signingIn: false) else { return }
+        let next: BackendCredential = .cookies(updated)
+        if next != credential { cookieUpdates += 1 }
+        updateCredential(next)
     }
 }
 
