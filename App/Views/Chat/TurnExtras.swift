@@ -300,6 +300,13 @@ struct OutputBlock: View {
         }
         .background(Theme.surface, in: RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
         .sensoryFeedback(.success, trigger: copied) { _, new in new }
+        // The tick goes back to Copy after a moment, as the reply's and a code block's do; the
+        // task belongs to the view, so it ends when the card goes.
+        .task(id: copied) {
+            guard copied else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            copied = false
+        }
     }
 
     private func summary(_ count: Int) -> String {
