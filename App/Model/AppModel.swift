@@ -1069,8 +1069,6 @@ final class AppModel {
             try? updateBot(bot, apiKey: nil)
         }
         guard bots.isEmpty else { return }
-        let gatewayURL = value("HERMES_BOOTSTRAP_URL").flatMap(BotConfiguration.normalizedURL(from:))
-        let key = value("HERMES_BOOTSTRAP_KEY")
         let token = value("HERMES_BOOTSTRAP_BACKEND_TOKEN")
         let backendURL = value("HERMES_BOOTSTRAP_BACKEND").flatMap { $0 == "none" ? nil : BackendLink.normalizedURL(from: $0) }
         let backend: BackendLink? = backendURL.map { url in
@@ -1103,14 +1101,7 @@ final class AppModel {
             access?.clientCertificate = certificate.0
         }
         let name = value("HERMES_BOOTSTRAP_NAME") ?? "Hermes"
-        if let gatewayURL, let key {
-            _ = try? addBot(
-                name: name, baseURL: gatewayURL, apiKey: key, accent: .gold,
-                backend: backend, backendCredential: backendCredential,
-                access: access, accessSecret: value("HERMES_BOOTSTRAP_ACCESS_SECRET"), certificate: certificate?.1,
-                startsSetup: false
-            )
-        } else if let backend {
+        if let backend {
             _ = try? addBot(
                 name: name, accent: .gold,
                 backend: backend, backendCredential: backendCredential,
