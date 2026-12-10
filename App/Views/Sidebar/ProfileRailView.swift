@@ -14,6 +14,7 @@ struct ProfileRailView: View {
 
     @AppStorage(PreferenceKey.railShowsNames) private var railShowsNames = true
     @AppStorage(PreferenceKey.showsBotMainChat) private var showsBotMainChat = true
+    @State private var agentSheetTarget: AgentSheetTarget?
 
     private var isCompact: Bool {
         if let compactOverride { return compactOverride }
@@ -46,9 +47,8 @@ struct ProfileRailView: View {
                             isSelected: profile == selected,
                             isCompact: isCompact,
                             showsBotMainChat: showsBotMainChat,
-                            allowsToggleNames: compactOverride == nil,
-                            railShowsNames: $railShowsNames,
-                            workspace: workspace
+                            workspace: workspace,
+                            onOpenAgent: { agentSheetTarget = $0 }
                         )
                     }
                 }
@@ -66,6 +66,7 @@ struct ProfileRailView: View {
         .animation(Theme.snappy, value: isCompact)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Profiles")
+        .agentSheet(workspace: workspace, target: $agentSheetTarget)
     }
 
     private func railFooter(roster: BotRoster) -> some View {
@@ -96,9 +97,8 @@ private struct ProfileRailRow: View {
     let isSelected: Bool
     let isCompact: Bool
     let showsBotMainChat: Bool
-    let allowsToggleNames: Bool
-    @Binding var railShowsNames: Bool
     let workspace: BotWorkspace
+    let onOpenAgent: (AgentSheetTarget) -> Void
 
     @State private var isDropTargeted = false
 
@@ -120,9 +120,8 @@ private struct ProfileRailRow: View {
                 isCompact: isCompact,
                 isDropTargeted: isDropTargeted,
                 showsBotMainChat: showsBotMainChat,
-                allowsToggleNames: allowsToggleNames,
-                railShowsNames: $railShowsNames,
-                workspace: workspace
+                workspace: workspace,
+                onOpenAgent: onOpenAgent
             )
             .draggable(profile)
             .dropDestination(for: String.self) { items, _ in
@@ -149,9 +148,8 @@ private struct ProfileRailItem: View {
     let isCompact: Bool
     let isDropTargeted: Bool
     let showsBotMainChat: Bool
-    let allowsToggleNames: Bool
-    @Binding var railShowsNames: Bool
     let workspace: BotWorkspace
+    let onOpenAgent: (AgentSheetTarget) -> Void
 
     @Environment(\.appearsActive) private var appearsActive
     @State private var isHovered = false
@@ -274,35 +272,22 @@ private struct ProfileRailItem: View {
 
     @ViewBuilder
     private var contextMenuContent: some View {
-        Button("New Chat in \(profile)", systemImage: "square.and.pencil") {
-            workspace.selectProfile(profile)
-            workspace.startNewChat()
+        Button("View Agent…", systemImage: "person.text.rectangle") {
+            onOpenAgent(AgentSheetTarget(profile: profile))
         }
+        Button("Edit Bot…", systemImage: "slider.horizontal.3") {
+            onOpenAgent(AgentSheetTarget(profile: profile, initialRoute: .identity))
+        }
+        Button("Routines…", systemImage: "calendar.badge.clock") {
+            onOpenAgent(AgentSheetTarget(profile: profile, initialRoute: .routines()))
+        }
+        Divider()
         // Keeps this profile out of the rail on this device (`docs/inbox.md` §9). The rail always
         // keeps one, so the last one showing has nothing to hide to.
-        Button("Hide \(profile) from Rail", systemImage: "eye.slash") {
+        Button("Hide from Rail", systemImage: "eye.slash") {
             workspace.hideProfile(profile)
         }
         .disabled(!workspace.canHideProfile(profile))
-        if let roster = workspace.roster, let bot = roster.bot(named: profile) {
-            Button("Open Bot Chat", systemImage: "bubble.left") {
-                workspace.selectProfile(profile)
-                workspace.pick(.bot(bot.name))
-            }
-            Divider()
-            Button("Edit Bot…", systemImage: "slider.horizontal.3") {
-                roster.editingBot = bot.name
-            }
-            Button("Routines…", systemImage: "alarm") {
-                roster.routinesBot = bot.name
-            }
-        }
-        #if os(macOS)
-        if allowsToggleNames {
-            Divider()
-            Toggle("Show Profile Names", isOn: $railShowsNames)
-        }
-        #endif
     }
 }
 
