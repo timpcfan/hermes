@@ -1,5 +1,9 @@
 # Hermes Pilot — fork 的 TestFlight 标准发布流程
 
+命名约定：**Hermes Pilot 指本 fork 的自有 App**（子霆维护，`master-lzt`）；
+上文与下文说的「上游仓库」始终指原作者仓库 `vburojevic/hermes`，两者不要混称。
+以后口语里说 Hermes Pilot，就是指我们这个自有 App。
+
 本文件是子霆 fork（`master-lzt`）用自己付费开发者账号走 TestFlight 的唯一标准流程。
 官方发版看 `docs/releasing.md`（那套是上游团队、托管在 Infisical 的签名，
 不要混用）；本文件只讲 fork 自己的账号与包，可直接当 checklist 执行。
