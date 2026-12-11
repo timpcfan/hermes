@@ -1,0 +1,156 @@
+# Hermes Pilot — fork 的 TestFlight 标准发布流程
+
+本文件是子霆 fork（`master-lzt`）用自己付费开发者账号走 TestFlight 的唯一标准流程。
+官方发版看 `docs/releasing.md`（那套是上游团队、托管在 Infisical 的签名，
+不要混用）；本文件只讲 fork 自己的账号与包，可直接当 checklist 执行。
+
+## 身份与命名（定版，不要再改）
+
+| 项 | 值 |
+|---|---|
+| 开发者团队（账号持有人） | 吴海霞 `<APPLE_ID_EMAIL>`，Team ID `NF76H859T3` |
+| Release bundle id | `site.timpcfan.hermesapp` |
+| Debug bundle id | `site.timpcfan.hermesapp.dev` |
+| App Group | `group.site.timpcfan.hermesapp`（Debug `.dev`） |
+| Keychain 前缀 | `NF76H859T3.`（工程里 `HERMES_KEYCHAIN_PREFIX`） |
+| ASC 商店名 / 桌面显示名 | `Hermes Pilot`（`INFOPLIST_KEY_CFBundleDisplayName` Release） |
+| ASC App 记录 ID | `6846014868`，bundle id `site.timpcfan.hermesapp` |
+| 测试人员（子霆本人） | `<TESTER_EMAIL>`，团队角色 **Developer**，在内部组「自用」里 |
+
+避坑：钥匙串里只应有属于 `NF76H859T3` 的两张证书
+（`Apple Development: <APPLE_ID_EMAIL>` + `Apple Distribution: HAIXIA WU (NF76H859T3)`）。
+不要选上游团队 `29ZNGBT83H`，不要选任何 `FK25NT692J` 的旧证书
+（2026-12-11 已清理；若再次出现说明有旧 Xcode 登录残留，先删再打包）。
+
+## 前置条件（发版前一次性确认）
+
+1. Xcode 已登吴海霞账号，团队缓存为付费 `Individual`
+   （`~/Library/Preferences/com.apple.dt.Xcode.plist` 的
+   `IDEProvisioningTeamByIdentifier` 应显示 `isFreeProvisioningTeam=false`）。
+   若还标 `Personal Team`，说明账号没刷新：Settings → Accounts 删掉重登。
+2. 本机有 Distribution 证书：
+   `security find-identity -v -p codesigning | grep Distribution`
+   应能看到 `Apple Distribution: HAIXIA WU (NF76H859T3)`。
+   没有则 Xcode → Settings → Accounts → Manage Certificates → `+` → Apple Distribution。
+3. ASC 里应用已建好（`Hermes Pilot`，bundle id 选 `site.timpcfan.hermesapp`）。
+4. 内部组「自用」已开 **自动分发 Xcode 构建版本**
+   （TestFlight → 内部测试「自用」→ 设置 → 构建版本分发）。
+   已核实当前为自动模式；若显示手动，每版需手动拖构建进组。
+
+## 发一版的固定步骤
+
+### 1. 同步主干
+
+```bash
+cd ~/workspace/hermesapp-master-lzt   # 或本会话 worktree
+git fetch origin master-lzt
+git status --short --branch           # 必须干净
+```
+
+新功能在会话 worktree 开发，完工后 rebase 到 `origin/master-lzt` 线性合并并 push，
+不要在主干 worktree 里直接改（流程见 skill `hermesapp-contrib`）。
+
+### 2. 改动范围检查（只有改身份/工程时才做）
+
+正常发版只动业务代码，不要动签名配置。仅当要改 bundle id / 显示名 / 团队时改
+`project.yml`（`bundleIdPrefix`、`DEVELOPMENT_TEAM`、`HERMES_KEYCHAIN_PREFIX`、
+`HERMES_APP_BUNDLE_ID` / `HERMES_APP_GROUP` / `HERMES_KEYCHAIN_GROUP`、
+主 App `PRODUCT_BUNDLE_IDENTIFIER` 与 Release `INFOPLIST_KEY_CFBundleDisplayName`），
+然后 `xcodegen generate`，并用下面命令核对展开值：
+
+```bash
+xcodebuild -project Hermes.xcodeproj -scheme Hermes -configuration Release \
+  -destination 'generic/platform=iOS' -showBuildSettings 2>/dev/null \
+  | grep -E "PRODUCT_BUNDLE_IDENTIFIER|DEVELOPMENT_TEAM|CODE_SIGN_STYLE|HERMES_APP_BUNDLE_ID|HERMES_APP_GROUP|HERMES_KEYCHAIN" | sort -u
+```
+
+期望：`PRODUCT_BUNDLE_IDENTIFIER = site.timpcfan.hermesapp`、
+`DEVELOPMENT_TEAM = NF76H859T3`、`CODE_SIGN_STYLE = Automatic`、Keychain 前缀 `NF76H859T3.`。
+
+### 3. Archive（构建号用 UTC 时间戳，避免重号）
+
+```bash
+BUILD=$(date -u +%y%m%d%H%M)   # 例：2612111117
+mkdir -p build/TestFlight-$BUILD
+xcodebuild -project Hermes.xcodeproj -scheme Hermes -configuration Release \
+  -destination 'generic/platform=iOS' \
+  -derivedDataPath build/DerivedData-testflight \
+  -allowProvisioningUpdates archive \
+  -archivePath build/TestFlight-$BUILD/Hermes.xcarchive \
+  CURRENT_PROJECT_VERSION=$BUILD
+```
+
+### 4. 导出 IPA（App Store Connect 模式，自动签名重签为 Distribution）
+
+`ExportOptions.plist` 固定模板（method `app-store-connect`、teamID `NF76H859T3`、
+signingStyle `automatic`、`destination export`、`uploadSymbols true`）。
+
+```bash
+xcodebuild -exportArchive \
+  -archivePath build/TestFlight-$BUILD/Hermes.xcarchive \
+  -exportPath build/TestFlight-$BUILD/export \
+  -exportOptionsPlist build/TestFlight-$BUILD/ExportOptions.plist \
+  -allowProvisioningUpdates
+```
+
+导出后解包核对三件事（显示名 / bundle id / 签名）：
+
+```bash
+APP=/tmp/ipa-check/Payload/Hermes.app   # unzip Hermes.ipa 到 /tmp/ipa-check 后
+/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$APP/Info.plist"   # Hermes Pilot
+/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist"    # site.timpcfan.hermesapp
+codesign -dvv "$APP" 2>&1 | grep -E "Authority=Apple Distribution|TeamIdentifier"  # HAIXIA WU (NF76H859T3)
+codesign -d --entitlements :- "$APP" 2>/dev/null | grep -A1 aps-environment        # production
+```
+
+### 5. 上传到 App Store Connect
+
+优先用 **API Key**（长期有效）；应急才用 App 专用密码（用完即弃，每版生成一枚）。
+
+API Key 方式（推荐）：ASC → 用户和访问 → 集成 → App Store Connect API →
+生成 Key（Developer 角色）→ 下载 `.p8`，拿到 Issuer ID 和 Key ID 后：
+
+```bash
+xcrun altool --upload-app -f build/TestFlight-$BUILD/export/Hermes.ipa -t ios \
+  --api-issuer <ISSUER_ID> --api-key <KEY_ID> --p8-file-path <PATH_TO.p8>
+```
+
+专用密码方式（应急）：在 `appleid.apple.com`（**吴海霞账号**）→ 登录与安全性 →
+App 专用密码，生成一枚（仅在本机安全保存和使用，不发到聊天）。然后：
+
+```bash
+xcrun altool --upload-app -f build/TestFlight-$BUILD/export/Hermes.ipa -t ios \
+  --username '<APPLE_ID_EMAIL>' --app-password '<APP_SPECIFIC_PASSWORD>' \
+  --provider-public-id <PROVIDER_NUMERIC_ID>
+# 无 --provider-public-id 时以往实测也能传通，报错缺它时才补；
+# Provider 数字编号在 ASC → 用户和访问 → 集成里看。
+```
+
+上传成功会打出 `UPLOAD SUCCEEDED` 和 Delivery UUID，记下构建号。
+
+### 6. 确认进组与手机更新
+
+1. ASC → `Hermes Pilot` → TestFlight → 内部测试「自用」：
+   构建应已自动分发进来（组里能看到新构建号、`What to Test` 已填）。
+   若没自动进（组被改成手动），点组内 `+` 添加构建并填 What to Test。
+2. 手机端（子霆本人）：TestFlight App → `Hermes Pilot` → App Information →
+   **Automatic Updates 打开**。打开后新版后台自动装；关着时点 TestFlight 里的
+   **Update** 按钮手动装。Internal 组免 Beta 审核，处理完即可装；
+   External 组（给外人）每个版本首包要过 Beta App Review，不要拿它等日常更新。
+
+## 版本与验证记录
+
+- 每次发版回填：版本号（`1.0`）、构建号（`$BUILD`）、commit SHA、Delivery UUID。
+- 真机验证（时序敏感、推送、扫码配对改动）按 skill `hermesapp-ios-verify-before-ship`
+  执行，不要只凭模拟器绿测就报通过。
+
+## 常见故障速查
+
+| 症状 | 处理 |
+|---|---|
+| Archive 签名用开发证书、导出后还是开发签 | 团队没刷新成付费：删 Xcode 账号重登，看 `isFreeProvisioningTeam=false` |
+| 选错证书 / 团队 | 钥匙串只留 `NF76H859T3` 两张；删 `FK25NT692J` 残留 |
+| altool 报缺认证 | 补 API Key 或专用密码；专用密码必须吴海霞账号下生成 |
+| 上传成功但组里没构建 | 组是手动分发：到组内手动添加；或打开自动分发后等处理完成 |
+| 手机没弹更新 | TestFlight 内看 Automatic Updates 是否开；手动点 Update |
+| Profile 过期/混乱 | 只保留 `site.timpcfan.hermesapp` 的 Team+Store 两套，旧前缀整套移到废纸篓 |
