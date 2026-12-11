@@ -377,8 +377,6 @@ struct QuickOpenView: View {
             rows.append(Row(item: .newBot, title: String(localized: "New Bot"), shortcut: "⇧⌘N"))
         }
         rows += [
-            Row(item: .tasks, title: String(localized: "Tasks"), shortcut: "⇧⌘1"),
-            Row(item: .skills, title: String(localized: "Skills"), shortcut: "⇧⌘2"),
             Row(item: .pairDevice, title: String(localized: "Pair a Device")),
             Row(item: .settings, title: String(localized: "Settings"), shortcut: "⌘,"),
         ]

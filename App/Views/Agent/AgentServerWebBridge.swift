@@ -9,6 +9,8 @@ enum AgentServerWebDestination: String, CaseIterable, Identifiable, Hashable {
     case chatApps
     case safetyWorkspaceLimits
     case instructions
+    case model
+    case agentHome
 
     var id: String { rawValue }
 
@@ -25,6 +27,8 @@ enum AgentServerWebDestination: String, CaseIterable, Identifiable, Hashable {
         case .chatApps: String(localized: "Chat Apps")
         case .safetyWorkspaceLimits: String(localized: "Safety, Workspace & Limits")
         case .instructions: String(localized: "Instructions (SOUL.md)")
+        case .model: String(localized: "Model")
+        case .agentHome: String(localized: "Agent Settings")
         }
     }
 
@@ -34,6 +38,8 @@ enum AgentServerWebDestination: String, CaseIterable, Identifiable, Hashable {
         case .chatApps: "bubble.left.and.bubble.right"
         case .safetyWorkspaceLimits: "slider.horizontal.below.rectangle"
         case .instructions: "text.quote"
+        case .model: "cpu"
+        case .agentHome: "arrow.up.right.square"
         }
     }
 
@@ -51,6 +57,10 @@ enum AgentServerWebDestination: String, CaseIterable, Identifiable, Hashable {
             String(localized: "Approval policy, working directory and runtime limits")
         case .instructions:
             String(localized: "Edit this agent's system prompt and persona in Hermes Web")
+        case .model:
+            String(localized: "Default for new chats. Switch per chat in composer.")
+        case .agentHome:
+            String(localized: "This agent's full settings page in Hermes Web")
         }
     }
 
@@ -67,6 +77,20 @@ enum AgentServerWebDestination: String, CaseIterable, Identifiable, Hashable {
             return .safety(profile: target)
         case .instructions:
             return .settings(tab: "agent:instructions", agentProfile: target, title: title)
+        case .model:
+            return .settings(
+                tab: "config:model",
+                agentProfile: target,
+                full: true,
+                title: title,
+                connection: "local"
+            )
+        case .agentHome:
+            // The agent's own settings landing page — no `tab`, so Hermes Web opens its
+            // default agent view for this profile.
+            var query: [String: String] = ["connection": "local"]
+            if let target { query["agentProfile"] = target }
+            return ServerWebDestination(title: title, path: "/settings", query: query)
         }
     }
 }

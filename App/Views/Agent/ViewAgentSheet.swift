@@ -195,6 +195,7 @@ struct ViewAgentSheet: View {
                 }
                 #if os(macOS)
                 .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
                 .fixedSize()
                 #endif
                 .accessibilityLabel("Switch agent, current \(model.title)")
@@ -222,7 +223,7 @@ struct ViewAgentSheet: View {
         }
         Divider()
         Button("Open in Hermes Web", systemImage: "arrow.up.right.square") {
-            serverWebDestination = .aiProviders
+            serverWebDestination = .agentHome
         }
     }
 
@@ -348,9 +349,47 @@ struct ViewAgentSheet: View {
                 subtitle: String(localized: "What this agent remembers between chats"),
                 value: model.memoryValue
             )
+            Button {
+                serverWebDestination = .model
+            } label: {
+                HStack(spacing: 12) {
+                    GlyphTile(symbol: AgentServerWebDestination.model.symbol, size: 30)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(AgentServerWebDestination.model.title)
+                            .font(.body)
+                            .foregroundStyle(Theme.primaryText)
+                            .lineLimit(1)
+                        Text("Default for new chats. Switch per chat in composer.")
+                            .font(.footnote)
+                            .foregroundStyle(Theme.secondaryText)
+                            .lineLimit(2)
+                    }
+                    Spacer(minLength: 8)
+                    Text(modelRowValue)
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.secondaryText)
+                        .lineLimit(1)
+                        .multilineTextAlignment(.trailing)
+                    Image(systemName: "arrow.up.right.square")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.tertiaryText)
+                        .accessibilityHidden(true)
+                }
+                .padding(.vertical, 2)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("agent.row.Model")
         }
         .disabled(!model.isOnline)
         .opacity(model.isOnline ? 1 : 0.55)
+    }
+
+    private var modelRowValue: String {
+        if let botModel = model.bot?.model, !botModel.isEmpty {
+            return botModel
+        }
+        return String(localized: "Not set")
     }
 
     // MARK: Section 3 — Capabilities

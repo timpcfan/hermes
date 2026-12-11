@@ -124,7 +124,8 @@ public struct ServerWebDestination: Sendable, Hashable, Identifiable {
         page: String? = nil,
         agentProfile: String? = nil,
         full: Bool = false,
-        title: String = "Server Settings"
+        title: String = "Server Settings",
+        connection: String? = nil
     ) -> ServerWebDestination {
         var query: [String: String] = ["tab": tab]
         if let page, !page.isEmpty { query["page"] = page }
@@ -132,6 +133,9 @@ public struct ServerWebDestination: Sendable, Hashable, Identifiable {
             query["agentProfile"] = agentProfile
             query["panel"] = "settings"
             if full { query["full"] = "1" }
+        }
+        if let connection, !connection.isEmpty {
+            query["connection"] = connection
         }
         return ServerWebDestination(title: title, path: "/settings", query: query)
     }

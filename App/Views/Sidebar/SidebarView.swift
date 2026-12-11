@@ -309,8 +309,6 @@ struct SidebarView: View {
     private var navigationRows: some View {
         #if os(iOS)
         if isCompact {
-            DestinationRow(workspace: workspace, title: "Tasks", symbol: "calendar.badge.clock", item: .tasks, shortcut: "⇧⌘1")
-            DestinationRow(workspace: workspace, title: "Skills", symbol: "book.closed", item: .skills, shortcut: "⇧⌘2")
             // Stats is the app-wide monitor link, not a gateway page: it opens over the window and
             // leaves the sidebar's selection where it was.
             SidebarNavRow(localizedTitle: statsString("Stats"), symbol: "chart.bar") {

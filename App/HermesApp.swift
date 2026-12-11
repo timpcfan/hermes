@@ -247,7 +247,7 @@ struct HermesCommands: Commands {
         return workspace.unread.readMark(for: key) == .markedUnread
     }
 
-    /// The View menu's own items (macMenuView): Switch Profile (⌘1…⌘9); Tasks and Skills.
+    /// The View menu's own items (macMenuView): Switch Profile (⌘1…⌘9); View Agent and Stats.
     @ViewBuilder private var viewItems: some View {
         if let workspace {
             let profiles = Array(workspace.orderedProfiles.prefix(9))
@@ -263,34 +263,16 @@ struct HermesCommands: Commands {
                 Divider()
             }
         }
-        Button("Tasks") {
+        Button("View Agent") {
             if let router {
                 #if os(macOS)
                 router.showsSearchPalette = false
                 #endif
-                if router.usesPanelSheets {
-                    router.sheet = .tasks
-                    return
-                }
+                NotificationCenter.default.post(name: .openViewAgent, object: router.windowID)
             }
-            workspace?.openPanel(.tasks)
         }
-        .keyboardShortcut("1", modifiers: [.command, .shift])
-        .disabled(workspace == nil)
-        Button("Skills") {
-            if let router {
-                #if os(macOS)
-                router.showsSearchPalette = false
-                #endif
-                if router.usesPanelSheets {
-                    router.sheet = .skills
-                    return
-                }
-            }
-            workspace?.openPanel(.skills)
-        }
-        .keyboardShortcut("2", modifiers: [.command, .shift])
-        .disabled(workspace == nil)
+        .keyboardShortcut("a", modifiers: [.command, .shift])
+        .disabled(workspace == nil || router == nil)
         Button(statsString("Stats")) {
             if let router {
                 #if os(macOS)
@@ -356,7 +338,7 @@ struct HermesCommands: Commands {
             }
             .disabled(workspace == nil || router == nil)
         }
-        // View (macMenuView): Chats, Bots; Tasks, Skills; then the sidebar items.
+        // View (macMenuView): Switch Profile; View Agent, Stats; then the sidebar items.
         #if os(macOS)
         // The system's Show Sidebar would dock the sidebar in a narrow window and squeeze the chat;
         // this one brings it over the chat there (`docs/chat.md` §4). Replacing the sidebar group

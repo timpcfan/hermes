@@ -371,12 +371,13 @@ struct SidebarSectionTitle: View {
     }
 }
 
-/// The bottom of the sidebar (iPad, Mac): four icon-only buttons for Tasks, Skills, Stats and
+/// The bottom of the sidebar (iPad, Mac): three icon-only buttons for View Agent, Stats and
 /// Settings, shown in both Chats and Bots modes (`docs/design-to-swiftui.md` §6).
 struct SidebarFooter: View {
     let workspace: BotWorkspace
 
     @Environment(WindowRouter.self) private var router: WindowRouter?
+    @State private var agentSheetTarget: AgentSheetTarget?
     #if os(macOS)
     @Environment(\.openSettings) private var openSettings
     #endif
@@ -384,20 +385,12 @@ struct SidebarFooter: View {
     var body: some View {
         HStack(spacing: 4) {
             SidebarFooterButton(
-                label: String(localized: "Tasks"),
-                symbol: "calendar.badge.clock",
-                shortcut: "⇧⌘1",
-                identifier: "sidebar.footer.tasks"
+                label: String(localized: "View Agent"),
+                symbol: "person.text.rectangle",
+                shortcut: "⇧⌘A",
+                identifier: "sidebar.footer.agent"
             ) {
-                router?.sheet = .tasks
-            }
-            SidebarFooterButton(
-                label: String(localized: "Skills"),
-                symbol: "book.closed",
-                shortcut: "⇧⌘2",
-                identifier: "sidebar.footer.skills"
-            ) {
-                router?.sheet = .skills
+                openViewAgent()
             }
             SidebarFooterButton(
                 label: statsString("Stats"),
@@ -433,6 +426,30 @@ struct SidebarFooter: View {
                 .fill(Theme.hairline)
                 .frame(height: 0.5)
         }
+        .agentSheet(workspace: workspace, target: $agentSheetTarget)
+        .onReceive(NotificationCenter.default.publisher(for: .openViewAgent)) { note in
+            guard let targetWindowID = note.object as? UUID,
+                  let router,
+                  router.windowID == targetWindowID
+            else { return }
+            if router.sheet != nil {
+                router.afterDismiss = { openViewAgent() }
+                router.sheet = nil
+            } else {
+                openViewAgent()
+            }
+        }
+    }
+
+    private func openViewAgent() {
+        #if os(macOS)
+        router?.showsSearchPalette = false
+        #endif
+        let locked = AgentSheetTarget.resolveLockedProfile(
+            explicit: workspace.selectedProfile,
+            workspace: workspace
+        )
+        agentSheetTarget = AgentSheetTarget(profile: locked)
     }
 
     private var settingsShortcut: String? {
@@ -444,8 +461,13 @@ struct SidebarFooter: View {
     }
 }
 
+extension Notification.Name {
+    /// Posted by `HermesCommands` (`View Agent`, ⇧⌘A) with the target window's `WindowRouter.windowID`.
+    static let openViewAgent = Notification.Name("HermesOpenViewAgent")
+}
+
 /// One icon-only button in `SidebarFooter`. On iPad its glyph scales with Dynamic Type up to a cap
-/// so all four buttons stay evenly distributed inside a 240 pt sidebar at accessibility sizes.
+/// so all three buttons stay evenly distributed inside a 240 pt sidebar at accessibility sizes.
 private struct SidebarFooterButton: View {
     let label: String
     let symbol: String
