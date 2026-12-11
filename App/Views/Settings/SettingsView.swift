@@ -77,7 +77,17 @@ private struct SettingsList: View {
     var body: some View {
         NavigationStack {
             Form {
-                ServersSection(editing: $editing, isAddingBot: $isAddingBot, diagnostics: $diagnostics)
+                ServersSection(editing: $editing, isAddingBot: $isAddingBot, diagnostics: $diagnostics) {
+                    NavigationLink {
+                        SettingsAgentsView()
+                    } label: {
+                        SettingsRowLabel(
+                            symbol: "person.2",
+                            title: "Agents",
+                            summary: String(localized: "View all agents and show hidden ones")
+                        )
+                    }
+                }
 
                 Section {
                     NavigationLink {
@@ -156,7 +166,7 @@ private struct SettingsList: View {
 #if os(iOS)
 /// A page of iPad Settings, picked in the sidebar.
 private enum SettingsPane: Hashable {
-    case general, chat, voice, notifications
+    case agents, general, chat, voice, notifications
 }
 
 /// iPad (`ipadSettings`, `ipadSettingsPortrait`, `ipadSettingsAX5`): `Servers` and `App Settings`
@@ -213,8 +223,10 @@ private struct SettingsSplitView: View {
 
     private var sidebar: some View {
         List(selection: $pane) {
-            ServersSection(editing: $editing, isAddingBot: $isAddingBot, diagnostics: $diagnostics, inSidebar: true)
-                .listRowBackground(Theme.sheetCell)
+            ServersSection(editing: $editing, isAddingBot: $isAddingBot, diagnostics: $diagnostics, inSidebar: true) {
+                SettingsRowLabel(symbol: "person.2", title: "Agents")
+                    .settingsSidebarRow(SettingsPane.agents, selection: pane)
+            }
 
             Section("App Settings") {
                 SettingsRowLabel(symbol: "gearshape", title: "General")
@@ -238,6 +250,8 @@ private struct SettingsSplitView: View {
 
     @ViewBuilder private var page: some View {
         switch pane ?? .general {
+        case .agents:
+            SettingsAgentsView()
         case .general:
             SettingsGeneralView()
         case .chat:
@@ -250,6 +264,241 @@ private struct SettingsSplitView: View {
     }
 }
 #endif
+
+// MARK: - Agents
+
+/// Settings → Agents: lists every profile across configured servers — including profiles hidden
+/// from the rail/strip on this device — so hidden agents can always be restored or opened in
+/// View Agent.
+struct SettingsAgentsView: View {
+    @Environment(AppModel.self) private var app
+    @State private var selectedWorkspace: BotWorkspace?
+    @State private var agentTarget: AgentSheetTarget?
+    /// `BotWorkspace.railHiddenProfiles` is `@ObservationIgnored`, so local actions and sheet
+    /// dismissal bump this counter to refresh hidden badges and restore buttons immediately.
+    @State private var visibilityRevision = 0
+
+    private var workspaces: [BotWorkspace] {
+        app.bots.compactMap { app.workspaces[$0.id] }
+    }
+
+    var body: some View {
+        let allWorkspaces = workspaces
+        Group {
+            if allWorkspaces.isEmpty {
+                StateMessage(
+                    symbol: "person.2",
+                    title: String(localized: "No Agents"),
+                    message: String(localized: "Add a server in Settings to see and manage its agents.")
+                )
+            } else {
+                agentsForm(workspaces: allWorkspaces)
+                    .agentSheet(workspace: selectedWorkspace ?? allWorkspaces[0], target: $agentTarget)
+            }
+        }
+        .navigationTitle("Agents")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .onAppear { visibilityRevision += 1 }
+        .onChange(of: agentTarget) {
+            if agentTarget == nil { visibilityRevision += 1 }
+        }
+    }
+
+    private func agentsForm(workspaces: [BotWorkspace]) -> some View {
+        let _ = visibilityRevision
+        return Form {
+            ForEach(workspaces) { workspace in
+                Section {
+                    // Uses `orderedProfiles` (all profiles, hidden ones included) rather than
+                    // `visibleProfiles`, so hidden agents stay reachable here.
+                    ForEach(workspace.orderedProfiles, id: \.self) { profile in
+                        let isHidden = workspace.isProfileHidden(profile)
+                        let canHide = workspace.canHideProfile(profile)
+                        SettingsAgentRow(
+                            workspace: workspace,
+                            profile: profile,
+                            isHidden: isHidden,
+                            canHide: canHide,
+                            onOpen: {
+                                selectedWorkspace = workspace
+                                agentTarget = AgentSheetTarget(profile: profile)
+                            },
+                            onShow: {
+                                workspace.showProfile(profile)
+                                visibilityRevision += 1
+                            },
+                            onHide: {
+                                workspace.hideProfile(profile)
+                                visibilityRevision += 1
+                            }
+                        )
+                    }
+                } header: {
+                    Text(workspaces.count > 1 ? workspace.bot.name : String(localized: "Agents"))
+                } footer: {
+                    if workspace.id == workspaces.last?.id {
+                        Text("All agents on your servers, including any hidden on this device. Tap an agent to open View Agent.")
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+/// One agent row in Settings → Agents: drawn face (`BotFace`), title, `@handle`, profile/server
+/// subtitle, dimmed styling + `Hidden` tag + `Show` button when hidden, and tap-to-open View Agent.
+private struct SettingsAgentRow: View {
+    let workspace: BotWorkspace
+    let profile: String
+    let isHidden: Bool
+    let canHide: Bool
+    let onOpen: () -> Void
+    let onShow: () -> Void
+    let onHide: () -> Void
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var bot: BotProfile? {
+        workspace.roster?.bot(named: profile)
+    }
+
+    private var isDefault: Bool {
+        bot?.isDefault == true || workspace.isHomeProfile(named: profile)
+    }
+
+    private var title: String {
+        if let bot, !bot.title.isEmpty { return bot.title }
+        if isDefault { return "Hermes" }
+        return profile
+    }
+
+    private var handle: String {
+        bot?.mentionTag ?? (isDefault ? "hermes" : profile)
+    }
+
+    private var appearance: BotAppearance {
+        if let roster = workspace.roster, let bot {
+            return roster.appearance(for: bot)
+        }
+        return BotAppearance(profile: profile)
+    }
+
+    private var subtitle: String {
+        "\(profile) · \(workspace.bot.name)"
+    }
+
+    private var showActionLabel: String {
+        #if os(iOS)
+        UIDevice.current.userInterfaceIdiom == .phone
+            ? String(localized: "Show in Strip")
+            : String(localized: "Show in Rail")
+        #else
+        String(localized: "Show in Rail")
+        #endif
+    }
+
+    private var hideActionLabel: String {
+        #if os(iOS)
+        UIDevice.current.userInterfaceIdiom == .phone
+            ? String(localized: "Hide from Strip")
+            : String(localized: "Hide from Rail")
+        #else
+        String(localized: "Hide from Rail")
+        #endif
+    }
+
+    private var spokenLabel: String {
+        var parts = [title, "@\(handle)", subtitle]
+        if isHidden { parts.append(String(localized: "Hidden")) }
+        return parts.joined(separator: ", ")
+    }
+
+    var body: some View {
+        Group {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 8) {
+                    openButton
+                    if isHidden {
+                        showButton
+                    }
+                }
+            } else {
+                HStack(spacing: 10) {
+                    openButton
+                    if isHidden {
+                        showButton
+                    }
+                }
+            }
+        }
+        .contextMenu {
+            Button("View Agent…", systemImage: "person.crop.circle", action: onOpen)
+            if isHidden {
+                Button(showActionLabel, systemImage: "eye", action: onShow)
+            } else {
+                Button(hideActionLabel, systemImage: "eye.slash", action: onHide)
+                    .disabled(!canHide)
+            }
+        }
+    }
+
+    private var openButton: some View {
+        Button(action: onOpen) {
+            HStack(spacing: 12) {
+                BotFace(appearance: appearance, size: 32)
+                    .opacity(isHidden ? 0.45 : 1)
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(title)
+                            .foregroundStyle(isHidden ? Theme.secondaryText : Theme.primaryText)
+                            .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                        if isHidden {
+                            TagLabel(title: String(localized: "Hidden"), style: .warning, isSmall: true)
+                        }
+                    }
+
+                    HStack(spacing: 4) {
+                        Text("@\(handle)")
+                            .font(.caption.monospaced())
+                        Text("·")
+                            .font(.caption)
+                        Text(subtitle)
+                            .font(.caption)
+                    }
+                    .foregroundStyle(Theme.secondaryText)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                    .opacity(isHidden ? 0.75 : 1)
+                }
+
+                Spacer(minLength: 8)
+
+                if !isHidden {
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Theme.tertiaryText)
+                        .accessibilityHidden(true)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spokenLabel)
+        .accessibilityHint("Opens View Agent")
+    }
+
+    private var showButton: some View {
+        Button("Show", action: onShow)
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .accessibilityLabel(String(localized: "Show \(title)"))
+    }
+}
 
 // MARK: - General
 
@@ -1361,14 +1610,15 @@ struct SettingsRowLabel: View {
     }
 }
 
-/// Servers: a row per server (Edit on tap, Diagnostics in context menu), Add Server… and the
-/// Keychain footer.
-private struct ServersSection: View {
+/// Servers: a row per server (Edit on tap, Diagnostics in context menu), Add Server…, an optional
+/// Agents entry, and the Keychain footer.
+private struct ServersSection<AgentsRow: View>: View {
     @Environment(AppModel.self) private var app
     @Binding var editing: BotConfiguration?
     @Binding var isAddingBot: Bool
     @Binding var diagnostics: BotWorkspace?
     var inSidebar = false
+    @ViewBuilder var agentsRow: () -> AgentsRow
 
     var body: some View {
         Section {
@@ -1386,10 +1636,13 @@ private struct ServersSection: View {
                         Button("Diagnostics…") { diagnostics = workspace }
                     }
                 }
+                .listRowBackground(inSidebar ? Theme.sheetCell : nil)
             }
             Button("Add Server…", systemImage: "plus") {
                 isAddingBot = true
             }
+            .listRowBackground(inSidebar ? Theme.sheetCell : nil)
+            agentsRow()
         } header: {
             Text("Servers")
         } footer: {

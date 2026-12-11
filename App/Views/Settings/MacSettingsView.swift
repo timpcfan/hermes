@@ -3,8 +3,8 @@ import HermesKit
 import HermesMacSupport
 import SwiftUI
 
-/// Settings on the Mac: five uniform 680 pt tabs — General, Servers, Chat, Voice & Audio, and
-/// Notifications.
+/// Settings on the Mac: six uniform 680 pt tabs — General, Servers, Agents, Chat, Voice & Audio,
+/// and Notifications.
 struct MacSettingsView: View {
     let updater: Updater
     @Environment(AppModel.self) private var app
@@ -14,6 +14,7 @@ struct MacSettingsView: View {
         [
             String(localized: "General"),
             String(localized: "Servers"),
+            String(localized: "Agents"),
             String(localized: "Chat"),
             String(localized: "Voice & Audio"),
             String(localized: "Notifications"),
@@ -25,7 +26,7 @@ struct MacSettingsView: View {
     private static let paneHeight: CGFloat = 620
 
     private static let validPanes: Set<String> = [
-        "general", "servers", "chat", "voice", "notifications",
+        "general", "servers", "agents", "chat", "voice", "notifications",
     ]
 
     @AppStorage(PreferenceKey.appearance) private var appearance = AppearancePreference.system
@@ -44,6 +45,12 @@ struct MacSettingsView: View {
             Tab("Servers", systemImage: "server.rack", value: "servers") {
                 ServersPane()
                     .frame(width: Self.paneWidth)
+            }
+            Tab("Agents", systemImage: "person.2", value: "agents") {
+                NavigationStack {
+                    SettingsAgentsView()
+                }
+                .frame(width: Self.paneWidth, height: Self.paneHeight)
             }
             Tab("Chat", systemImage: "bubble.left", value: "chat") {
                 SettingsChatView()
@@ -78,7 +85,7 @@ struct MacSettingsView: View {
 }
 
 /// Estimates toolbar tab width for a set of titles. Kept as a helper, without widening the
-/// Settings window past `MacSettingsView.paneWidth` (5 tabs fit well under 680 pt).
+/// Settings window past `MacSettingsView.paneWidth` (6 tabs fit well under 680 pt).
 @MainActor
 @Observable
 final class SettingsTabsFit {

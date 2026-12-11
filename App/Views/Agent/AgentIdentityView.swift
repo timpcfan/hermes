@@ -233,6 +233,22 @@ struct AgentIdentityView: View {
                         .foregroundStyle(Theme.danger)
                 }
             }
+
+            Section {
+                Button {
+                    save()
+                } label: {
+                    if isSaving {
+                        HStack(spacing: 8) {
+                            Spinner(size: .small)
+                            Text("Saving…")
+                        }
+                    } else {
+                        Text("Save")
+                    }
+                }
+                .disabled(!canSave)
+            }
         }
         .formStyle(.grouped)
         .scrollDismissesKeyboard(.interactively)
@@ -249,6 +265,11 @@ struct AgentIdentityView: View {
         .onChange(of: draft.style) { delight() }
         .onChange(of: draft.shape) { delight() }
         .onChange(of: draft.swatch) { delight() }
+        // `populate()` runs from the outer `Group`'s `.onAppear` too, but that fires while
+        // `roster`/`bot` can still be nil — it early-returns and `loaded` stays false forever, so
+        // `hasChanges` (and with it `canSave`) can never become true. `editorForm` only renders
+        // once both are non-nil, so this is the first point where populating can actually succeed.
+        .onAppear(perform: populate)
     }
 
     #if os(macOS)
