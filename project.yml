@@ -151,7 +151,7 @@ targets:
           "HERMES_ICLOUD_KEY_VALUE_SYNC[sdk=macosx*]": NO
         Release:
           PRODUCT_BUNDLE_IDENTIFIER: site.timpcfan.hermesapp
-          INFOPLIST_KEY_CFBundleDisplayName: Hermes
+          INFOPLIST_KEY_CFBundleDisplayName: Hermes Pilot
           ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
           # iOS releases sign automatically with this fork's own team (NF76H859T3):
           # Xcode creates/downloads the App Store profiles at archive time, so no
