@@ -729,6 +729,7 @@ final class ReplyNSTextView: NSTextView, ReplyBlockOwner {
         setSelectedRange(NSRange(location: 0, length: 0))
         if bounds.width > 0 {
             placedWidth = bounds.width
+            layout.ensureLayout(for: layout.documentRange)
             measureBars()
             placeBlocks()
         }
@@ -766,6 +767,7 @@ final class ReplyNSTextView: NSTextView, ReplyBlockOwner {
         super.setFrameSize(newSize)
         if bounds.width > 0, bounds.width != placedWidth {
             placedWidth = bounds.width
+            layout.ensureLayout(for: layout.documentRange)
             measureBars()
             placeBlocks()
         }
@@ -1013,6 +1015,7 @@ final class ReplyNSTextView: NSTextView, ReplyBlockOwner {
         needsDisplay = true
         if bounds.width > 0 {
             placedWidth = bounds.width
+            layout.ensureLayout(for: layout.documentRange)
             measureBars()
             placeBlocks()
         } else {
