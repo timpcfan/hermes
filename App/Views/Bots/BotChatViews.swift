@@ -12,8 +12,11 @@ struct BotChatTitle: View {
     let conversation: ConversationModel
 
     @State private var isDelighted = false
+    @State private var agentSheetTarget: AgentSheetTarget?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(WindowRouter.self) private var router: WindowRouter?
 
+    private var workspace: BotWorkspace? { conversation.workspace ?? roster.workspace }
     private var bot: BotProfile? { roster.bot(named: botName) }
 
     /// What the Bot is doing (`docs/bot-faces.md` §5.1): thinking and working with the turn, a happy
@@ -86,7 +89,11 @@ struct BotChatTitle: View {
         let name = bot?.title ?? botName
         let subtitle = subtitle(for: status, bot: bot)
         Button {
-            roster.editingBot = botName
+            AgentSheetRequest.open(
+                target: AgentSheetTarget(profile: botName),
+                botID: roster.botID,
+                windowID: router?.windowID
+            )
         } label: {
             HStack(spacing: 9) {
                 if let bot {
@@ -134,7 +141,7 @@ struct BotChatTitle: View {
         }
         .accessibilityLabel(Text("\(name), \(subtitle)"))
         .accessibilityIdentifier("botChatTitle")
-        .accessibilityHint("Edit this Bot")
+        .accessibilityHint("View Agent")
         #if os(macOS)
         .help("\(name)\n\(subtitle)")
         #endif
@@ -149,6 +156,25 @@ struct BotChatTitle: View {
             isDelighted = true
             try? await Task.sleep(for: .seconds(1.8))
             isDelighted = false
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AgentSheetRequest.fallbackNotification)) { note in
+            guard let workspace,
+                  let target = (note.object as? AgentSheetRequest)?.claim(botID: workspace.bot.id, windowID: router?.windowID) else { return }
+            agentSheetTarget = target
+        }
+        .modifier(OptionalAgentSheetModifier(workspace: workspace, target: $agentSheetTarget))
+    }
+}
+
+private struct OptionalAgentSheetModifier: ViewModifier {
+    let workspace: BotWorkspace?
+    @Binding var target: AgentSheetTarget?
+
+    func body(content: Content) -> some View {
+        if let workspace {
+            content.agentSheet(workspace: workspace, target: $target)
+        } else {
+            content
         }
     }
 }
@@ -511,6 +537,7 @@ struct BotsHomeView: View {
     @Bindable var workspace: BotWorkspace
 
     @State private var appeared = false
+    @State private var agentSheetTarget: AgentSheetTarget?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(WindowRouter.self) private var router: WindowRouter?
@@ -584,7 +611,13 @@ struct BotsHomeView: View {
                                     BotTile(roster: roster, bot: bot)
                                 }
                                 .buttonStyle(PressableStyle())
-                                .contextMenu { BotActions(roster: roster, bot: bot) }
+                                .contextMenu {
+                                    BotActions(
+                                        roster: roster,
+                                        bot: bot,
+                                        onOpenAgent: { agentSheetTarget = $0 }
+                                    )
+                                }
                                 .opacity(appeared || reduceMotion ? 1 : 0)
                                 .offset(y: appeared || reduceMotion ? 0 : 14)
                                 .animation(reduceMotion ? nil : .spring(response: 0.5, dampingFraction: 0.78).delay(Double(index) * 0.045), value: appeared)
@@ -615,6 +648,7 @@ struct BotsHomeView: View {
         }
         .animation(reduceMotion ? nil : Theme.spring, value: roster.visibleBots.map(\.name))
         .navigationTitle("Bots")
+        .agentSheet(workspace: workspace, target: $agentSheetTarget)
         #if os(iOS)
         .toolbarTitleDisplayMode(.large)
         #endif

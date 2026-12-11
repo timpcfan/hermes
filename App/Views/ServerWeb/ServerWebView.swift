@@ -299,7 +299,7 @@ struct ServerWebAccessGuidanceSheet: View {
             return ServerWebFallback(
                 reason: .headless,
                 title: refusal.title(gateway: name),
-                message: String(localized: "\(name) is connected directly to a headless backend (`hermes serve`) with no web sign-in page here. Update Access settings for this server, or launch Hermes Web on the host."),
+                message: String(localized: "\(name) is connected to a backend that doesn't serve the Hermes Web App here. Start it on the host with `hermes webapp`, or update this server's Access settings."),
                 command: "hermes webapp",
                 canRetry: true
             )

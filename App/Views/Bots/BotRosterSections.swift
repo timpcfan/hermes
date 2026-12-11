@@ -12,6 +12,7 @@ struct BotRosterSections: View {
 
     @State private var showsHidden = false
     @State private var actionError: HermesError?
+    @State private var agentSheetTarget: AgentSheetTarget?
 
     private var query: String {
         workspace.searchText.trimmingCharacters(in: .whitespaces)
@@ -60,6 +61,7 @@ struct BotRosterSections: View {
         } message: { error in
             Text(error.errorDescription ?? "")
         }
+        .agentSheet(workspace: workspace, target: $agentSheetTarget)
     }
 
     /// Group chats come before the Bots: a line between them, and the stronger one on the last
@@ -95,7 +97,14 @@ struct BotRosterSections: View {
         } label: {
             BotInboxRow(roster: roster, bot: bot, workspace: workspace)
         }
-        .contextMenu { BotActions(roster: roster, bot: bot, onError: { actionError = $0 }) }
+        .contextMenu {
+            BotActions(
+                roster: roster,
+                bot: bot,
+                onError: { actionError = $0 },
+                onOpenAgent: { agentSheetTarget = $0 }
+            )
+        }
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             Button(isUnread ? "Read" : "Unread", systemImage: isUnread ? "envelope.open" : "envelope.badge") { toggleRead(key, isUnread: isUnread) }
                 .tint(Theme.swipeAction)
@@ -184,6 +193,9 @@ struct BotActions: View {
     let roster: BotRoster
     let bot: BotProfile
     var onError: (HermesError) -> Void = { _ in }
+    var onOpenAgent: ((AgentSheetTarget) -> Void)?
+
+    @Environment(WindowRouter.self) private var router: WindowRouter?
 
     var body: some View {
         // Read state, Pin and Mute first (`botMenu`, `docs/inbox.md` §5).
@@ -201,11 +213,13 @@ struct BotActions: View {
             MuteMenu(unread: unread, key: UnreadStore.botKey(bot.name))
         }
         Divider()
-        Button("Edit Bot…", systemImage: "slider.horizontal.3") {
-            roster.editingBot = bot.name
-        }
-        Button("Routines…", systemImage: "alarm") {
-            roster.routinesBot = bot.name
+        Button("View Agent…", systemImage: "person.text.rectangle") {
+            let target = AgentSheetTarget(profile: bot.name)
+            if let onOpenAgent {
+                onOpenAgent(target)
+            } else {
+                AgentSheetRequest.open(target: target, botID: roster.botID, windowID: router?.windowID)
+            }
         }
         Button(bot.meta.isHidden ? "Show in Roster" : "Hide from Roster", systemImage: bot.meta.isHidden ? "eye" : "eye.slash") {
             run { try await roster.setHidden(bot.name, !bot.meta.isHidden) }
@@ -223,6 +237,43 @@ struct BotActions: View {
                 onError(HermesError.botMode(error))
             }
         }
+    }
+}
+
+/// Dispatches a View Agent sheet request to an active host in the same window when a menu
+/// (such as `BotActions` inside a toolbar `Menu` or `.contextMenu`) cannot host `.sheet`
+/// directly. Primary hosts (`ProfileRailView`, `IOSProfileStrip`) claim first so the sheet
+/// stays outside macOS toolbar items; `BotChatTitle` serves as fallback when the rail is hidden.
+final class AgentSheetRequest {
+    static let notification = Notification.Name("co.caffeinatedcode.hermes.openAgentSheet")
+    static let fallbackNotification = Notification.Name("co.caffeinatedcode.hermes.openAgentSheet.fallback")
+
+    let target: AgentSheetTarget
+    let botID: UUID
+    let windowID: UUID?
+    private var handled = false
+
+    private init(target: AgentSheetTarget, botID: UUID, windowID: UUID?) {
+        self.target = target
+        self.botID = botID
+        self.windowID = windowID
+    }
+
+    static func open(target: AgentSheetTarget, botID: UUID, windowID: UUID?) {
+        let request = AgentSheetRequest(target: target, botID: botID, windowID: windowID)
+        NotificationCenter.default.post(name: notification, object: request)
+        if !request.handled {
+            NotificationCenter.default.post(name: fallbackNotification, object: request)
+        }
+    }
+
+    func claim(botID: UUID, windowID: UUID?) -> AgentSheetTarget? {
+        guard !handled, self.botID == botID else { return nil }
+        if let requestedWindow = self.windowID, let hostWindow = windowID, requestedWindow != hostWindow {
+            return nil
+        }
+        handled = true
+        return target
     }
 }
 

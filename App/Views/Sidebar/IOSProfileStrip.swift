@@ -13,11 +13,13 @@ struct IOSProfileStrip: View {
 
     @AppStorage(PreferenceKey.showsBotMainChat) private var showsBotMainChat = true
     @Environment(\.displayScale) private var displayScale
+    @Environment(WindowRouter.self) private var router: WindowRouter?
 
     @State private var draggingProfile: String?
     @State private var clearDragTask: Task<Void, Never>?
     @State private var selectionTick = 0
     @State private var agentSheetTarget: AgentSheetTarget?
+    @State private var showsManageProfiles = false
 
     var body: some View {
         let profiles = workspace.visibleProfiles
@@ -89,6 +91,13 @@ struct IOSProfileStrip: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Profiles")
         .agentSheet(workspace: workspace, target: $agentSheetTarget)
+        .sheet(isPresented: $showsManageProfiles) {
+            AgentManageProfilesSheet(workspace: workspace)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AgentSheetRequest.notification)) { note in
+            guard let target = (note.object as? AgentSheetRequest)?.claim(botID: workspace.bot.id, windowID: router?.windowID) else { return }
+            agentSheetTarget = target
+        }
     }
 
     @ViewBuilder
@@ -96,19 +105,26 @@ struct IOSProfileStrip: View {
         Button("View Agent…", systemImage: "person.text.rectangle") {
             agentSheetTarget = AgentSheetTarget(profile: profile)
         }
-        Button("Edit Bot…", systemImage: "slider.horizontal.3") {
-            agentSheetTarget = AgentSheetTarget(profile: profile, initialRoute: .identity)
+        if let bot = workspace.roster?.bot(named: profile) {
+            Button("Open Bot Chat", systemImage: "bubble.left") {
+                workspace.selectProfile(profile)
+                workspace.pick(.bot(bot.name))
+            }
         }
-        Button("Routines…", systemImage: "calendar.badge.clock") {
-            agentSheetTarget = AgentSheetTarget(profile: profile, initialRoute: .routines())
+        Button("New Chat in \(profile)", systemImage: "square.and.pencil") {
+            workspace.selectProfile(profile)
+            workspace.startNewChat(in: profile)
         }
         Divider()
         // Keeps this profile out of the strip on this device (`docs/inbox.md` §9). The strip
         // always keeps one, so the last one showing has nothing to hide to.
-        Button("Hide from Strip", systemImage: "eye.slash") {
+        Button("Hide \(profile) from Strip", systemImage: "eye.slash") {
             workspace.hideProfile(profile)
         }
         .disabled(!workspace.canHideProfile(profile))
+        Button("Manage Profiles…", systemImage: "person.2") {
+            showsManageProfiles = true
+        }
     }
 }
 

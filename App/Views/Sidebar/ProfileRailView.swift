@@ -15,6 +15,8 @@ struct ProfileRailView: View {
     @AppStorage(PreferenceKey.railShowsNames) private var railShowsNames = true
     @AppStorage(PreferenceKey.showsBotMainChat) private var showsBotMainChat = true
     @State private var agentSheetTarget: AgentSheetTarget?
+    @State private var showsManageProfiles = false
+    @Environment(WindowRouter.self) private var router: WindowRouter?
 
     private var isCompact: Bool {
         if let compactOverride { return compactOverride }
@@ -48,7 +50,8 @@ struct ProfileRailView: View {
                             isCompact: isCompact,
                             showsBotMainChat: showsBotMainChat,
                             workspace: workspace,
-                            onOpenAgent: { agentSheetTarget = $0 }
+                            onOpenAgent: { agentSheetTarget = $0 },
+                            onManageProfiles: { showsManageProfiles = true }
                         )
                     }
                 }
@@ -67,6 +70,13 @@ struct ProfileRailView: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Profiles")
         .agentSheet(workspace: workspace, target: $agentSheetTarget)
+        .sheet(isPresented: $showsManageProfiles) {
+            AgentManageProfilesSheet(workspace: workspace)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AgentSheetRequest.notification)) { note in
+            guard let target = (note.object as? AgentSheetRequest)?.claim(botID: workspace.bot.id, windowID: router?.windowID) else { return }
+            agentSheetTarget = target
+        }
     }
 
     private func railFooter(roster: BotRoster) -> some View {
@@ -99,6 +109,7 @@ private struct ProfileRailRow: View {
     let showsBotMainChat: Bool
     let workspace: BotWorkspace
     let onOpenAgent: (AgentSheetTarget) -> Void
+    let onManageProfiles: () -> Void
 
     @State private var isDropTargeted = false
 
@@ -121,7 +132,8 @@ private struct ProfileRailRow: View {
                 isDropTargeted: isDropTargeted,
                 showsBotMainChat: showsBotMainChat,
                 workspace: workspace,
-                onOpenAgent: onOpenAgent
+                onOpenAgent: onOpenAgent,
+                onManageProfiles: onManageProfiles
             )
             .draggable(profile)
             .dropDestination(for: String.self) { items, _ in
@@ -150,7 +162,11 @@ private struct ProfileRailItem: View {
     let showsBotMainChat: Bool
     let workspace: BotWorkspace
     let onOpenAgent: (AgentSheetTarget) -> Void
+    let onManageProfiles: () -> Void
 
+    #if os(macOS)
+    @AppStorage(PreferenceKey.railShowsNames) private var railShowsNames = true
+    #endif
     @Environment(\.appearsActive) private var appearsActive
     @State private var isHovered = false
 
@@ -275,19 +291,29 @@ private struct ProfileRailItem: View {
         Button("View Agent…", systemImage: "person.text.rectangle") {
             onOpenAgent(AgentSheetTarget(profile: profile))
         }
-        Button("Edit Bot…", systemImage: "slider.horizontal.3") {
-            onOpenAgent(AgentSheetTarget(profile: profile, initialRoute: .identity))
+        if let bot = workspace.roster?.bot(named: profile) {
+            Button("Open Bot Chat", systemImage: "bubble.left") {
+                workspace.selectProfile(profile)
+                workspace.pick(.bot(bot.name))
+            }
         }
-        Button("Routines…", systemImage: "calendar.badge.clock") {
-            onOpenAgent(AgentSheetTarget(profile: profile, initialRoute: .routines()))
+        Button("New Chat in \(profile)", systemImage: "square.and.pencil") {
+            workspace.selectProfile(profile)
+            workspace.startNewChat(in: profile)
         }
         Divider()
         // Keeps this profile out of the rail on this device (`docs/inbox.md` §9). The rail always
         // keeps one, so the last one showing has nothing to hide to.
-        Button("Hide from Rail", systemImage: "eye.slash") {
+        Button("Hide \(profile) from Rail", systemImage: "eye.slash") {
             workspace.hideProfile(profile)
         }
         .disabled(!workspace.canHideProfile(profile))
+        Button("Manage Profiles…", systemImage: "person.2") {
+            onManageProfiles()
+        }
+        #if os(macOS)
+        Toggle("Show Profile Names", isOn: $railShowsNames)
+        #endif
     }
 }
 
