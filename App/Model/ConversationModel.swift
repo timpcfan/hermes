@@ -5873,7 +5873,12 @@ extension ConversationModel {
                     // Spoken turns are marked in the chat (`docs/voice.md` §4.3), by the row Hermes stored.
                     SpokenMessages.shared.markSent(localID: pendingUser?.id, rowID: outcome.userRowID, session: sessionID)
                 }
-                turnGate.take()
+                // An admission receipt is not the turn running: the gateway publishes an idle
+                // `session.info` right after it and starts the turn later (`TurnSettleGate`), so
+                // taking it here ended the turn on screen and took the chat out of Working until
+                // its first event came. An answer that says the turn started is taken now; an
+                // admission's turn is taken by its first event (`applyTurnEvent`).
+                if outcome.startedItsTurn { turnGate.take() }
                 if live?.runID == nil { apply(.runStarted(runID: runtime)) }
                 break sending
             } catch {
@@ -6586,7 +6591,7 @@ extension ConversationModel {
             switch item.event {
             case .settled:
                 // Idle before Hermes took the prompt (it builds a chat's agent first): not the end.
-                if turnGate.settles { settle() }
+                if turnGate.settles() { settle() }
             case .titleChanged:
                 if !isBotChat { workspace?.titleChanged(in: self) }
             case .held(let hold):
@@ -7811,9 +7816,10 @@ extension ConversationModel {
     /// Hermes reaps a session 20 s after its socket left, and the new runtime replays nothing. It
     /// ends here and the stored chat says how (`recoverHeldTurn`). Not running yet is not over: a
     /// prompt Hermes hasn't taken (the send finds out what became of it) or a chat's agent still
-    /// being built.
+    /// being built — past `TurnSettleGate.preTurnGrace`, a prompt no turn of its own came for is
+    /// over anyway.
     private func endAfterReattach() {
-        switch TurnRecovery.afterReattach(working: isWorking, promptTaken: turnGate.settles) {
+        switch TurnRecovery.afterReattach(working: isWorking, promptTaken: turnGate.settles()) {
         case .recover: settle()
         case .wait: break
         case .idle: drainQueueIfIdle() // what waited while offline goes now
