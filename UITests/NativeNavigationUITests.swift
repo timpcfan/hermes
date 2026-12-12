@@ -13,6 +13,21 @@ final class NativeNavigationUITests: XCTestCase {
     }
 
     @MainActor
+    func testPhoneUsesNativeTabsAndKeepsStatsOutOfTheBar() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
+        let app = launch()
+        XCTAssertTrue(app.buttons["chat.filter"].waitForExistence(timeout: 30))
+        let bar = app.tabBars.firstMatch
+        XCTAssertTrue(bar.waitForExistence(timeout: 5), "Expected the system tab bar on the Chats list")
+        XCTAssertFalse(bar.buttons["Stats"].exists)
+        bar.buttons["Settings"].tap()
+        XCTAssertTrue(bar.buttons["Settings"].isSelected)
+        bar.buttons["Chats"].tap()
+        XCTAssertTrue(app.buttons["chat.filter"].waitForExistence(timeout: 5))
+        XCTAssertTrue(bar.buttons["Chats"].isSelected)
+    }
+
+    @MainActor
     func testAChatPushesAndTheBackButtonReturns() throws {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "the list is a sidebar on iPad")
         let app = launch()

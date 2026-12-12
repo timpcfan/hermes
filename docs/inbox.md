@@ -962,17 +962,11 @@ While Bot Mode is connected, the list holds every profile's chats, not only the 
 
 ## 10. The iPhone's Chat tab (this fork)
 
-At a compact width `MainView` shows `IOSMainView` instead of the split view: the pages switch
-through the system's `TabView` (Chats `bubble.left`, Stats `chart.bar`, Settings `gearshape`),
-but the bar drawn under them is our own floating capsule (`bottomBar`): a glass capsule holding
-one button per tab, so it takes only the width its buttons need — it narrows and widens with the
-tab count instead of stretching its items across the whole width as the system's bar does. The
-round glass compose button is a separate circle a fixed gap past the capsule's trailing edge, on
-the same line, never part of its width, so the two never drift apart however many tabs there are.
-The system's own bar is hidden (`toolbar(.hidden, for: .tabBar)`), and the custom bar steps aside
-while a chat is pushed, as the system's bar did. iPad and Mac keep the split view unchanged. The
-selection still lives in `BotWorkspace`, so a notification, a search result or a link opens the
-same chat here as there.
+At a compact width `MainView` shows `IOSMainView` with two system tabs, Chats (`bubble.left`)
+and Settings (`gearshape`). The system sizes the bar, minimizes it on scroll down, and hides it
+while a chat is pushed. Stats opens as a sheet from the optional button beside the Chats filter
+(Settings → Chat → Advanced → Show Stats). iPad and Mac keep the split view. Selection stays
+in `BotWorkspace` so notifications, search results and links open the same chat on each device.
 
 - **Chat tab** (`IOSChatList`): "Hermes" with the gateway's connection dot and name beside it, the
   search button (system glass, `magnifyingglass`), then the Profile and Sources filters as the
@@ -1045,17 +1039,11 @@ same chat here as there.
 - **Search** is the glass button: a page with the same `workspace.searchText`, chips and
   `SearchResultsSection` as the sidebar (`docs/search.md`). Picking a result opens its chat and
   closes the page.
-- **Compose** starts a new chat with the existing flow, profile picker included. It is the round
-  glass circle beside the tab capsule (`IOSComposeButton`, `square.and.pencil`), drawn in the
-  same bottom `safeAreaInset` as the capsule and a fixed gap past its trailing edge, so it rides
-  with the capsule however wide it is and never counts toward its width. Tapping it switches back
-  to Chats and starts a new chat in the currently selected Profile, on every tab; the action waits
-  a turn, so the screen it pushes doesn't fight the bar while it settles. The bar goes away while a
-  chat, Bot chat or group is pushed; Back brings the list and the bar back. Each list keeps its own
-  stack and scroll position across tab switches.
-  list keeps its own stack and scroll position across tab switches.
-- **Bot tab** (`IOSBotList`) is the existing All Bots roster (`BotRosterSections`) with no filters;
-  its compose button offers New Bot and New Group Chat. **Settings** reuses `SettingsView` without
+- **Compose** starts a new chat in the selected profile. On iOS 27 the system places a prominent
+  `square.and.pencil` tab on the right. Picking it returns the selection to Chats and defers
+  the push one turn so the bar can settle. On iOS 26 `IOSComposeButton` floats above the Chats
+  list. Back brings the list and its bar back. Each tab keeps its own navigation stack.
+- **Settings** reuses `SettingsView` without
   its Done button, and its Hermes on <bot> group adds Skills and Tasks after Apps and Tools, each
   with a count under its title like the rows around it (`HermesPageSummary`): "104 skills" from the
   list the Skills page keeps, and "5 tasks · 2 active" (active: not paused) from one read by the row,
