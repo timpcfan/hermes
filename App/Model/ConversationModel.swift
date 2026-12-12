@@ -349,6 +349,12 @@ final class ConversationModel: Identifiable {
         processTracker = tracker
         publishProcesses()
         for id in pending.keys { inspector.processOutput(id) }
+        // Output for a process a list had missed (`ended` → `running`) revives it, but nothing
+        // is watching it this device again: look at once, and the 5 s watch resumes from there
+        // (§1). A running process's later output never re-triggers this.
+        if tracker.processes.contains(where: { $0.isRunning && pending[$0.id] != nil }) {
+            watchProcesses(lookingNow: true)
+        }
     }
 
     /// What the running turn sends besides its text: skills, or the model-facing message a
@@ -5650,6 +5656,10 @@ extension ConversationModel {
             }
             // The stored chat started processes: how they are now (an old chat's say "Ended").
             if needsProcessList { Task { await refreshProcesses() } }
+            // Attached again after a disconnect: a process known to still run here was left
+            // unwatched when its socket went (`cancelAll`), and the list look that follows its
+            // next exit never comes: look now, and the 5 s watch resumes from there (§1).
+            if processTracker.processes.contains(where: \.isRunning) { Task { await refreshProcesses() } }
             return running
         } catch {
             return nil
