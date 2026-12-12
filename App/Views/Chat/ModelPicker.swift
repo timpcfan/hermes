@@ -105,6 +105,9 @@ struct ComposerModelChip: View {
         .accessibilityLabel(Text("Model: \(model.name)"))
         .accessibilityValue(Text(reasoningValue))
         .accessibilityHint(Text("Choose the model and how hard Hermes thinks"))
+        // A stable handle for automation (AXUIElement/cua-driver) to find the chip by id even
+        // when a snapshot is truncated or a transition is settling (docs/composer.md §1).
+        .accessibilityIdentifier("composer.modelChip")
         .accessibilityShowsLargeContentViewer {
             Label(model.name, systemImage: "cellularbars")
         }

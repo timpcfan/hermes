@@ -88,6 +88,7 @@ struct MicButton: View {
             .sensoryFeedback(.impact, trigger: hold.cancelArmed) { _, new in new }
             .sensoryFeedback(.impact(weight: .light), trigger: hold.lockArmed) { _, new in new }
             .accessibilityElement()
+            .accessibilityIdentifier("composer.dictate")
             .accessibilityLabel("Dictate")
             .accessibilityHint("Hold to record a voice message")
             .accessibilityAddTraits(.isButton)

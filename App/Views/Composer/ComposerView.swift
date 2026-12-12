@@ -1157,6 +1157,7 @@ struct ComposerView: View {
         .composerHitAreaOutset()
         .help("Attach")
         .accessibilityLabel("Attach")
+        .accessibilityIdentifier("composer.attach")
     }
 }
 
@@ -1365,6 +1366,7 @@ private struct TrailingButton: View {
         // While a turn runs ⌘Return redirects; the field handles it.
         .keyboardShortcut(mode == .send && !conversation.isWorking ? KeyboardShortcut(.return, modifiers: .command) : nil)
         .accessibilityLabel(mode == .stop ? "Stop" : mode == .send ? (conversation.canSteerHelper ? "Send to helper" : conversation.composerRoute.answers || conversation.isWorking || conversation.canQueue ? sendLabel : "Send") : "Talk")
+        .accessibilityIdentifier("composer.trailing")
         .help(mode == .stop ? "Stop (⌘.)" : mode == .send ? "Send (⌘↩)" : "Talk (⌥⌘V)")
     }
 }

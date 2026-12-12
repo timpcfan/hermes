@@ -1371,6 +1371,7 @@ extension PillTextView: UIViewRepresentable {
         view.allowsEditingTextAttributes = false
         view.typingAttributes = coordinator.textAttributes
         view.accessibilityLabel = String(localized: "Message")
+        view.accessibilityIdentifier = "composer.textField"
 
         view.capsule.backgroundColor = UIColor(Theme.controlFill)
         view.capsule.layer.cornerRadius = 6
@@ -1515,6 +1516,7 @@ extension PillTextView: NSViewRepresentable {
         textView.textContainer?.containerSize = NSSize(width: 400, height: CGFloat.greatestFiniteMagnitude)
         textView.typingAttributes = coordinator.textAttributes
         textView.setAccessibilityLabel(String(localized: "Message"))
+        textView.setAccessibilityIdentifier("composer.textField")
 
         textView.capsule.wantsLayer = true
         textView.refreshCapsuleColor()
