@@ -34,6 +34,7 @@ The first public beta, for iPhone, iPad and Mac.
 ### Unreleased
 
 - **iPhone chat list:** the profile strip scrolls sideways only — a swipe up or down starting on a profile no longer scrolls the chats or pulls to refresh
+- **iPhone:** the bottom bar hugs its buttons instead of stretching across the screen, and the new-chat circle rides beside it
 - **Share:** on iPhone and iPad, a file, image, PDF, link or text shared from another app lands in a new chat or in a Bot Chat, ready to send
 - **Share:** the share sheet's Hermes extension picks the gateway, the profile and where the share goes: a new chat, or the Bot Chat of the profile you picked, and adds a note
 - **Share:** a share waits in the app until its gateway connects, and says so under the top bar
