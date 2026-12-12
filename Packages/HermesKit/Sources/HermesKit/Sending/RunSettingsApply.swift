@@ -62,15 +62,20 @@ public enum RunSettingsApply {
     }
 
     /// - Parameters:
-    ///   - wanted: the chat's model and effort now.
-    ///   - applied: what the session was last known to run.
-    ///   - runtime: the runtime id to set them on.
+    ///   - wanted: The chat's model and effort now.
+    ///   - applied: What the session was last known to run.
+    ///   - runtime: The runtime id to set them on.
     ///   - set: one `config.set`: runtime, key, value.
     ///   - reattach: resumes the chat after 4001 and says what Hermes reports for the new runtime.
     ///   - confirmSet: the `config.set` after the person confirmed a switch, with
     ///     `confirm_expensive_model: true`. Nil uses `set`.
     ///   - confirm: asks the person about a switch Hermes held for confirmation, and returns only
     ///     when they answered. Throwing `CancellationError` ends the turn (Stop).
+    ///   - mutate: a gateway with the session authority takes a pick as `session.mutate`
+    ///     (`gateway/session_mutations.py`): it refuses `config.set model` with
+    ///     `use_session_mutation_model`, so a pick sent that way never lands. When present this
+    ///     replaces `set`/`confirmSet` for the model, and the effort set when the model isn't the
+    ///     thing changing.
     public static func run(
         wanted: RunSettings,
         applied: RunSettings?,
@@ -78,7 +83,9 @@ public enum RunSettingsApply {
         set: @escaping @Sendable (_ runtime: String, _ key: String, _ value: String) async throws -> JSONValue,
         reattach: @Sendable () async throws -> Reattach,
         confirmSet: (@Sendable (_ runtime: String, _ key: String, _ value: String) async throws -> JSONValue)? = nil,
-        confirm: @Sendable (_ selection: ModelSelection, _ message: String) async throws -> ModelSwitchDecision
+        confirm: @Sendable (_ selection: ModelSelection, _ message: String) async throws -> ModelSwitchDecision,
+        mutate: (@Sendable (_ runtime: String, _ model: ModelSelection?, _ effort: ReasoningEffort?,
+                            _ confirmed: Bool) async -> ConfigSetAnswer)? = nil
     ) async throws -> Outcome {
         var wanted = wanted
         var runtime = runtime
@@ -127,6 +134,9 @@ public enum RunSettingsApply {
         /// Sets the model. Once the person confirmed the switch, the set carries their answer (and
         /// a new runtime it reached through a resume is not asked about again).
         func setModel(_ model: ModelSelection) async -> ConfigSetAnswer {
+            if let mutate {
+                return await mutate(runtime, model, wanted.effort, confirmedModel == model)
+            }
             let value = Self.switchValue(model, effort: wanted.effort)
             if confirmedModel == model {
                 return await setConfig(confirmedSet, "model", value)
@@ -182,7 +192,14 @@ public enum RunSettingsApply {
                 }
             }
             if !effortApplied, let effort = wanted.effort {
-                let answer = await setConfig(set, "reasoning", effort.rawValue)
+                let answer: ConfigSetAnswer
+                if let mutate {
+                    // A level on its own is the `reasoning` operation; a level picked with a
+                    // model rode in that pick's payload already (`modelTook` clears the set).
+                    answer = await mutate(runtime, nil, effort, false)
+                } else {
+                    answer = await setConfig(set, "reasoning", effort.rawValue)
+                }
                 if case .sessionNotFound = answer, await resume() { return true }
                 if case .applied = answer {
                     effortApplied = true

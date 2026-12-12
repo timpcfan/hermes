@@ -6236,29 +6236,68 @@ extension ConversationModel {
             modelFollow.sent(appliedRunSettings?.model)
             return runtime
         }
+        // A gateway with the session authority refuses `config.set model`
+        // (`4001 use_session_mutation_model`) and writes nothing, so a pick sent that way never
+        // lands and its message runs on the old model. There a pick is the revision-fenced
+        // `session.mutate` operation (`docs/sessions-and-models.md` §4). A gateway without the
+        // authority keeps the config write.
+        let modelSwitch: ModelSwitchCall? = ((try? await roster.sessionAuthority()) == true)
+            ? ModelSwitchCall(profile: gatewayProfile) { method, params in
+                try await roster.request(method, params)
+            }
+            : nil
+        let confirmTokens = ModelSwitchConfirmTokens()
+        let writeConfig: @Sendable (String, String, String) async throws -> JSONValue = { runtime, key, value in
+            try await roster.request("config.set", [
+                "session_id": .string(runtime), "key": .string(key), "value": .string(value),
+            ])
+        }
+        let writeConfirmedConfig: @Sendable (String, String, String) async throws -> JSONValue = { runtime, key, value in
+            try await roster.request("config.set", [
+                "session_id": .string(runtime), "key": .string(key), "value": .string(value),
+                "confirm_expensive_model": .bool(true),
+            ])
+        }
+        let askAboutSwitch: @Sendable (ModelSelection, String) async throws -> ModelSwitchDecision = { [weak self] selection, message in
+            guard let self else { throw CancellationError() }
+            return try await self.awaitModelConfirmation(selection: selection, message: message)
+        }
+        let resumeForSettings: @Sendable () async throws -> RunSettingsApply.Reattach = { [weak self] in
+            guard let self else { throw CancellationError() }
+            return try await self.reattachForRunSettings()
+        }
+        let mutatePick: (@Sendable (String, ModelSelection?, ReasoningEffort?, Bool) async -> ConfigSetAnswer)?
+        if let modelSwitch {
+            mutatePick = { @Sendable runtime, model, effort, confirmed in
+                do {
+                    if let model {
+                        let key = "\(model.provider)|\(model.model)"
+                        let answer = try await modelSwitch.pickModel(
+                            sessionID: runtime, model: model, effort: effort,
+                            confirm: confirmed ? confirmTokens.token(for: key) : nil
+                        )
+                        if case .confirmRequired(_, let token) = answer, !token.isEmpty {
+                            confirmTokens.store(token, for: key)
+                        }
+                        return answer.configSetAnswer
+                    }
+                    return try await modelSwitch.pickEffort(sessionID: runtime, effort: effort).configSetAnswer
+                } catch {
+                    return ConfigSetAnswer(result: nil, error: error)
+                }
+            }
+        } else {
+            mutatePick = nil
+        }
         let outcome = try await RunSettingsApply.run(
             wanted: wanted,
             applied: appliedRunSettings,
             runtime: runtime,
-            set: { runtime, key, value in
-                try await roster.request("config.set", [
-                    "session_id": .string(runtime), "key": .string(key), "value": .string(value),
-                ])
-            },
-            reattach: { [weak self] in
-                guard let self else { throw CancellationError() }
-                return try await self.reattachForRunSettings()
-            },
-            confirmSet: { runtime, key, value in
-                try await roster.request("config.set", [
-                    "session_id": .string(runtime), "key": .string(key), "value": .string(value),
-                    "confirm_expensive_model": .bool(true),
-                ])
-            },
-            confirm: { [weak self] selection, message in
-                guard let self else { throw CancellationError() }
-                return try await self.awaitModelConfirmation(selection: selection, message: message)
-            }
+            set: writeConfig,
+            reattach: resumeForSettings,
+            confirmSet: writeConfirmedConfig,
+            confirm: askAboutSwitch,
+            mutate: mutatePick
         )
         appliedRunSettings = outcome.applied
         if !outcome.modelApplied {
@@ -6311,7 +6350,10 @@ extension ConversationModel {
     private func reattachForRunSettings() async throws -> RunSettingsApply.Reattach {
         runtimeSessionID = nil
         let runtime = try await ensureRuntime()
-        // Opening the resumed session may have taken another device's pick (`ChatModelFollow`):
+        // `appliedRunSettings` is read here, after the resume: attaching set it from the model
+        // Hermes reports for the runtime it gave back, so `RunSettingsApply` sees what the new
+        // runtime really runs and sets the chat's pick again where it differs.
+        // Opening the resumed session may also have taken another device's pick (`ChatModelFollow`):
         // what the chat wants now is what goes on the new runtime.
         return RunSettingsApply.Reattach(
             runtime: runtime, applied: appliedRunSettings,
