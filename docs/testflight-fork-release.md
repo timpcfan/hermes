@@ -144,6 +144,8 @@ xcrun altool --upload-app -f build/TestFlight-$BUILD/export/Hermes.ipa -t ios \
 
 ## 版本与验证记录
 
+- 2026-12-12: 版本 `1.0`，构建号 `2612121139`，commit `b8a023f1fb117cf3e0fa72fead9d951953c464d5`，Delivery `326ef609-a729-4277-bd26-8237b4304cdb`（issue #10 SOUL 修复；模拟器已验证 researcher 99 chars / default 39 chars）
+
 - 每次发版回填：版本号（`1.0`）、构建号（`$BUILD`）、commit SHA、Delivery UUID。
 - 真机验证（时序敏感、推送、扫码配对改动）按 skill `hermesapp-ios-verify-before-ship`
   执行，不要只凭模拟器绿测就报通过。
