@@ -3966,6 +3966,28 @@ def rest_model_options(query, body):
     return 200, copy.deepcopy(MODEL_OPTIONS)
 
 
+# Per-profile SOUL.md texts for `GET /api/profiles/{name}/soul`: the real gateway resolves the
+# file inside the named profile's directory, so each profile carries its own text here (issue
+# #10); a profile absent from this table has no file and answers exists=false.
+PROFILE_SOULS = {
+    "default": "You are Hermes, the everyday assistant.",
+    "researcher": ("You are Research Buddy. You dig through papers and the web for answers, "
+                   "and you cite what you find."),
+}
+
+
+def rest_profile_soul(match, query, body):
+    name = match.group(1)
+    with LOCK:
+        known = name in PROFILES
+        text = PROFILE_SOULS.get(name)
+    if not known:
+        return 404, {"detail": f"Profile '{name}' does not exist."}
+    if text is None:
+        return 200, {"content": "", "exists": False}
+    return 200, {"content": text, "exists": True}
+
+
 def rest_skills_list(query, body):
     profile = _profile_arg(query, body)
     with LOCK:
@@ -4352,6 +4374,8 @@ def install_backend_routes():
     HTTP_ROUTES.setdefault(("GET", "/api/model/options"), rest_model_options)
     HTTP_ROUTES.setdefault(("GET", "/api/skills"), rest_skills_list)
     HTTP_ROUTES.setdefault(("PUT", "/api/skills/toggle"), rest_skills_toggle)
+    PATTERN_ROUTES.append(
+        ("GET", re.compile(r"/api/profiles/([^/]+)/soul"), rest_profile_soul))
     HTTP_ROUTES.setdefault(("GET", "/api/tools/toolsets"), rest_toolsets_list)
     HTTP_ROUTES.setdefault(("GET", "/api/cron/jobs"), rest_cron_list)
     HTTP_ROUTES.setdefault(("POST", "/api/cron/jobs"), rest_cron_create)

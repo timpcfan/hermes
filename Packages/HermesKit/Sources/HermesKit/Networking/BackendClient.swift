@@ -1175,6 +1175,26 @@ public actor BackendClient {
         return AutoTitle.language(from: try JSONValue.decode(data))
     }
 
+    /// A profile's `SOUL.md` as the gateway's profiles endpoint reports it: the file's text, and
+    /// whether the profile has one at all (a profile without one answers `exists == false`).
+    public struct ProfileSoul: Sendable {
+        public let content: String
+        public let exists: Bool
+    }
+
+    /// A profile's `SOUL.md` (`GET /api/profiles/{name}/soul`). The dedicated endpoint resolves
+    /// the file inside that profile's own directory; reading a relative `SOUL.md` through
+    /// `/api/fs/read-text` instead lands on the gateway process's cwd (the launch profile) for
+    /// every profile (issue #10). A profile with no file answers `exists == false`, not an error;
+    /// an unknown profile throws the gateway's 404.
+    public func profileSoul(_ profile: String) async throws -> ProfileSoul {
+        let json = try await rest("api/profiles/\(Self.escape(profile))/soul")
+        return ProfileSoul(
+            content: json["content"]?.stringValue ?? "",
+            exists: json["exists"]?.boolValue ?? false
+        )
+    }
+
     /// Sets `memory.<key>` in the profile's config (`PUT /api/config`, deep-merged):
     /// `memory_enabled`, `user_profile_enabled`, `write_approval`. `config.set` has no memory
     /// keys, and `/memory approval` through `command.dispatch` ignores `profile` without a

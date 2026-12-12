@@ -146,20 +146,24 @@ final class AgentOverviewModel {
         }
     }
 
-    /// Reads the profile's `SOUL.md` read-only via `/api/fs/read-text?path=SOUL.md&profile=`.
+    /// Reads the profile's `SOUL.md` read-only via the dedicated profiles endpoint
+    /// (`GET /api/profiles/{name}/soul`), which resolves the file inside `targetProfile`'s own
+    /// directory. A relative `SOUL.md` through `/api/fs/read-text` would land on the gateway
+    /// process's cwd — the launch profile — for every profile (issue #10).
     func loadInstructions() async {
         guard let backend = roster?.backendClient, roster?.isConnected == true else { return }
         do {
-            let file = try await backend.readText("SOUL.md", profile: targetProfile)
-            soulText = file.text
+            let soul = try await backend.profileSoul(targetProfile)
+            soulText = soul.exists ? soul.content : nil
             soulError = nil
             hasLoadedSoul = true
         } catch BackendClient.Failure.http(404, _) {
+            // Unknown profile on an older gateway: the same settled-empty state as a missing file.
             soulText = nil
             soulError = nil
             hasLoadedSoul = true
         } catch {
-            // Keep prior text if any; fall back gracefully when `/api/fs/read-text` isn't available.
+            // Keep prior text if any; fall back gracefully when the endpoint isn't available.
             soulError = error.localizedDescription
             hasLoadedSoul = true
         }

@@ -33,6 +33,7 @@ The first public beta, for iPhone, iPad and Mac.
 
 ### Unreleased
 
+- **View Agent:** each Bot's Instructions shows its own SOUL.md — the read no longer lands on the gateway's launch profile (#10)
 - **View Agent:** the header no longer shows an Open Chat button
 - **Chats:** the Chats header no longer shows a chevron beside the profile title
 - **iPhone chat list:** the profile strip scrolls sideways only — a swipe up or down starting on a profile no longer scrolls the chats or pulls to refresh
