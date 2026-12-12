@@ -144,6 +144,7 @@ xcrun altool --upload-app -f build/TestFlight-$BUILD/export/Hermes.ipa -t ios \
 
 ## 版本与验证记录
 
+- 2026-12-12: 版本 `1.0`，构建号 `2612121209`，commit `ab407322c6551f84c1477001778ec3c40e763432`，Delivery `126644a1-2cc4-44f2-9d8f-3dc9e271b0c2`（会话内切模型改走 `session.mutate`；macOS 端到端已验证：选 Minimax M4 → 发送确认 → 回复 OK，实际跑 minimax-m4）
 - 2026-12-12: 版本 `1.0`，构建号 `2612121139`，commit `b8a023f1fb117cf3e0fa72fead9d951953c464d5`，Delivery `326ef609-a729-4277-bd26-8237b4304cdb`（issue #10 SOUL 修复；模拟器已验证 researcher 99 chars / default 39 chars）
 
 - 每次发版回填：版本号（`1.0`）、构建号（`$BUILD`）、commit SHA、Delivery UUID。
