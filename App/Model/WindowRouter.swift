@@ -52,24 +52,15 @@ final class WindowRouter {
     let windowID = UUID()
     var sheet: WindowSheet? {
         didSet {
-            let wasCovered: Bool
-            if case .monitoring = oldValue { wasCovered = true }
-            else { wasCovered = monitoringTabIsSelected }
+            let wasCovered = if case .monitoring = oldValue { true } else { false }
             if wasCovered != monitoringCoversChat { monitoringCoverageChanged?() }
-        }
-    }
-    var monitoringTabIsSelected = false {
-        didSet {
-            guard oldValue != monitoringTabIsSelected else { return }
-            if case .monitoring = sheet { return }
-            monitoringCoverageChanged?()
         }
     }
     @ObservationIgnored var monitoringCoverageChanged: (() -> Void)?
 
     var monitoringCoversChat: Bool {
         if case .monitoring = sheet { return true }
-        return monitoringTabIsSelected
+        return false
     }
 
     /// A destination requested outside Stats only dismisses this presentation.

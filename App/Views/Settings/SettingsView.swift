@@ -702,6 +702,9 @@ extension SettingsGeneralView where UpdatesRow == EmptyView {
 /// Advanced options. Shared across Mac, iPad and iPhone.
 struct SettingsChatView: View {
     @AppStorage(PreferenceKey.showsBotMainChat) private var showsBotMainChat = true
+    #if os(iOS)
+    @AppStorage(PreferenceKey.showsStats) private var showsStats = false
+    #endif
     @AppStorage(PreferenceKey.expandAgentActivity) private var expandAgentActivity = false
     @AppStorage(PreferenceKey.showUsage) private var showUsage = false
     @AppStorage(PreferenceKey.sendWithReturn) private var sendWithReturn = true
@@ -761,6 +764,13 @@ struct SettingsChatView: View {
 
             Section {
                 DisclosureGroup("Advanced", isExpanded: $showsAdvanced) {
+                    #if os(iOS)
+                    Toggle(isOn: $showsStats) {
+                        Text("Show Stats")
+                        Text("The Xunxin monitoring entry beside the Chats list’s filter button.")
+                    }
+                    #endif
+
                     Picker(selection: $openChatsAt) {
                         ForEach(OpenChatsAt.allCases) { option in
                             Text(option.title).tag(option)

@@ -2,9 +2,11 @@
 import HermesKit
 import SwiftUI
 
-/// The iPhone's root: Chats, Stats and Settings pages switched by a floating bottom bar that
-/// hugs its buttons, plus the compose circle beside it (4 slots total; the Bots tab is merged
-/// into Chats via the horizontal Profile strip and each profile's Bot Main Chat card). iPad and
+/// The iPhone's root: Chats and Settings pages switched by a floating bottom bar that
+/// hugs its buttons, plus the compose circle beside it (3 slots total; the Bots tab is merged
+/// into Chats via the horizontal Profile strip and each profile's Bot Main Chat card, and Stats
+/// is an opt-in entry on the Chats list's own header — Settings → Chat → Advanced → Show Stats,
+/// off by default). iPad and
 /// Mac keep the split view in `MainView`; this file is only compiled for iOS and only shown at a
 /// compact width.
 ///
@@ -20,7 +22,6 @@ struct IOSMainView: View {
     /// The window was left on the list (not in a pushed screen), kept with the window.
     var onListChanged: (Bool) -> Void = { _ in }
 
-    @Environment(AppModel.self) private var app
     @Environment(WindowRouter.self) private var router
 
     @State private var tab = IOSMainTab.chats
@@ -38,9 +39,7 @@ struct IOSMainView: View {
                 pushSelection()
             }
             .onChange(of: workspace.navigation.pops) { popToRoot() }
-            .onDisappear { router.monitoringTabIsSelected = false }
             .onAppear {
-                router.monitoringTabIsSelected = tab == .stats
                 guard !showsDetail else { return }
                 if workspace.sidebarMode != .chats { workspace.sidebarMode = .chats }
                 workspace.setShowsDetail(false)
@@ -54,7 +53,6 @@ struct IOSMainView: View {
                 pickFromBar(picked)
             }
             .onChange(of: tab) { _, newTab in
-                router.monitoringTabIsSelected = newTab == .stats
                 if barSelection != newTab { barSelection = newTab }
                 guard !showsDetail else { return }
                 if newTab == .chats, workspace.sidebarMode != .chats {
@@ -74,7 +72,6 @@ struct IOSMainView: View {
     @ViewBuilder private var tabs: some View {
         TabView(selection: $barSelection) {
             chatsTab
-            statsTab
             settingsTab
             // Never shown: picking the circle acts instead (`pickFromBar`).
             Tab(composeTitle, systemImage: "square.and.pencil", value: IOSMainTab.compose) {
@@ -115,7 +112,6 @@ struct IOSMainView: View {
     private var tabCapsule: some View {
         HStack(spacing: 4) {
             tabButton(.chats, title: "Chats", systemImage: "bubble.left")
-            tabButton(.stats, verbatimTitle: Self.statsTabTitle, systemImage: "chart.bar")
             tabButton(.settings, title: "Settings", systemImage: "gearshape")
         }
         .padding(6)
@@ -127,16 +123,6 @@ struct IOSMainView: View {
     ) -> some View {
         tabButton(tab, systemImage: systemImage) {
             Label(title, systemImage: systemImage)
-        }
-    }
-
-    /// The Stats button: its title is the bare string (`Self.statsTabTitle`), shown verbatim in
-    /// every language, so it never goes through the catalog.
-    private func tabButton(
-        _ tab: IOSMainTab, verbatimTitle: String, systemImage: String
-    ) -> some View {
-        tabButton(tab, systemImage: systemImage) {
-            Label(verbatimTitle, systemImage: systemImage)
         }
     }
 
@@ -173,20 +159,6 @@ struct IOSMainView: View {
         }
     }
 
-    /// The bottom tab is `Stats` in every language (USER-SCOPE-3), so its name is a `String`:
-    /// SwiftUI shows that verbatim instead of looking it up in the catalog, while the page inside
-    /// keeps its own localized title (统计).
-    private static let statsTabTitle = "Stats"
-
-    /// Stats is the monitor link, not a gateway's page: it opens with no chat connection and
-    /// never changes which list the sidebar is on.
-    private var statsTab: some TabContent<IOSMainTab> {
-        Tab(Self.statsTabTitle, systemImage: "chart.bar", value: IOSMainTab.stats) {
-            MonitoringView(model: app.monitoring)
-                .toolbar(.hidden, for: .tabBar)
-        }
-    }
-
     private var settingsTab: some TabContent<IOSMainTab> {
         Tab("Settings", systemImage: "gearshape", value: IOSMainTab.settings) {
             // Settings brings its own NavigationStack; a second one around it would nest.
@@ -214,7 +186,7 @@ struct IOSMainView: View {
     }
 
     /// Starts a new chat directly in the currently selected Profile, switching back to Chats first
-    /// if the user tapped compose from Stats or Settings.
+    /// if the user tapped compose from Settings.
     private func composeDirect() {
         if tab != .chats {
             tab = .chats
@@ -274,7 +246,7 @@ struct IOSMainView: View {
 /// The tabs, in the order the bar shows them. `compose` is the round button beside the bar: an
 /// action only in form, so it is never the selection.
 enum IOSMainTab: Hashable {
-    case chats, stats, settings, compose
+    case chats, settings, compose
 }
 
 /// The round button beside the tab capsule, on the same bottom line as it: directly creates a
@@ -288,7 +260,7 @@ struct IOSComposeButton: View {
 
     var body: some View {
         switch tab {
-        case .chats, .stats:
+        case .chats:
             let profile = workspace.selectedProfile
             let dotColor = accentColor(for: profile)
             Button {

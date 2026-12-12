@@ -221,13 +221,15 @@ code field. The Mac reads the pasteboard when asked.
   The Inspector beside a chat and the Board hide it the same way. A narrow iPad window still
   collapses to a stack (`preferredCompactColumn`, driven by `CompactNavigation` in HermesKit).
 - iPhone at a compact width shows `IOSMainView` instead: the system's `TabView` switches the
-  pages (Chats `bubble.left`, Stats `chart.bar`, Settings `gearshape`), but its own bar is hidden
+  pages (Chats `bubble.left`, Settings `gearshape`), but its own bar is hidden
   and the bar under the pages is our own floating capsule (`bottomBar`): a glass capsule holding
   one button per tab, so it takes only the width its buttons need and narrows and widens with the
   tab count. The round compose button (`IOSComposeButton`: system glass, circle border shape,
   `square.and.pencil`) is a separate circle a fixed gap past the capsule's trailing edge on the
   same line, in the same bottom `safeAreaInset` so the last rows scroll clear of it
-  (`docs/inbox.md` §10); tapping it switches back to Chats and starts a new chat. The bar hides
+  (`docs/inbox.md` §10); tapping it switches back to Chats and starts a new chat. Stats is not a
+  tab: with Settings → Chat → Advanced → Show Stats on (off by default), a Stats circle sits
+  left of the Chats list's filter button and opens the monitoring sheet; off, it is gone. The bar hides
   while a chat is pushed. Chats pushes the picked chat, Bot chat or group in its own
   `NavigationStack`. Settings keeps its own stack. The Chat tab carries the chat list's header — "Hermes", the connection dot and
   the gateway's name, the search button, and the Profile and Sources filters — so the root list's

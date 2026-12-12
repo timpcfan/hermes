@@ -10,6 +10,8 @@ struct IOSChatList: View {
     @Bindable var workspace: BotWorkspace
 
     @AppStorage(PreferenceKey.showsBotMainChat) private var showsBotMainChat = true
+    @AppStorage(PreferenceKey.showsStats) private var showsStats = false
+    @Environment(WindowRouter.self) private var router: WindowRouter?
 
     /// Until the window is on screen the list shows one screenful, so it draws without laying out
     /// every kept chat first (`docs/inbox.md` §1).
@@ -139,6 +141,21 @@ struct IOSChatList: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(status.line)
             Spacer(minLength: 8)
+            if showsStats {
+                Button {
+                    router?.sheet = .monitoring
+                } label: {
+                    Image(systemName: "chart.bar")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Theme.primaryText)
+                        .frame(width: 36, height: 36)
+                        .background(Theme.surface, in: Circle())
+                        .overlay(Circle().strokeBorder(Theme.hairline, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(statsString("Stats"))
+                .accessibilityIdentifier("chat.stats")
+            }
             Menu {
                 filterMenuContent
             } label: {

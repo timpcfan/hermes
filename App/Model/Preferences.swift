@@ -34,6 +34,9 @@ enum PreferenceKey {
     static let railShowsNames = "railShowsNames"
     /// Pin the selected profile's Bot main chat card at the top of the chat list (defaults to true).
     static let showsBotMainChat = "showsBotMainChat"
+    /// Settings → Chat → Advanced → Show Stats: the Stats entry beside the Chats list's filter
+    /// button (defaults to false; the iPhone bottom bar never holds a Stats tab).
+    static let showsStats = "showsStats"
 }
 
 /// Where a chat with unread messages opens (`docs/inbox.md` §4).
