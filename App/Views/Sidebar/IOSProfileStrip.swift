@@ -76,6 +76,12 @@ struct IOSProfileStrip: View {
         }
         .frame(height: 78)
         .background(Theme.canvas)
+        // The chats list drags vertical pans that begin anywhere inside this strip — as a
+        // finger slides down from a profile the list scrolls and the pull-to-refresh spinner
+        // shows (issue #1). Consume those pans here so only horizontal pans remain: the
+        // strip still scrolls sideways, drag-and-drop reordering keeps its long-press, and
+        // a vertical pan that starts in the list body still scrolls and refreshes.
+        .modifier(ProfileStripPanBlocker())
         .onDisappear {
             clearDragTask?.cancel()
             clearDragTask = nil
@@ -213,6 +219,72 @@ private struct IOSProfilePill: View {
         return parts.joined(separator: ", ")
     }
 }
+
+// MARK: - Vertical Pan Blocker (issue #1)
+
+/// Consumes vertical pans that begin inside the profile strip, so the chats list behind the
+/// strip neither scrolls nor pulls to refresh from a swipe starting on a profile. The blocker
+/// recognises every pan (horizontal pans are ignored) and requires the list's pan to fail —
+/// SwiftUI's `ScrollView` pan is a sub-gesture that would otherwise grab the touch first.
+/// Horizontal pans still scroll the strip itself: the blocker never waits on them, and a pan
+/// that begins already horizontal is left untouched from the start.
+private struct ProfileStripPanBlocker: ViewModifier {
+    func body(content: Content) -> some View {
+#if os(iOS)
+        content.background(ProfileStripPanBlockerHost())
+#else
+        content
+#endif
+    }
+}
+
+#if os(iOS)
+private struct ProfileStripPanBlockerHost: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIView {
+        let host = BlockerView()
+        let blocker = UIPanGestureRecognizer(target: host, action: #selector(BlockerView.block))
+        blocker.minimumNumberOfTouches = 1
+        blocker.maximumNumberOfTouches = 1
+        blocker.delegate = host
+        host.addGestureRecognizer(blocker)
+        host.blocker = blocker
+        return host
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {}
+
+    private final class BlockerView: UIView, UIGestureRecognizerDelegate {
+        weak var blocker: UIPanGestureRecognizer?
+
+        @objc func block() {}
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            // Horizontal pans scroll the strip itself; every other pan (either vertical
+            // direction, a one-finger swipe down or up) is ours to consume.
+            guard gestureRecognizer === blocker, let blocker else { return false }
+            let translation = blocker.translation(in: self)
+            return abs(translation.x) > abs(translation.y)
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRequireFailureOf otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            gestureRecognizer === blocker && otherGestureRecognizer is UIPanGestureRecognizer
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            false
+        }
+    }
+}
+#endif
 
 // MARK: - Drag-and-drop reordering delegate
 

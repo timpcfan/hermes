@@ -1032,6 +1032,12 @@ result or a link opens the same chat here as there.
 - **Actions** match the sidebar's: leading swipe Read/Unread and Pin, trailing Settle (full swipe)
   and Mute, the same context menu, and the same Rename, Delete and error alerts. A waiting chat
   offers only Delete. Settled rows keep Un-settle.
+- **The strip scrolls sideways only**: `IOSProfileStrip` is a horizontal `ScrollView`, but it sits
+  in the list's top `safeAreaInset`, so a vertical pan starting on a profile would otherwise scroll
+  the chats list and pull to refresh from the strip. `ProfileStripPanBlocker` consumes those pans
+  (issue #1): horizontal pans still scroll the strip and the long-press drag reorder is untouched,
+  and a vertical pan starting below the strip still scrolls the list and refreshes. Taps, the
+  long-press preview and the context menu are not pans and keep working.
 - **Search** is the glass button: a page with the same `workspace.searchText`, chips and
   `SearchResultsSection` as the sidebar (`docs/search.md`). Picking a result opens its chat and
   closes the page.
