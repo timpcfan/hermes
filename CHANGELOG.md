@@ -34,6 +34,7 @@ The first public beta, for iPhone, iPad and Mac.
 ### Unreleased
 
 - **View Agent:** the header no longer shows an Open Chat button
+- **Chats:** the Chats header no longer shows a chevron beside the profile title
 - **iPhone chat list:** the profile strip scrolls sideways only — a swipe up or down starting on a profile no longer scrolls the chats or pulls to refresh
 - **iPhone:** the bottom bar hugs its buttons instead of stretching across the screen, and the new-chat circle rides beside it
 - **iPhone:** Stats leaves the bottom bar — off by default, it now opens from a button beside the chat list's filter (Settings → Chat → Advanced → Show Stats)

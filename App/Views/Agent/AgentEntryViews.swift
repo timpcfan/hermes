@@ -126,10 +126,6 @@ struct IOSAgentHeaderTitleButton: View {
                     .foregroundStyle(Theme.primaryText)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Theme.tertiaryText)
-                    .accessibilityHidden(true)
             }
         }
         .buttonStyle(.plain)
