@@ -109,7 +109,7 @@ codesign -d --entitlements :- "$APP" 2>/dev/null | grep -A1 aps-environment     
 
 ### 5. 上传到 App Store Connect
 
-优先用 **API Key**（长期有效）；应急才用 App 专用密码（用完即弃，每版生成一枚）。
+上传有两把不同的 Key，别拿错：**推送 APNs Key**（只管发通知，存本机安全位置）**不能用来传包**；**ASC 上传 API Key** 需先在 ASC「用户和访问 → 集成 → App Store Connect API」建 Developer 角色 Key 并存本机安全位置、记 Issuer ID。没有上传 Key 时不要干等，直接用下面的专用密码应急上传；凭据位置和现状只以本机私有记录为准，不写进本仓库。
 
 API Key 方式（推荐）：ASC → 用户和访问 → 集成 → App Store Connect API →
 生成 Key（Developer 角色）→ 下载 `.p8`，拿到 Issuer ID 和 Key ID 后：
