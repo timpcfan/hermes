@@ -136,13 +136,6 @@ struct ViewAgentSheet: View {
                 Spacer(minLength: 8)
 
                 HStack(spacing: 8) {
-                    Button("Open Chat") {
-                        openAgentChat()
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    .accessibilityIdentifier("agent.overview.openChat")
-
                     Menu {
                         overflowMenuContent
                     } label: {
@@ -610,17 +603,6 @@ struct ViewAgentSheet: View {
             return bot.title
         }
         return profile
-    }
-
-    private func openAgentChat() {
-        let profile = model.targetProfile
-        workspace.selectProfile(profile)
-        if let bot = workspace.roster?.bot(named: profile) {
-            workspace.pick(.bot(bot.name))
-        } else {
-            workspace.startNewChat()
-        }
-        dismiss()
     }
 
     private func handleAttention(_ item: AgentOverviewModel.AttentionItem) {
